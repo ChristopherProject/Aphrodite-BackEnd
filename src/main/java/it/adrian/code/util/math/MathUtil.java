@@ -40,6 +40,12 @@ public class MathUtil {
         return now >= renewal && now <= expiration;
     }
 
+    public static String generateOTPCode() {
+        Random random = new Random();
+        int otp = 1000000 + random.nextInt(9000000);
+        return String.valueOf(otp);
+    }
+
     public static String formatPhoneNumber(String numeroTelefono) {
         StringBuilder stringBuilder = new StringBuilder(numeroTelefono);
         stringBuilder.insert(3, ' ');

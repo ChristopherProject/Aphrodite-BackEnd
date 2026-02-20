@@ -1,8 +1,21 @@
 server_name: 'Aphrodite'
 
-chat_server_port: 419
-media_server_port: 80
+chat_server_port: 80
+signaling_server_port: 420
 
-use_default_path: true
-media_server_domain: 'nobusware.it'
-media_data_directory_path: 'C:/temp'
+# --- SMTP (OTP email) ---
+smtp_host: 'ssl0.ovh.net'
+smtp_port: '587'
+smtp_email: 'support@nobusware.it'
+smtp_password: ''
+
+# --- Cloudflare R2 Storage ---
+# Fill these in with your R2 credentials from the Cloudflare dashboard.
+# Workers & Pages > R2 > Manage API Tokens
+#G3a-ZT2pZl6mTzsDr_gzD_h3TABiR9vRfYLUdHYh
+r2_account_id: 'dc37ab5aea5767e9c40930e9df93ddd8'
+r2_access_key_id: 'd9032e708823f37f068d0094f87ff488'
+r2_secret_access_key: 'f2ecba623e119a61c8db31304e26373bcb027aaa0209fd740526bf5d44b7551b'
+r2_bucket_name: 'aphrodite-media'
+# Public URL for your bucket (set a custom domain or use the R2.dev subdomain)
+r2_public_domain: 'https://dc37ab5aea5767e9c40930e9df93ddd8.r2.cloudflarestorage.com'

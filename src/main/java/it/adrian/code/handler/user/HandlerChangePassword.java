@@ -7,11 +7,12 @@ import com.sun.net.httpserver.HttpHandler;
 import it.adrian.code.util.database.Config;
 import it.adrian.code.util.database.Querys;
 import it.adrian.code.util.encryption.Encryption;
+import it.adrian.code.util.json.JSON;
 import it.adrian.code.util.web.Requests;
 
-import java.io.IOException;
+import java.io.*;
+import java.nio.charset.StandardCharsets;
 import java.io.OutputStream;
-import java.util.Map;
 
 public class HandlerChangePassword implements HttpHandler {
 
@@ -23,31 +24,54 @@ public class HandlerChangePassword implements HttpHandler {
             Requests.sendUnauthorizedResponse(t, Requests.RESPONSES.UNAUTHORIZED, "cannot change password for current user because jwt is expired or invalid.");
             return;
         }
-        String query = t.getRequestURI().getQuery();
-        Map<String, String> queryParams = Querys.parseURLQuery(query);
-        String responseJson = null;
-        if (query.contains("current_password") && !(queryParams.get("current_password") == null || queryParams.get("current_password").equals("")) && query.contains("new_password") && !(queryParams.get("new_password") == null || queryParams.get("new_password").equals(""))) {
+
+        if (!t.getRequestMethod().equalsIgnoreCase("POST")) {
+            Requests.sendUnauthorizedResponse(t, Requests.RESPONSES.METHOD_NOT_ALLOWED, "Invalid request method. Expected POST.");
+            return;
+        }
+
+        String requestBody = readBody(t.getRequestBody());
+        if (requestBody.isEmpty()) {
+            Requests.sendUnauthorizedResponse(t, Requests.RESPONSES.BAD_REQUEST, "Request body is empty.");
+            return;
+        }
+
+        JsonNode body = JSON.parseStringToJson(requestBody);
+        String currentPassword = body.has("current_password") ? body.get("current_password").asText() : null;
+        String newPassword = body.has("new_password") ? body.get("new_password").asText() : null;
+
+        String responseJson;
+        if (currentPassword == null || currentPassword.isEmpty() || newPassword == null || newPassword.isEmpty()) {
+            responseJson = "{\"error\": \"current_password and new_password are required\"}";
+        } else if (newPassword.length() < 8) {
+            responseJson = "{\"error\": \"new_password must be at least 8 characters long\"}";
+        } else {
             JsonNode session = Encryption.getSessionJSON(jwt);
             String currentUsername = session.get("username").asText();
-            String currentHashPassword = Encryption.encryptPassword(queryParams.get("current_password"));
-            if (currentUsername != null) {
-                if (Encryption.verifyPassword(queryParams.get("current_password"), currentHashPassword)) {
-                    Querys.changePassword(currentUsername, queryParams.get("current_password"), queryParams.get("new_password"));
-                    responseJson = "{\"success\": \"password was changed for account " + currentUsername + "\"}";
-                } else {
-                    responseJson = "{\"error\": \"invalid login data\"}";
-                }
+            if (Querys.changePassword(currentUsername, currentPassword, newPassword)) {
+                responseJson = "{\"success\": \"password was changed for account " + currentUsername + "\"}";
+            } else {
+                responseJson = "{\"error\": \"invalid current password or user not found\"}";
             }
-        } else {
-            responseJson = "{\"error\": \"invalid or isn't define fields in request\"}";
         }
+
         Headers headers = t.getResponseHeaders();
         headers.set("User-Agent", Config.CUSTOM_USER_AGENT);
         headers.set("Content-Type", "application/json");
         headers.set("Access-Control-Allow-Origin", Config.CORS_ORIGIN_PROTECTION);
-        t.sendResponseHeaders(200, responseJson.getBytes().length);
-        OutputStream os = t.getResponseBody();
-        os.write(responseJson.getBytes());
-        os.close();
+        byte[] responseBytes = responseJson.getBytes(StandardCharsets.UTF_8);
+        t.sendResponseHeaders(200, responseBytes.length);
+        try (OutputStream os = t.getResponseBody()) {
+            os.write(responseBytes);
+        }
+    }
+
+    private String readBody(InputStream is) throws IOException {
+        StringBuilder sb = new StringBuilder();
+        try (BufferedReader reader = new BufferedReader(new InputStreamReader(is, StandardCharsets.UTF_8))) {
+            int c;
+            while ((c = reader.read()) != -1) sb.append((char) c);
+        }
+        return sb.toString();
     }
 }

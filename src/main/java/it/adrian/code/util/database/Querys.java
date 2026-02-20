@@ -123,6 +123,12 @@ public class Querys {
                             JsonNode json = JSON.parseStringToJson(jwtJsonDecoded);
                             Document userDocument = collection.find(Filters.eq("hash_password", json.get("hash_password").asText())).first();
                             String storedUsername = Objects.requireNonNull(userDocument).getString("username");
+                            if (storedUsername != null) {
+                                collection.updateOne(
+                                        Filters.eq("username", storedUsername),
+                                        Updates.set("last_seen", MathUtil.secondsUnixTimeStamp())
+                                );
+                            }
                             return storedUsername != null;
                         }
                     }
@@ -186,11 +192,8 @@ public class Querys {
             MongoDatabase database = mongoClient.getDatabase(Config.DATABASE_NAME);
             MongoCollection<Document> collection = database.getCollection(Config.USER_COLLECTION_NAME);
 
-            Document query = new Document("_id", userId);
-            FindIterable<Document> result = collection.find(query);
-
-            if (result.iterator().hasNext()) {
-                Document userDocument = result.iterator().next();
+            Document userDocument = collection.find(new Document("_id", userId)).first();
+            if (userDocument != null) {
                 user_information.put("user_id", userDocument.getString("_id"));
                 user_information.put("username", userDocument.getString("username"));
                 user_information.put("biography", userDocument.getString("biography"));
@@ -263,11 +266,8 @@ public class Querys {
             MongoDatabase database = mongoClient.getDatabase(Config.DATABASE_NAME);
             MongoCollection<Document> collection = database.getCollection(Config.USER_COLLECTION_NAME);
 
-            Document query = new Document("username", username);
-            FindIterable<Document> result = collection.find(query);
-
-            if (result.iterator().hasNext()) {
-                Document userDocument = result.iterator().next();
+            Document userDocument = collection.find(new Document("username", username)).first();
+            if (userDocument != null) {
                 user_information.put("user_id", userDocument.getString("_id"));
                 user_information.put("username", userDocument.getString("username"));
                 user_information.put("biography", userDocument.getString("biography"));
@@ -289,6 +289,8 @@ public class Querys {
      * @return this function return boolean true when message sent.
      */
     public static boolean sendMessage(String fromID, String toID, String message, String timestamp) {
+        if (isBlocked(fromID, toID)) return false;
+        if (!areFriends(fromID, toID)) return false;
         try (MongoClient mongoClient = MongoClients.create(Config.CONNECTION_STRING)) {
             MongoDatabase database = mongoClient.getDatabase(Config.DATABASE_NAME);
             MongoCollection<Document> collection = database.getCollection(Config.MESSAGE_COLLECTION_NAME);
@@ -315,11 +317,8 @@ public class Querys {
             MongoDatabase database = mongoClient.getDatabase(Config.DATABASE_NAME);
             MongoCollection<Document> collection = database.getCollection(Config.MESSAGE_COLLECTION_NAME);
 
-            Document query = new Document("_id", messageID);
-            FindIterable<Document> result = collection.find(query);
-
-            if (result.iterator().hasNext()) {
-                Document userDocument = result.iterator().next();
+            Document userDocument = collection.find(new Document("_id", messageID)).first();
+            if (userDocument != null) {
                 user_information.put("message_id", userDocument.getString("_id"));
                 user_information.put("from", userDocument.getString("from"));
                 user_information.put("to", userDocument.getString("to"));
@@ -489,26 +488,22 @@ public class Querys {
         try (MongoClient mongoClient = MongoClients.create(Config.CONNECTION_STRING)) {
             MongoDatabase database = mongoClient.getDatabase(Config.DATABASE_NAME);
             MongoCollection<Document> collection = database.getCollection(Config.MESSAGE_COLLECTION_NAME);
-            Document query = new Document("_id", messageID);
-            FindIterable<Document> result = collection.find(query);
-            if (result.iterator().hasNext()) {
-                Document messageDocument = result.iterator().next();
-                if (messageDocument != null) {
-                    List<Document> replies = messageDocument.getList("replies", Document.class);
-                    if (replies == null) replies = new ArrayList<>();
-                    String replyId = MathUtil.generateRandomId();
-                    Document replyDocument = new Document("reply_id", replyId).append("from", findUserById(from).get("id")).append("content", content).append("timestamp", timestamp);
-                    String finalReplyId = replyId;
-                    while (replies.stream().anyMatch(doc -> doc.getString("reply_id").equals(finalReplyId))) {
-                        replyId = MathUtil.generateRandomId();
-                        replyDocument.put("reply_id", replyId);
-                    }
-                    replies.add(replyDocument);
-                    Bson update = Updates.set("replies", replies);
-                    Bson filter = Filters.eq("_id", messageID);
-                    collection.updateOne(filter, update);
-                    return true;
+            Document messageDocument = collection.find(new Document("_id", messageID)).first();
+            if (messageDocument != null) {
+                List<Document> replies = messageDocument.getList("replies", Document.class);
+                if (replies == null) replies = new ArrayList<>();
+                String replyId = MathUtil.generateRandomId();
+                Document replyDocument = new Document("reply_id", replyId).append("from", from).append("content", content).append("timestamp", timestamp);
+                String finalReplyId = replyId;
+                while (replies.stream().anyMatch(doc -> doc.getString("reply_id").equals(finalReplyId))) {
+                    replyId = MathUtil.generateRandomId();
+                    replyDocument.put("reply_id", replyId);
                 }
+                replies.add(replyDocument);
+                Bson update = Updates.set("replies", replies);
+                Bson filter = Filters.eq("_id", messageID);
+                collection.updateOne(filter, update);
+                return true;
             }
         } catch (Exception e) {
             return false;
@@ -526,15 +521,11 @@ public class Querys {
         try (MongoClient mongoClient = MongoClients.create(Config.CONNECTION_STRING)) {
             MongoDatabase database = mongoClient.getDatabase(Config.DATABASE_NAME);
             MongoCollection<Document> collection = database.getCollection(Config.MESSAGE_COLLECTION_NAME);
-            Document query = new Document("_id", messageID);
-            FindIterable<Document> result = collection.find(query);
-            if (result.iterator().hasNext()) {
-                Document messageDocument = result.iterator().next();
-                if (messageDocument != null) {
-                    List<Document> replies = messageDocument.getList("replies", Document.class);
-                    if (replies != null) {
-                        return replies.stream().filter(reply -> reply.getString("reply_id").equals(replyID)).findFirst().orElse(null);
-                    }
+            Document messageDocument = collection.find(new Document("_id", messageID)).first();
+            if (messageDocument != null) {
+                List<Document> replies = messageDocument.getList("replies", Document.class);
+                if (replies != null) {
+                    return replies.stream().filter(reply -> reply.getString("reply_id").equals(replyID)).findFirst().orElse(null);
                 }
             }
         } catch (Exception e) {
@@ -552,15 +543,11 @@ public class Querys {
         try (MongoClient mongoClient = MongoClients.create(Config.CONNECTION_STRING)) {
             MongoDatabase database = mongoClient.getDatabase(Config.DATABASE_NAME);
             MongoCollection<Document> collection = database.getCollection(Config.MESSAGE_COLLECTION_NAME);
-            Document query = new Document("_id", messageID);
-            FindIterable<Document> result = collection.find(query);
-            if (result.iterator().hasNext()) {
-                Document messageDocument = result.iterator().next();
-                if (messageDocument != null) {
-                    List<Document> replies = messageDocument.getList("replies", Document.class);
-                    if (replies != null) {
-                        return replies;
-                    }
+            Document messageDocument = collection.find(new Document("_id", messageID)).first();
+            if (messageDocument != null) {
+                List<Document> replies = messageDocument.getList("replies", Document.class);
+                if (replies != null) {
+                    return replies;
                 }
             }
         } catch (Exception e) {
@@ -580,6 +567,482 @@ public class Querys {
             }
             uploadStream.close();
             return uploadStream.getObjectId();
+        }
+    }
+
+    /***
+     *
+     * @param userId target user id
+     * @return HashMap with is_online (boolean string) and last_seen (unix timestamp string), or null if not found.
+     */
+    public static HashMap<String, String> getUserStatus(String userId) {
+        final HashMap<String, String> status = new LinkedHashMap<>();
+        try (MongoClient mongoClient = MongoClients.create(Config.CONNECTION_STRING)) {
+            MongoDatabase database = mongoClient.getDatabase(Config.DATABASE_NAME);
+            MongoCollection<Document> collection = database.getCollection(Config.USER_COLLECTION_NAME);
+            Document userDocument = collection.find(Filters.eq("_id", userId)).first();
+            if (userDocument == null) return null;
+            Object lastSeenObj = userDocument.get("last_seen");
+            if (lastSeenObj == null) {
+                status.put("is_online", "false");
+                status.put("last_seen", "never");
+            } else {
+                long lastSeen = ((Number) lastSeenObj).longValue();
+                long now = MathUtil.secondsUnixTimeStamp();
+                boolean isOnline = (now - lastSeen) <= Config.ONLINE_THRESHOLD_SECONDS;
+                status.put("is_online", String.valueOf(isOnline));
+                status.put("last_seen", String.valueOf(lastSeen));
+            }
+            return status;
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
+    /***
+     *
+     * @param userId    the user posting the story
+     * @param mediaUrl  the URL of the media file (image/video)
+     * @param mediaType the MIME type of the media (image/jpg, image/png, video/mp4)
+     * @param caption   optional caption text (can be null)
+     * @return the generated story_id on success, null on failure.
+     */
+    public static String createStory(String userId, String mediaUrl, String mediaType, String caption) {
+        try (MongoClient mongoClient = MongoClients.create(Config.CONNECTION_STRING)) {
+            MongoDatabase database = mongoClient.getDatabase(Config.DATABASE_NAME);
+            MongoCollection<Document> collection = database.getCollection(Config.STORY_COLLECTION_NAME);
+            String storyId;
+            do {
+                storyId = MathUtil.generateRandomId();
+            } while (MathUtil.isIdAlreadyUsedInCollection(collection, storyId));
+            Document storyDocument = new Document()
+                    .append("_id", storyId)
+                    .append("user_id", userId)
+                    .append("media_url", mediaUrl)
+                    .append("media_type", mediaType)
+                    .append("caption", caption != null ? caption : "")
+                    .append("created_at", MathUtil.secondsUnixTimeStamp());
+            collection.insertOne(storyDocument);
+            return storyId;
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
+    /***
+     *
+     * @param userId the user whose active stories we want to retrieve
+     * @return list of active story documents (within the last 24 hours), or empty list.
+     */
+    /***
+     *
+     * @param userId     the user whose stories to retrieve
+     * @param requesterId the user requesting the stories (must be a mutual friend and not blocked)
+     * @return list of active story documents (within the last 24 hours) visible to the requester.
+     */
+    public static List<JsonNode> getActiveStories(String userId, String requesterId) {
+        final List<JsonNode> stories = new ArrayList<>();
+        // Owner can always see their own stories
+        if (!userId.equals(requesterId)) {
+            if (isBlocked(requesterId, userId)) return stories;
+            if (!areFriends(userId, requesterId)) return stories;
+        }
+        try (MongoClient mongoClient = MongoClients.create(Config.CONNECTION_STRING)) {
+            MongoDatabase database = mongoClient.getDatabase(Config.DATABASE_NAME);
+            MongoCollection<Document> collection = database.getCollection(Config.STORY_COLLECTION_NAME);
+            long cutoff = MathUtil.secondsUnixTimeStamp() - Config.STORY_TTL_SECONDS;
+            Bson filter = Filters.and(
+                    Filters.eq("user_id", userId),
+                    Filters.gt("created_at", cutoff)
+            );
+            FindIterable<Document> result = collection.find(filter);
+            for (Document doc : result) {
+                stories.add(JSON.parseStringToJson(doc.toJson()));
+            }
+        } catch (Exception e) {
+            return stories;
+        }
+        return stories;
+    }
+
+    /***
+     *
+     * @param userId the user to check
+     * @return true if the user is already the caller or callee of a pending/answered call.
+     */
+    public static boolean isUserInActiveCall(String userId) {
+        try (MongoClient mongoClient = MongoClients.create(Config.CONNECTION_STRING)) {
+            MongoDatabase database = mongoClient.getDatabase(Config.DATABASE_NAME);
+            MongoCollection<Document> collection = database.getCollection(Config.CALL_COLLECTION_NAME);
+            Bson filter = Filters.and(
+                    Filters.or(Filters.eq("from", userId), Filters.eq("to", userId)),
+                    Filters.in("status", "pending", "answered")
+            );
+            return collection.find(filter).iterator().hasNext();
+        } catch (Exception e) {
+            return false;
+        }
+    }
+
+    /***
+     *
+     * @param fromID caller user id
+     * @param toID   callee user id
+     * @return the generated call_id string on success, null on failure.
+     */
+    public static String initiateCall(String fromID, String toID) {
+        try (MongoClient mongoClient = MongoClients.create(Config.CONNECTION_STRING)) {
+            MongoDatabase database = mongoClient.getDatabase(Config.DATABASE_NAME);
+            MongoCollection<Document> collection = database.getCollection(Config.CALL_COLLECTION_NAME);
+            String callId;
+            do {
+                callId = MathUtil.generateRandomId();
+            } while (MathUtil.isIdAlreadyUsedInCollection(collection, callId));
+            Document callDocument = new Document()
+                    .append("_id", callId)
+                    .append("from", fromID)
+                    .append("to", toID)
+                    .append("status", "pending")
+                    .append("created_at", MathUtil.getUnixTimestampEpoch())
+                    .append("updated_at", MathUtil.getUnixTimestampEpoch());
+            collection.insertOne(callDocument);
+            return callId;
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
+    /***
+     *
+     * @param callId  the unique call identifier
+     * @param accept  true to answer, false to reject
+     * @param userId  the callee's user id (must match "to" field)
+     * @return true if the call state was updated successfully.
+     */
+    public static boolean answerCall(String callId, boolean accept, String userId) {
+        try (MongoClient mongoClient = MongoClients.create(Config.CONNECTION_STRING)) {
+            MongoDatabase database = mongoClient.getDatabase(Config.DATABASE_NAME);
+            MongoCollection<Document> collection = database.getCollection(Config.CALL_COLLECTION_NAME);
+            Document callDocument = collection.find(Filters.eq("_id", callId)).first();
+            if (callDocument == null) return false;
+            if (!callDocument.getString("to").equals(userId)) return false;
+            if (!callDocument.getString("status").equals("pending")) return false;
+            String newStatus = accept ? "answered" : "rejected";
+            collection.updateOne(
+                    Filters.eq("_id", callId),
+                    Updates.combine(
+                            Updates.set("status", newStatus),
+                            Updates.set("updated_at", MathUtil.getUnixTimestampEpoch())
+                    )
+            );
+            return true;
+        } catch (Exception e) {
+            return false;
+        }
+    }
+
+    /***
+     *
+     * @param callId the unique call identifier
+     * @param userId the user ending the call (must be caller or callee)
+     * @return true if the call was ended successfully.
+     */
+    public static boolean endCall(String callId, String userId) {
+        try (MongoClient mongoClient = MongoClients.create(Config.CONNECTION_STRING)) {
+            MongoDatabase database = mongoClient.getDatabase(Config.DATABASE_NAME);
+            MongoCollection<Document> collection = database.getCollection(Config.CALL_COLLECTION_NAME);
+            Document callDocument = collection.find(Filters.eq("_id", callId)).first();
+            if (callDocument == null) return false;
+            String from = callDocument.getString("from");
+            String to = callDocument.getString("to");
+            if (!userId.equals(from) && !userId.equals(to)) return false;
+            collection.updateOne(
+                    Filters.eq("_id", callId),
+                    Updates.combine(
+                            Updates.set("status", "ended"),
+                            Updates.set("updated_at", MathUtil.getUnixTimestampEpoch())
+                    )
+            );
+            return true;
+        } catch (Exception e) {
+            return false;
+        }
+    }
+
+    /***
+     *
+     * @param callId the unique call identifier
+     * @param userId the user polling (must be caller or callee)
+     * @return a HashMap with call data, or null if not found / unauthorized.
+     */
+    public static HashMap<String, String> getCallStatus(String callId, String userId) {
+        final HashMap<String, String> callInfo = new LinkedHashMap<>();
+        try (MongoClient mongoClient = MongoClients.create(Config.CONNECTION_STRING)) {
+            MongoDatabase database = mongoClient.getDatabase(Config.DATABASE_NAME);
+            MongoCollection<Document> collection = database.getCollection(Config.CALL_COLLECTION_NAME);
+            Document callDocument = collection.find(Filters.eq("_id", callId)).first();
+            if (callDocument == null) return null;
+            String from = callDocument.getString("from");
+            String to = callDocument.getString("to");
+            if (!userId.equals(from) && !userId.equals(to)) return null;
+            callInfo.put("call_id", callDocument.getString("_id"));
+            callInfo.put("from", from);
+            callInfo.put("to", to);
+            callInfo.put("status", callDocument.getString("status"));
+            callInfo.put("created_at", callDocument.getString("created_at"));
+            callInfo.put("updated_at", callDocument.getString("updated_at"));
+            return callInfo;
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
+    /***
+     *
+     * @param userId   the user adding a friend
+     * @param friendId the user to add as friend
+     * @return true if the friend was added successfully (false if already friends or user not found).
+     */
+    public static boolean addFriend(String userId, String friendId) {
+        try (MongoClient mongoClient = MongoClients.create(Config.CONNECTION_STRING)) {
+            MongoDatabase database = mongoClient.getDatabase(Config.DATABASE_NAME);
+            MongoCollection<Document> collection = database.getCollection(Config.USER_COLLECTION_NAME);
+            Document userDoc = collection.find(Filters.eq("_id", userId)).first();
+            if (userDoc == null) return false;
+            List<String> friends = userDoc.getList("friends", String.class);
+            if (friends == null) friends = new ArrayList<>();
+            if (friends.contains(friendId)) return false;
+            friends.add(friendId);
+            collection.updateOne(Filters.eq("_id", userId), Updates.set("friends", friends));
+            return true;
+        } catch (Exception e) {
+            return false;
+        }
+    }
+
+    /***
+     *
+     * @param userId   the user removing a friend
+     * @param friendId the user to remove from friends
+     * @return true if the friend was removed successfully.
+     */
+    public static boolean removeFriend(String userId, String friendId) {
+        try (MongoClient mongoClient = MongoClients.create(Config.CONNECTION_STRING)) {
+            MongoDatabase database = mongoClient.getDatabase(Config.DATABASE_NAME);
+            MongoCollection<Document> collection = database.getCollection(Config.USER_COLLECTION_NAME);
+            collection.updateOne(Filters.eq("_id", userId), Updates.pull("friends", friendId));
+            return true;
+        } catch (Exception e) {
+            return false;
+        }
+    }
+
+    /***
+     *
+     * @param userId    the user blocking someone
+     * @param blockedId the user to block
+     * @return true if the user was blocked successfully. Also removes them from friends if present.
+     */
+    public static boolean blockUser(String userId, String blockedId) {
+        try (MongoClient mongoClient = MongoClients.create(Config.CONNECTION_STRING)) {
+            MongoDatabase database = mongoClient.getDatabase(Config.DATABASE_NAME);
+            MongoCollection<Document> collection = database.getCollection(Config.USER_COLLECTION_NAME);
+            Document userDoc = collection.find(Filters.eq("_id", userId)).first();
+            if (userDoc == null) return false;
+            List<String> blocked = userDoc.getList("blocked", String.class);
+            if (blocked == null) blocked = new ArrayList<>();
+            if (!blocked.contains(blockedId)) {
+                blocked.add(blockedId);
+                collection.updateOne(Filters.eq("_id", userId), Updates.set("blocked", blocked));
+            }
+            // Remove from friends if present
+            collection.updateOne(Filters.eq("_id", userId), Updates.pull("friends", blockedId));
+            return true;
+        } catch (Exception e) {
+            return false;
+        }
+    }
+
+    /***
+     *
+     * @param userId    the user unblocking someone
+     * @param blockedId the user to unblock
+     * @return true if the user was unblocked successfully.
+     */
+    public static boolean unblockUser(String userId, String blockedId) {
+        try (MongoClient mongoClient = MongoClients.create(Config.CONNECTION_STRING)) {
+            MongoDatabase database = mongoClient.getDatabase(Config.DATABASE_NAME);
+            MongoCollection<Document> collection = database.getCollection(Config.USER_COLLECTION_NAME);
+            collection.updateOne(Filters.eq("_id", userId), Updates.pull("blocked", blockedId));
+            return true;
+        } catch (Exception e) {
+            return false;
+        }
+    }
+
+    /***
+     *
+     * @param userId the user whose friends list we want
+     * @return list of friend user info (id, username, biography, profile_pic), or empty list.
+     */
+    public static List<JsonNode> getFriends(String userId) {
+        final List<JsonNode> friendsList = new ArrayList<>();
+        try (MongoClient mongoClient = MongoClients.create(Config.CONNECTION_STRING)) {
+            MongoDatabase database = mongoClient.getDatabase(Config.DATABASE_NAME);
+            MongoCollection<Document> collection = database.getCollection(Config.USER_COLLECTION_NAME);
+            Document userDoc = collection.find(Filters.eq("_id", userId)).first();
+            if (userDoc == null) return friendsList;
+            List<String> friends = userDoc.getList("friends", String.class);
+            if (friends == null) return friendsList;
+            for (String friendId : friends) {
+                HashMap<String, String> info = findUserById(friendId);
+                if (info != null) {
+                    friendsList.add(JSON.parseStringToJson(new com.fasterxml.jackson.databind.ObjectMapper().writeValueAsString(info)));
+                }
+            }
+        } catch (Exception e) {
+            return friendsList;
+        }
+        return friendsList;
+    }
+
+    /***
+     *
+     * @param userId the user whose blocked list we want
+     * @return list of blocked user info (id, username, biography, profile_pic), or empty list.
+     */
+    public static List<JsonNode> getBlockedUsers(String userId) {
+        final List<JsonNode> blockedList = new ArrayList<>();
+        try (MongoClient mongoClient = MongoClients.create(Config.CONNECTION_STRING)) {
+            MongoDatabase database = mongoClient.getDatabase(Config.DATABASE_NAME);
+            MongoCollection<Document> collection = database.getCollection(Config.USER_COLLECTION_NAME);
+            Document userDoc = collection.find(Filters.eq("_id", userId)).first();
+            if (userDoc == null) return blockedList;
+            List<String> blocked = userDoc.getList("blocked", String.class);
+            if (blocked == null) return blockedList;
+            for (String blockedId : blocked) {
+                HashMap<String, String> info = findUserById(blockedId);
+                if (info != null) {
+                    blockedList.add(JSON.parseStringToJson(new com.fasterxml.jackson.databind.ObjectMapper().writeValueAsString(info)));
+                }
+            }
+        } catch (Exception e) {
+            return blockedList;
+        }
+        return blockedList;
+    }
+
+    /***
+     *
+     * @param fromId the sender
+     * @param toId   the recipient
+     * @return true if toId has blocked fromId (i.e. the message should be blocked).
+     */
+    public static boolean isBlocked(String fromId, String toId) {
+        try (MongoClient mongoClient = MongoClients.create(Config.CONNECTION_STRING)) {
+            MongoDatabase database = mongoClient.getDatabase(Config.DATABASE_NAME);
+            MongoCollection<Document> collection = database.getCollection(Config.USER_COLLECTION_NAME);
+            Document recipientDoc = collection.find(Filters.eq("_id", toId)).first();
+            if (recipientDoc == null) return false;
+            List<String> blocked = recipientDoc.getList("blocked", String.class);
+            return blocked != null && blocked.contains(fromId);
+        } catch (Exception e) {
+            return false;
+        }
+    }
+
+    /***
+     *
+     * @param userA first user id
+     * @param userB second user id
+     * @return true if both users have each other in their friends list (mutual friendship).
+     */
+    public static boolean areFriends(String userA, String userB) {
+        try (MongoClient mongoClient = MongoClients.create(Config.CONNECTION_STRING)) {
+            MongoDatabase database = mongoClient.getDatabase(Config.DATABASE_NAME);
+            MongoCollection<Document> collection = database.getCollection(Config.USER_COLLECTION_NAME);
+            Document docA = collection.find(Filters.eq("_id", userA)).first();
+            Document docB = collection.find(Filters.eq("_id", userB)).first();
+            if (docA == null || docB == null) return false;
+            List<String> friendsOfA = docA.getList("friends", String.class);
+            List<String> friendsOfB = docB.getList("friends", String.class);
+            return friendsOfA != null && friendsOfA.contains(userB)
+                    && friendsOfB != null && friendsOfB.contains(userA);
+        } catch (Exception e) {
+            return false;
+        }
+    }
+
+    /***
+     *
+     * @param username account username (unique on database)
+     * @param hashedOTP hashed OTP code to save in user document for password reset
+     * @return this function return boolean about saving OTP code process working correctly.
+     */
+    public static boolean saveOTPCode(String username, String hashedOTP) {
+        try (MongoClient mongoClient = MongoClients.create(Config.CONNECTION_STRING)) {
+            MongoDatabase database = mongoClient.getDatabase(Config.DATABASE_NAME);
+            MongoCollection<Document> collection = database.getCollection(Config.USER_COLLECTION_NAME);
+            if (!uniqueUserIDCheck(username)) {
+                return false;
+            }
+            Bson update = Updates.set("otp_code", hashedOTP);
+            Bson filter = Filters.eq("username", username);
+            collection.updateOne(filter, update);
+            return true;
+        } catch (Exception e) {
+            return false;
+        }
+    }
+
+    /***
+     *
+     * @param username account username (unique on database)
+     * @param otpCode the plain OTP code provided by the user
+     * @return this function verifies the OTP code and removes it from the document if valid.
+     */
+    public static boolean verifyAndConsumeOTP(String username, String otpCode) {
+        try (MongoClient mongoClient = MongoClients.create(Config.CONNECTION_STRING)) {
+            MongoDatabase database = mongoClient.getDatabase(Config.DATABASE_NAME);
+            MongoCollection<Document> collection = database.getCollection(Config.USER_COLLECTION_NAME);
+            if (!uniqueUserIDCheck(username)) {
+                return false;
+            }
+            Document userDocument = collection.find(Filters.eq("username", username)).first();
+            if (userDocument == null) return false;
+            String storedHashedOTP = userDocument.getString("otp_code");
+            if (storedHashedOTP == null) return false;
+            if (Encryption.verifyPassword(otpCode, storedHashedOTP)) {
+                Bson update = Updates.unset("otp_code");
+                Bson filter = Filters.eq("username", username);
+                collection.updateOne(filter, update);
+                return true;
+            }
+            return false;
+        } catch (Exception e) {
+            return false;
+        }
+    }
+
+    /***
+     *
+     * @param username account username (unique on database)
+     * @param newPassword new password to set (will be hashed before storing)
+     * @return this function return boolean about resetting password process working correctly.
+     */
+    public static boolean resetPassword(String username, String newPassword) {
+        try (MongoClient mongoClient = MongoClients.create(Config.CONNECTION_STRING)) {
+            MongoDatabase database = mongoClient.getDatabase(Config.DATABASE_NAME);
+            MongoCollection<Document> collection = database.getCollection(Config.USER_COLLECTION_NAME);
+            if (!uniqueUserIDCheck(username)) {
+                return false;
+            }
+            Bson update = Updates.set("hash_password", Encryption.encryptPassword(newPassword));
+            Bson filter = Filters.eq("username", username);
+            collection.updateOne(filter, update);
+            return true;
+        } catch (Exception e) {
+            return false;
         }
     }
 

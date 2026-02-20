@@ -6,14 +6,16 @@ public class OSUtil {
         String osName = System.getProperty("os.name").toLowerCase();
         if (osName.contains("win")) {
             return OS.windows;
-        } else if (osName.contains("linux")) {
+        } else if (osName.contains("mac") || osName.contains("darwin")) {
+            return OS.macos;
+        } else if (osName.contains("linux") || osName.contains("unix")) {
             return OS.linux;
         } else {
-            return osName.contains("unix") ? OS.linux : OS.unknown;
+            return OS.unknown;
         }
     }
 
     public enum OS {
-        linux, windows, unknown
+        linux, windows, macos, unknown
     }
 }
