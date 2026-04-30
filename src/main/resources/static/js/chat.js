@@ -149,10 +149,119 @@
     }
 
     function renderBody(raw) {
+        // 1) URL to media uploaded by us → inline player / preview
+        if (typeof raw === 'string' && /^https?:\/\/\S+\.(?:webm|ogg|mp3|m4a|mp4|jpg|jpeg|png|gif)(?:\?\S*)?$/i.test(raw.trim())) {
+            const url = raw.trim();
+            const lower = url.toLowerCase().split('?')[0];
+            // Voice note (recorded via MediaRecorder → webm/ogg) → compact bubble
+            if (/\.(webm|ogg)$/.test(lower)) {
+                return `<audio class="inline-voice" controls preload="metadata" src="${url}"></audio>`;
+            }
+            // Music file (uploaded mp3/m4a) → Telegram-style track card
+            if (/\.(mp3|m4a)$/.test(lower)) {
+                return renderMusicCard(url);
+            }
+            if (/\.mp4$/.test(lower)) {
+                return `<video class="inline-video" controls preload="metadata" src="${url}"></video>`;
+            }
+            return `<img class="inline-photo" src="${url}" alt="">`;
+        }
+        // 2) Otherwise plain text with sticker shortcodes substituted
         return escapeHtml(raw).replace(/:[a-z0-9_-]{2,32}:/g, code => {
             const found = stickerCatalog.find(s => s.shortcode === code);
             if (!found) return code;
             return `<img class="inline-sticker" src="${found.image_url}" alt="${code}" title="${code}">`;
+        });
+    }
+
+    function renderMusicCard(url) {
+        const filename = decodeURIComponent(url.split('/').pop().split('?')[0]);
+        return `<div class="music-card" data-music-src="${url}">
+            <button class="music-play" type="button" aria-label="play">▶</button>
+            <div class="music-meta">
+                <div class="music-title">${escapeHtml(filename)}</div>
+                <div class="music-duration" data-music-duration>--:--</div>
+            </div>
+            <audio preload="metadata" src="${url}"></audio>
+        </div>`;
+    }
+
+    // Wire play/pause + duration on music cards (delegated, runs on every render)
+    messages.addEventListener('click', e => {
+        const btn = e.target.closest('.music-card .music-play');
+        if (!btn) return;
+        const card = btn.closest('.music-card');
+        const audio = card.querySelector('audio');
+        if (audio.paused) {
+            // pause any other currently-playing card first
+            messages.querySelectorAll('.music-card audio').forEach(a => { if (a !== audio) { a.pause(); a.currentTime = 0; } });
+            messages.querySelectorAll('.music-card .music-play').forEach(b => { if (b !== btn) b.textContent = '▶'; });
+            audio.play();
+            btn.textContent = '⏸';
+        } else {
+            audio.pause();
+            btn.textContent = '▶';
+        }
+    });
+
+    messages.addEventListener('loadedmetadata', e => {
+        const audio = e.target;
+        if (!audio.matches || !audio.matches('.music-card audio')) return;
+        const card = audio.closest('.music-card');
+        const dur = card.querySelector('[data-music-duration]');
+        if (dur && isFinite(audio.duration)) {
+            const m = Math.floor(audio.duration / 60);
+            const s = Math.floor(audio.duration % 60).toString().padStart(2, '0');
+            dur.textContent = `${m}:${s}`;
+        }
+    }, true);
+
+    messages.addEventListener('ended', e => {
+        if (!e.target.matches || !e.target.matches('.music-card audio')) return;
+        const btn = e.target.closest('.music-card').querySelector('.music-play');
+        if (btn) btn.textContent = '▶';
+    }, true);
+
+    // ---- Voice messages (MediaRecorder) ----
+
+    const voiceBtn = document.getElementById('voiceBtn');
+    let recorder = null;
+    let recorderChunks = [];
+
+    if (voiceBtn) {
+        voiceBtn.addEventListener('click', async () => {
+            if (!activePeerId) return;
+            if (recorder && recorder.state === 'recording') {
+                recorder.stop();
+                return;
+            }
+            if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+                alert('MediaRecorder not supported in this browser');
+                return;
+            }
+            try {
+                const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+                const mime = MediaRecorder.isTypeSupported('audio/webm;codecs=opus')
+                    ? 'audio/webm;codecs=opus'
+                    : (MediaRecorder.isTypeSupported('audio/mp4') ? 'audio/mp4' : '');
+                recorder = mime ? new MediaRecorder(stream, { mimeType: mime }) : new MediaRecorder(stream);
+                recorderChunks = [];
+                recorder.addEventListener('dataavailable', e => { if (e.data.size > 0) recorderChunks.push(e.data); });
+                recorder.addEventListener('stop', async () => {
+                    voiceBtn.classList.remove('recording');
+                    stream.getTracks().forEach(t => t.stop());
+                    if (recorderChunks.length === 0) return;
+                    const blob = new Blob(recorderChunks, { type: recorder.mimeType || 'audio/webm' });
+                    const fd = new FormData();
+                    fd.append('audio', blob, 'voice.' + (recorder.mimeType.includes('mp4') ? 'm4a' : 'webm'));
+                    const res = await fetch(`/web/chat/${activePeerId}/voice`, { method: 'POST', body: fd });
+                    if (res.ok) loadMessages();
+                });
+                recorder.start();
+                voiceBtn.classList.add('recording');
+            } catch (e) {
+                alert('microphone access denied');
+            }
         });
     }
 

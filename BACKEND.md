@@ -1,0 +1,486 @@
+# Aphrodite — Backend documentation
+
+Spring Boot 3 application that powers the Telegram-style chat + Instagram/Twitter-style feed of Aphrodite. Java 17, WAR packaging (embedded Tomcat + Jasper for JSP), MongoDB, Cloudflare R2 for media, custom AES JWT, optional Twilio SMS.
+
+For the JSP/JS/CSS UI see [FRONTEND.md](FRONTEND.md).
+
+---
+
+## Stack
+
+| Layer | Tech |
+|---|---|
+| Runtime | Spring Boot 3.2.5, Java 17, WAR (embedded Tomcat + Jasper) |
+| Web | Spring MVC + Spring WebSocket |
+| Persistence | MongoDB sync driver 4.11.2 (wrapped in `@Repository`) |
+| Object storage | Cloudflare R2 via AWS SDK v2 (S3-compatible) |
+| Mail | Spring Boot Starter Mail (`JavaMailSender`) |
+| SMS | Twilio Java SDK 10.x (optional, with `noop` fallback) |
+| Auth | Custom AES-CBC + Base64 JWT (preserved from v1) + rotating refresh token |
+| i18n | `ResourceBundleMessageSource` + `CookieLocaleResolver` |
+| Boilerplate | Lombok |
+
+---
+
+## Project layout
+
+```
+src/main/java/it/adrian/code/
+├── AphroditeApplication.java                 # @SpringBootApplication entry
+├── config/
+│   ├── AphroditeProperties.java              # @ConfigurationProperties("aphrodite")
+│   ├── EnemiesFieldMigration.java            # boot-time Mongo migrations
+│   ├── I18nConfig.java                       # MessageSource + CookieLocaleResolver
+│   ├── MongoConfig.java                      # MongoClient with timeouts
+│   ├── R2Config.java                         # S3Client → Cloudflare R2
+│   ├── WebConfig.java                        # CORS + arg resolver
+│   └── WebSocketConfig.java                  # signaling handler + idle timeout
+├── repository/                               # Mongo collection wrappers
+│   ├── CollectionNames.java
+│   ├── CallRepository.java
+│   ├── GroupRepository.java
+│   ├── MessageRepository.java
+│   ├── PendingLoginRepository.java
+│   ├── PendingRegistrationRepository.java
+│   ├── PostRepository.java
+│   ├── QrChallengeRepository.java
+│   ├── RefreshTokenRepository.java
+│   ├── StickerRepository.java
+│   ├── StoryRepository.java
+│   ├── SystemIconRepository.java
+│   └── UserRepository.java
+├── service/                                  # business logic
+│   ├── AdminService.java                     # ban / restrict / ghost
+│   ├── AuthService.java                      # password login + 2FA branch
+│   ├── AuthTokens.java                       # record(authToken, refreshToken)
+│   ├── CallService.java
+│   ├── ChatService.java                      # send/edit/delete/reply/forward
+│   ├── CryptoService.java                    # AES-CBC sign/verify (JWT)
+│   ├── FeedService.java                      # cursor-paginated timeline
+│   ├── GroupService.java                     # groups + channels (is_channel)
+│   ├── JwtService.java                       # custom JWT issue + validate
+│   ├── MailService.java
+│   ├── MediaService.java                     # photo / video / audio uploads
+│   ├── MessageCryptoService.java             # at-rest body encryption
+│   ├── OtpChannel.java                       # enum EMAIL / SMS
+│   ├── OtpService.java                       # password-reset OTP
+│   ├── PasswordService.java                  # SHA-256
+│   ├── PrivacyService.java                   # last_seen / calls / messages
+│   ├── ProfileService.java
+│   ├── QrLoginService.java                   # passwordless QR
+│   ├── RefreshTokenService.java              # rotation + family reuse-detect
+│   ├── RegistrationService.java              # OTP-gated 2-step signup
+│   ├── RestrictionService.java               # admin gates (story/post/...)
+│   ├── SmsService.java                       # Twilio (or noop)
+│   ├── SocialService.java                    # friends + enemies
+│   ├── StickerService.java
+│   ├── StorageService.java                   # R2 upload
+│   ├── StoryService.java
+│   ├── SystemIconService.java                # admin overrides for UI icons
+│   ├── TwoFactorService.java                 # 2FA opt-in
+│   └── UserService.java
+├── ws/
+│   ├── CallSignalingHandler.java             # WebRTC offer/answer/ICE relay
+│   ├── RealtimeNotifier.java                 # server-side WS push (new-message)
+│   └── SignalingHandshakeInterceptor.java    # cookie-JWT auth at handshake
+├── util/
+│   ├── IdGenerator.java
+│   ├── PhoneFormatter.java
+│   └── TimeUtil.java
+└── web/
+    ├── controller/api/                       # /api/* (Bearer JWT)
+    ├── controller/web/                       # /web/* (cookie session, browser)
+    ├── dto/                                  # Jakarta-validated request records
+    ├── exception/                            # ApiException + GlobalExceptionHandler
+    └── security/                             # JWT filter + @AuthUser resolver
+```
+
+---
+
+## Configuration (`application.yml` + env override)
+
+| Key | Default | Note |
+|---|---|---|
+| `server.port` | `${APHRODITE_PORT:80}` | HTTP port |
+| `server.tomcat.connection-timeout` | `20000` | ms — initial request line |
+| `server.tomcat.keep-alive-timeout` | `30000` | ms — idle on kept-alive conn |
+| `server.tomcat.max-connections` | `8192` | |
+| `server.tomcat.threads.max` | `200` | |
+| `server.shutdown` | `graceful` | with `spring.lifecycle.timeout-per-shutdown-phase: 30s` |
+| `spring.servlet.multipart.max-file-size` | `50MB` | |
+| `spring.mvc.async.request-timeout` | `30000` | ms |
+| `aphrodite.jwt.secret` | `${APHRODITE_JWT_SECRET:B374A26A71490437}` | AES-CBC key |
+| `aphrodite.jwt.expiration-seconds` | `900` | 15min — rotate via refresh |
+| `aphrodite.jwt.refresh-expiration-seconds` | `604800` | 7d |
+| `aphrodite.jwt.qr-challenge-ttl-seconds` | `60` | |
+| `aphrodite.jwt.login-2fa-ttl-seconds` | `300` | |
+| `aphrodite.mongo.uri` | `${MONGO_URI:mongodb://localhost:27017}` | |
+| `aphrodite.mongo.database` | `${MONGO_DATABASE:aphrodite}` | |
+| `aphrodite.mongo-timeouts.{connect,socket,server-selection}-ms` | `5000 / 15000 / 5000` | |
+| `aphrodite.r2.{account-id,access-key-id,secret-access-key,bucket-name,public-domain}` | env vars | |
+| `aphrodite.r2-timeouts.{connect,socket}-ms` | `5000 / 30000` | |
+| `aphrodite.signaling.path` | `/ws/signaling` | |
+| `aphrodite.signaling.max-session-idle-timeout-ms` | `600000` | 10min |
+| `aphrodite.registration.otp-ttl-seconds` | `600` | 10min |
+| `aphrodite.sms.provider` | `${SMS_PROVIDER:noop}` | `noop` or `twilio` |
+| `aphrodite.sms.{account-sid,auth-token,from-number}` | env (Twilio) | |
+| `aphrodite.cors-allowed-origin` | `*` | |
+| `aphrodite.online-threshold-seconds` | `300` | online presence window |
+| `aphrodite.story-ttl-seconds` | `86400` | 24h |
+| SMTP (`spring.mail.*`) | `ssl0.ovh.net:587` | starttls + 5s/10s timeouts |
+
+---
+
+## MongoDB schema
+
+Database: `aphrodite`. All collections.
+
+### `userData`
+```jsonc
+{
+  "_id": "5288764",                       // user_id
+  "username": "Adrian",
+  "number": "+393519508016",
+  "hash_password": "<sha256>",
+  "biography": "...",
+  "profile_pic": "https://.../pic.jpg",
+  "role": "user" | "admin",
+  "banned": false,
+  "restrictions": ["story", "post", ...],
+  "friends": ["6741019"],
+  "enemies": ["1234567"],                 // ex `blocked`, migrated on boot
+  "last_seen": 1698765432,                // unix epoch sec
+  "otp_code": "<sha256>",                 // only during password reset
+  "two_factor": { "enabled": true, "channel": "email" },
+  "privacy": { "last_seen": "friends", "calls": "everyone", "messages": "friends" }
+}
+```
+
+### `messages`
+```jsonc
+{
+  "_id": "9824250",
+  "from": "5288764",
+  "to": "6741019",                        // peer user_id OR group_id
+  "message": "enc:<base64-aes>",          // ciphertext (legacy plaintext also works)
+  "timestamp": "2026-04-30 12:34:56",
+  "forwarded_from": { "user_id": "...", "username": "...", "message_id": "..." },
+  "replies": [{ "reply_id": "...", "from": "...", "content": "enc:...", "timestamp": "..." }]
+}
+```
+
+### `posts`
+```jsonc
+{
+  "_id": "1234567",
+  "author_id": "5288764",
+  "content": "...",
+  "media_url": "https://.../...mp4",
+  "media_type": "video/mp4",
+  "likes": ["6741019"],
+  "comments": [{ "comment_id": "...", "author_id": "...", "content": "...", "created_at": ... }],
+  "reposted_from": { "post_id": "...", "author_id": "...", "author_username": "...", ... },
+  "created_at": 1698765432
+}
+```
+
+### `stories`
+`{ _id, user_id, media_url, media_type, caption, created_at }` — TTL applied via `aphrodite.story-ttl-seconds` server-side filter.
+
+### `calls`
+`{ _id, from, to, status: pending|answered|rejected|ended, created_at, updated_at }`
+
+### `groups`
+```jsonc
+{
+  "_id": "...",
+  "name": "...",
+  "description": "...",
+  "owner_id": "...",
+  "is_channel": true | false,
+  "members": ["..."],
+  "writers": ["..."],                      // subset of members allowed to post
+  "created_at": ...
+}
+```
+
+### `stickers`
+`{ _id, shortcode: ":rotfl:", image_url, mime, uploaded_by, created_at }`
+
+### `system_icons`
+`{ _id: "chat", image_url, updated_at }` — keyed by stable identifier.
+
+### Auth state (TTL-cleaned)
+- `pending_registrations` — `{ _id (challenge), username, hash_password, number, email, otp_hash, expires_at }` — TTL on `expires_at`
+- `pending_logins` — `{ _id (challenge), user_id, otp_hash, expires_at }` — TTL on `expires_at`
+- `refresh_tokens` — `{ token, user_id, family_id, revoked, expires_at, issued_at }` — TTL on `expires_at`, unique on `token`
+- `qr_challenges` — `{ _id, nonce, status: pending|approved, approved_user_id, expires_at }` — TTL on `expires_at`
+
+---
+
+## Authentication
+
+### Custom JWT (preserved verbatim from v1)
+- Envelope: `Base64({ "accessToken": Base64(AES(session)), "signature": AES(header) })`
+- `session` carries `username`, `hash_password`, `role`, `renewal`, `expiration` (epoch sec)
+- AES key in `aphrodite.jwt.secret`
+- `JwtService.issue` / `validate` are 1:1 ports of the original v1 logic
+
+### Transports
+- **REST `/api/*`** → `Authorization: Bearer <token>` (mobile / integrations)
+- **Web `/web/*`** + JSP → HTTP-only cookie `aphrodite_session`
+- **WebSocket** `/ws/signaling` → cookie validated in handshake by `SignalingHandshakeInterceptor`
+
+### Refresh tokens
+- Short JWT (15min) + opaque refresh token (7d) in cookie `aphrodite_refresh`
+- `RefreshTokenService.rotate()` rotates within the same `family_id`; **reuse of a revoked refresh nukes the entire family** (OWASP token-theft pattern)
+- Endpoint `POST /api/auth/refresh` and `POST /web/auth/refresh`
+
+### 2FA opt-in
+- `/settings` → `two_factor: { enabled, channel: email|sms }`
+- When enabled, password login returns `{state:"2fa_required", challenge_id}`
+- Step 2: `POST /api/login/2fa` (or `/web/login/2fa`) with `{challenge_id, otp_code}` → tokens
+- OTP in `pending_logins` with 5-min TTL
+
+### QR passwordless
+- `POST /api/auth/qr/start` → `{challenge_id, nonce, payload, ttl_seconds}` (60s TTL)
+- Originator polls `GET /api/auth/qr/status?challenge_id=`
+- Authenticated peer scans QR → `POST /api/auth/qr/approve` with `{challenge_id, nonce}`
+- Atomic `pending → approved` transition guarded by nonce match
+- On status=approved the polling client receives `{authToken, refreshToken}` once and the challenge is **deleted** (single redeem)
+
+### OTP-gated registration
+- `POST /api/register` `{username, password, country_code, number, email, channel: email|sms}` → `{state:"pending", challenge_id}`
+- `POST /api/register/confirm` `{challenge_id, otp_code}` → tokens
+- TTL 10 min on `pending_registrations`
+
+---
+
+## REST API `/api/*`
+
+### Auth (public)
+| Method | Path | Body |
+|---|---|---|
+| POST | `/api/login` | `{username, password}` → `{state:"ok", authToken, refreshToken}` or `{state:"2fa_required", challenge_id}` |
+| POST | `/api/login/2fa` | `{challenge_id, otp_code}` → tokens |
+| POST | `/api/register` | `{username, password, country_code, number, email?, channel?}` → `{state:"pending", challenge_id}` |
+| POST | `/api/register/confirm` | `{challenge_id, otp_code}` → `{state:"success", authToken, refreshToken}` |
+| POST | `/api/auth/refresh` | `{refreshToken}` → rotated tokens |
+| POST | `/api/auth/qr/start` | → `{challenge_id, nonce, payload, ttl_seconds}` |
+| POST | `/api/auth/qr/approve` | `{challenge_id, nonce}` (auth required) |
+| GET | `/api/auth/qr/status?challenge_id=` | `{status, [authToken, refreshToken]}` |
+| POST | `/api/requestOTP` | `{username, email?, channel?}` |
+| POST | `/api/resetPassword` | `{username, otp_code, new_password}` |
+
+### User & profile
+| Method | Path |
+|---|---|
+| GET | `/api/getMe` |
+| GET | `/api/getUserById?user_id=` |
+| GET | `/api/getUserByName?username=` |
+| GET | `/api/getUserStatus?user_id=` (privacy-gated) |
+| POST | `/api/changePassword` `{current_password, new_password}` |
+| POST | `/api/updateProfileBiography` `{profile_biography}` |
+| POST | `/api/updateProfilePhoto` (raw image body, header Content-Type) |
+
+### Chat
+| Method | Path |
+|---|---|
+| POST | `/api/sendMessage?chat_id=` `{message}` |
+| POST | `/api/editMessage?message_id=` `{message_content}` |
+| GET | `/api/deleteMessage?message_id=` |
+| GET | `/api/getUpdate?chat_id=` |
+| GET | `/api/replyMessage?message_id=&content=` |
+| POST | `/api/forwardMessage?message_id=&chat_id=` |
+
+### Media (raw binary body)
+| Method | Path | Content-Type |
+|---|---|---|
+| POST | `/api/sendPhoto?chat_id=` | `image/jpg` `image/jpeg` `image/png` |
+| POST | `/api/sendVideo?chat_id=` | `video/mp4` |
+| POST | `/api/sendAudio?chat_id=` | `audio/mpeg` `audio/mp4` `audio/webm` `audio/ogg` |
+
+### Stories
+| Method | Path |
+|---|---|
+| POST | `/api/createStory?caption=` (raw body) |
+| GET | `/api/getStories?user_id=` |
+| DELETE | `/api/deleteStory?story_id=` |
+
+### Calls
+| Method | Path |
+|---|---|
+| POST | `/api/initiateCall?callee_id=` |
+| GET | `/api/answerCall?call_id=&accept=` |
+| GET | `/api/endCall?call_id=` |
+| GET | `/api/getCallStatus?call_id=` |
+
+### Social
+| Method | Path |
+|---|---|
+| POST | `/api/addFriend?user_id=` |
+| POST | `/api/removeFriend?user_id=` |
+| GET | `/api/getFriends` |
+| POST | `/api/blockUser?user_id=` |
+| POST | `/api/unblockUser?user_id=` |
+| GET | `/api/getBlockedUsers` |
+
+> JSON keys preserve `blocked`/`getBlockedUsers` for compatibility; storage is `enemies`.
+
+### Feed
+| Method | Path |
+|---|---|
+| POST | `/api/feed` (multipart `content`+`media`) |
+| GET | `/api/feed?cursor=&limit=` → `{items, nextCursor}` |
+| GET | `/api/feed/by/{authorId}?cursor=&limit=` |
+| POST | `/api/feed/{postId}/like` / DELETE same |
+| POST | `/api/feed/{postId}/comment?text=` |
+| POST | `/api/feed/{postId}/repost` |
+| DELETE | `/api/feed/{postId}` |
+
+### Groups & broadcast channels (one schema, two URLs)
+| Method | Path |
+|---|---|
+| POST | `/api/groups?name=&description=&is_channel=` |
+| GET | `/api/groups` (mine) |
+| GET | `/api/groups/{id}` |
+| POST | `/api/groups/{id}/members/{userId}` (owner only) / DELETE same |
+| POST | `/api/groups/{id}/writers/{userId}` (owner only) / DELETE same |
+| POST | `/api/groups/{id}/messages?message=` (writer only) |
+| GET | `/api/groups/{id}/messages` (member only) |
+
+### Stickers + system icons
+| Method | Path |
+|---|---|
+| GET | `/api/stickers` |
+| POST | `/api/admin/stickers` (multipart shortcode + file) |
+| DELETE | `/api/admin/stickers/{stickerId}` |
+| GET | `/api/system-icons` |
+| POST | `/api/admin/system-icons/{key}` (multipart file) |
+| DELETE | `/api/admin/system-icons/{key}` |
+
+### Admin (role gate)
+| Method | Path |
+|---|---|
+| GET | `/api/admin/users` |
+| POST | `/api/admin/ban/{userId}` / `/api/admin/unban/{userId}` |
+| POST | `/api/admin/restrict/{userId}?permissions=story,post,...` |
+| GET | `/api/admin/inspect/{userId}` (👻 ghost — audit log) |
+| GET | `/api/admin/inspect/{userId}/conversation/{peerId}` (👻 audit log) |
+
+---
+
+## Web `/web/*` (browser, cookie session)
+
+Mirrors the REST surface for the JSP UI; identical handlers go through the same services. Same paths conceptually but cookie-authenticated and JSON-fragment-shaped for AJAX consumption (see [FRONTEND.md](FRONTEND.md)).
+
+Key web-only endpoints:
+- `POST /web/login`, `/web/login/2fa`, `/web/register/start`, `/web/register/confirm`, `/web/logout`
+- `POST /web/auth/refresh` (cookie-driven), `POST /web/auth/qr/start`, `GET /web/auth/qr/status`
+- `GET /web/user/{userId}/status` (real-time presence)
+- `POST /web/chat/{peerId}/voice` (multipart `audio`)
+- `POST /web/settings/privacy`, `/web/settings/2fa`
+- `GET /web/i18n/{lang}.json`
+
+---
+
+## WebSocket signaling
+
+Endpoint `ws://<host>/ws/signaling`, authenticated by `SignalingHandshakeInterceptor` against the `aphrodite_session` cookie.
+
+### Envelope
+Client → server:
+```json
+{ "type": "incoming-offer" | "answer" | "ice-candidate" | "hangup",
+  "to": "<peer userId>", "callId": "...", "sdp": {...} | "candidate": {...} }
+```
+The server stamps `from` server-side from the authenticated session — peers cannot spoof identity.
+
+Server → client (push):
+- `incoming-offer` / `answer` / `ice-candidate` / `hangup` — peer-to-peer relay
+- `peer-unreachable` — destination offline
+- `new-message` `{from, message_id, preview}` — pushed by `RealtimeNotifier` from `ChatService.send`
+
+`RealtimeNotifier.notifyNewMessage(toUserId, fromUserId, messageId, preview)` is called at the end of `ChatService.send` on every successful insert.
+
+---
+
+## Privacy
+
+`PrivacyService` enforces 3 fields (`everyone`/`friends`/`nobody`, default `friends`):
+- `last_seen` — `UserService.getStatus` masks to `"private"` when not allowed
+- `calls` — `CallService.initiate` returns empty Optional
+- `messages` — `ChatService.send` returns empty Optional
+
+**Bidirectional block** (`SocialService.eitherBlocked`): if A blocked B or B blocked A, neither can DM, call, send media, or see the other's stories.
+
+---
+
+## Restrictions (admin)
+
+Token list on `userData.restrictions`. `RestrictionService.assertAllowed(userId, token)` is the gate. Tokens:
+
+| Token | Effect |
+|---|---|
+| `story` | Cannot create stories |
+| `post` | Cannot create feed posts (incl. repost) |
+| `media` | Cannot send photo/video/audio in chat |
+| `message` | Cannot send chat messages |
+| `call` | Cannot initiate calls |
+
+---
+
+## Ghost mode (admin · T&S)
+
+- `GET /admin/inspect/{userId}` — 360° user view (profile, friends, enemies, restrictions)
+- `GET /web/admin/inspect/{userId}/conversation/{peerId}` — chat history of any pair
+
+Every access logs `AUDIT ghost-{inspect,conversation} admin=<who> ...` on WARN level for traceability.
+
+---
+
+## Encryption-at-rest (NOT E2EE)
+
+`MessageCryptoService` wraps `CryptoService` (AES-CBC + Base64). Marker `enc:` prefixes ciphertext; rows without it are returned as-is for backward compatibility.
+
+`MessageRepository` encrypts on `insertMessage`/`insertForwarded`/`updateContent`/`appendReply` and decrypts in `findById`/`conversation`/`getReplies`.
+
+> ⚠ The server holds the key — admin ghost mode and full DB access read plaintext. This is **encryption-at-rest with admin override**, not real end-to-end encryption. By design, for moderation.
+
+---
+
+## Boot-time migrations
+
+`EnemiesFieldMigration` runs idempotently on each startup:
+- `userData.blocked` → `userData.enemies`
+- `userData.role: "staff"` → `role: "admin"`
+
+TTL indexes on `pending_*`, `refresh_tokens`, `qr_challenges` are created from the repositories' constructors (idempotent — ignored if already exists with different definition).
+
+---
+
+## Build & deploy
+
+Prerequisites:
+- JDK 17, Maven 3.9+
+- MongoDB reachable at `MONGO_URI`
+- Cloudflare R2 bucket + credentials
+- SMTP (and optionally Twilio) for OTP delivery
+
+```bash
+mvn -DskipTests clean package
+# → target/aphrodite-backend-2.0.0.war
+mvn spring-boot:run
+# or:  java -jar target/aphrodite-backend-2.0.0.war
+```
+
+---
+
+## Security notes
+
+- ⚠ Default JWT secret (`B374A26A71490437`) is committed for v1 backward-compat and is also the default at-rest message-encryption key. In prod **override** with `APHRODITE_JWT_SECRET`. Rotating it invalidates outstanding sessions and renders existing encrypted messages unreadable — plan a migration window.
+- ⚠ R2 dev credentials live in the `legacy` branch's history (`config.yaml` at commit `f9e19e9`). Rotate them on the Cloudflare dashboard before sharing the repo publicly.
+- Passwords are SHA-256 (preserved from v1). bcrypt/argon2 with lazy migration on next login is recommended for v2.x.
+- Cookies are HTTP-only, `Secure=false` in dev. **Set `Secure=true`** behind HTTPS in prod (`WebAuthController.buildCookie`).
+- Logout clears cookies and revokes the refresh token server-side; access JWTs are not blacklist-tracked individually (their 15-min TTL is the bound).
+- Admin actions (ban / restrict / ghost) are **audit-logged** at WARN level for compliance.

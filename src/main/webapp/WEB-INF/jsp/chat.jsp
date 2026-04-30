@@ -25,6 +25,7 @@
         <footer class="composer" id="composer" hidden style="position:relative;">
             <button id="stickerBtn" type="button" class="link" title="Stickers">😀</button>
             <input type="text" id="messageInput" placeholder="<spring:message code='ui.label.compose_placeholder'/>" autocomplete="off">
+            <button id="voiceBtn" type="button" class="link" title="<spring:message code='ui.action.voice'/>">🎤</button>
             <button id="sendBtn" class="primary"><spring:message code="ui.action.send"/></button>
             <div class="sticker-picker" id="stickerPicker"></div>
         </footer>

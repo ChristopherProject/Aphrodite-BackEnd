@@ -2,8 +2,10 @@ package it.adrian.code.web.controller.web;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import it.adrian.code.service.ChatService;
+import it.adrian.code.service.MediaService;
 import it.adrian.code.service.SocialService;
 import it.adrian.code.service.UserService;
+import it.adrian.code.web.exception.ApiException;
 import it.adrian.code.web.security.AuthUser;
 import it.adrian.code.web.security.AuthenticatedUser;
 import lombok.RequiredArgsConstructor;
@@ -15,7 +17,9 @@ import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.ResponseBody;
+import org.springframework.web.multipart.MultipartFile;
 
+import java.io.IOException;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -32,6 +36,7 @@ public class WebChatController {
     private final ChatService chat;
     private final SocialService social;
     private final UserService users;
+    private final MediaService media;
 
     /***
      *
@@ -73,14 +78,8 @@ public class WebChatController {
                                     @RequestParam("message") String message) {
         Map<String, Object> response = new LinkedHashMap<>();
         chat.send(caller.userId(), peerId, message).ifPresentOrElse(
-                id -> {
-                    response.put("ok", true);
-                    response.put("message_id", id);
-                },
-                () -> {
-                    response.put("ok", false);
-                    response.put("error", "cannot send message");
-                }
+                id -> { response.put("ok", true); response.put("message_id", id); },
+                () -> { response.put("ok", false); response.put("error", "cannot send message"); }
         );
         return response;
     }
@@ -114,6 +113,50 @@ public class WebChatController {
                                       @PathVariable String messageId) {
         Map<String, Object> response = new LinkedHashMap<>();
         response.put("ok", chat.delete(messageId, caller.userId()));
+        return response;
+    }
+
+    /***
+     *
+     * @param caller authenticated user (the forwarder)
+     * @param messageId message id to forward
+     * @param to destination user id (form param)
+     * @return success flag and the new message id.
+     */
+    @PostMapping("/web/chat/message/{messageId}/forward")
+    @ResponseBody
+    public Map<String, Object> forward(@AuthUser AuthenticatedUser caller,
+                                       @PathVariable String messageId,
+                                       @RequestParam("to") String to) {
+        Map<String, Object> response = new LinkedHashMap<>();
+        chat.forward(messageId, caller.userId(), to).ifPresentOrElse(
+                id -> { response.put("ok", true); response.put("message_id", id); },
+                () -> response.put("ok", false)
+        );
+        return response;
+    }
+
+    /***
+     *
+     * @param caller authenticated user (the sender)
+     * @param peerId recipient user id
+     * @param audio multipart voice clip (typically audio/webm from MediaRecorder)
+     * @return success flag and the uploaded media URL (the message body itself
+     *         is the URL — the chat.js renderer detects audio URLs and shows
+     *         an inline {@code <audio controls>} player).
+     */
+    @PostMapping("/web/chat/{peerId}/voice")
+    @ResponseBody
+    public Map<String, Object> voice(@AuthUser AuthenticatedUser caller,
+                                     @PathVariable String peerId,
+                                     @RequestParam("audio") MultipartFile audio) throws IOException {
+        if (audio == null || audio.isEmpty()) throw ApiException.badRequest("missing audio");
+        String contentType = audio.getContentType();
+        String url = media.sendAudio(audio.getInputStream(), caller.userId(), peerId,
+                contentType == null ? "audio/webm" : contentType);
+        Map<String, Object> response = new LinkedHashMap<>();
+        response.put("ok", true);
+        response.put("media_url", url);
         return response;
     }
 }

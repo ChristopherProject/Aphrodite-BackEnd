@@ -1,0 +1,309 @@
+# Aphrodite — Frontend documentation
+
+JSP-rendered server-side UI with vanilla JavaScript + AJAX (no framework). Telegram-style layout: dark sidebar, central panel, bubble messages, lazy-loaded feed, call overlay.
+
+For the Spring Boot backend it talks to see [BACKEND.md](BACKEND.md).
+
+---
+
+## Stack
+
+- **Server-rendered**: JSP + JSTL via Spring MVC (`spring.mvc.view.prefix=/WEB-INF/jsp/`, `suffix=.jsp`)
+- **Client-side**: vanilla JS (ES2020), no build step, no framework
+- **Styling**: hand-written CSS in `static/css/telegram.css` (no preprocessor)
+- **Real-time**: native `WebSocket` (single connection from `call.js`, dispatches CustomEvents to other modules)
+- **Localization**: server-side via `<spring:message>` + client-side bundle fetched at boot from `/web/i18n/{lang}.json`
+- **3rd-party JS**: only `qrcode` (loaded from jsDelivr CDN by `qr-login.jsp`; scheduled to be vendored locally on 2026-05-14 by routine `trig_01Qa9pXqX45sCgYNxg7SdXE7`)
+
+---
+
+## Source layout
+
+```
+src/main/webapp/WEB-INF/jsp/
+├── layout/
+│   ├── head.jspf                       # <head>: charset, viewport, title, telegram.css
+│   └── sidebar.jspf                    # nav, logout button, lang select, refresh.js
+├── login.jsp                           # 2-step (password + optional 2FA)
+├── register.jsp                        # 2-step OTP (email|sms channel)
+├── qr-login.jsp                        # passwordless QR
+├── chat.jsp                            # contacts pane + chat pane + composer
+├── feed.jsp                            # lazy-loaded timeline + compose dialog
+├── profile.jsp                         # own profile (bio + photo upload)
+├── profile-other.jsp                   # someone else's profile (add friend / block)
+├── enemies.jsp                         # blocked-users list
+├── settings.jsp                        # privacy + 2FA
+├── groups.jsp                          # 👥 groups list
+├── channels.jsp                        # 📢 channels list
+├── admin.jsp                           # admin panel (user table, ban/unban, ghost link)
+├── admin-inspect.jsp                   # ghost-mode 360° + conversation reader
+└── admin-assets.jsp                    # sticker upload + system icon overrides
+
+src/main/resources/static/
+├── css/telegram.css                    # full theme + components
+├── images/default-avatar.svg
+└── js/
+    ├── i18n.js                         # bundle fetcher + window.t()
+    ├── auth.js                         # legacy logout-button shim (sidebar)
+    ├── refresh.js                      # 14-min refresh-token rotator
+    ├── login.js                        # password + 2FA flow
+    ├── register.js                     # OTP-gated 2-step signup
+    ├── qr-login.js                     # QR passwordless polling
+    ├── chat.js                         # chat polling, send, edit, forward, voice, stickers, music card, toast push
+    ├── call.js                         # WebRTC client + signaling WS + new-message dispatcher
+    ├── feed.js                         # IntersectionObserver lazy load, like, comment, repost
+    ├── profile.js                      # bio + photo upload, friend / enemy buttons
+    ├── settings.js                     # privacy + 2FA forms
+    ├── groups.js                       # group/channel list + create dialog
+    ├── admin.js                        # ban/unban
+    ├── admin-inspect.js                # ghost mode load conversation, restrict form
+    └── admin-assets.js                 # sticker + icon upload/delete
+```
+
+---
+
+## Layout & theme
+
+**Two-column app shell** (`body.app`): fixed-width dark `.sidebar` (`#17212b`) on the left, flex-1 `.layout-main` on the right. Inside `layout-main`:
+
+- Chat → `chat-list` + `chat-pane` (3-column-feel)
+- Feed → single `feed-pane` with centered `.feed`
+- Profile / Settings / Admin → centered `.profile-card` inside `profile-pane`
+
+**Bubbles** (`.bubble.me` / `.bubble.other`): rounded `border-radius: 14px`, mine right-aligned `#2b5278` white text, theirs left-aligned white background. Hover reveals action buttons (`.bubble:hover .actions { display: flex }`).
+
+**Color tokens** in `:root`:
+```
+--sidebar-bg: #17212b;       --sidebar-fg: #e1e4e8;
+--bubble-me: #2b5278;        --bubble-other: #ffffff;
+--accent: #5288c1;           --danger: #e74c3c;
+--muted: #708499;            --border: rgba(0,0,0,0.06);
+```
+
+---
+
+## Authentication flow (browser side)
+
+The session lives on **two HTTP-only cookies** set by the backend; the JS never sees the token directly:
+
+| Cookie | Lifetime | Use |
+|---|---|---|
+| `aphrodite_session` | 15 min | Short JWT, auto-sent on every same-origin fetch |
+| `aphrodite_refresh` | 7 days | Refresh token, sent only to `/web/auth/refresh` and `/web/logout` |
+
+### `refresh.js` (loaded by `sidebar.jspf`)
+Runs `setInterval(rotate, 14*60*1000)`. Calls `POST /web/auth/refresh`; on `ok:false` redirects to `/login`. Backend rotates both cookies in the same response.
+
+### Login (`login.js`)
+Password-only:
+1. `POST /web/login` → on `{ok:true, redirect}` → `window.location.href = redirect`
+
+With 2FA on:
+1. `POST /web/login` → `{ok:true, two_factor:true, challenge_id}`
+2. UI swaps to OTP form
+3. `POST /web/login/2fa` `{challenge_id, otp_code}` → tokens via cookies + redirect
+
+### QR passwordless (`qr-login.js`)
+1. `POST /web/auth/qr/start` → `{challenge_id, payload, ttl_seconds}`
+2. Render `payload` as QR via `qrcode.min.js` (CDN today, vendored locally on 2026-05-14)
+3. `setInterval(poll, 2000)` → `GET /web/auth/qr/status?challenge_id=`
+4. On `status:"approved"` the backend installs cookies and returns `{redirect:"/chat"}`; the JS does `window.location.href` for a **full reload** so sidebar/icons/privacy reflect the freshly authenticated user
+
+### Registration (`register.js`)
+1. `POST /web/register/start` `{username, password, country_code, number, email?, channel}` → `{ok, challenge_id}`
+2. UI swaps to OTP form (channel chosen by the user — email or SMS)
+3. `POST /web/register/confirm` `{challenge_id, otp_code}` → tokens via cookies + redirect to `/chat`
+
+---
+
+## Chat (`chat.js`)
+
+Single most complex module — handles polling, send, edit, delete, forward, stickers, voice notes, music cards, and toast notifications.
+
+### Conversation polling
+On contact click → `setInterval(loadMessages, 3000)` against `GET /web/chat/{peerId}/messages`. Renders into `#messages` via `renderMessages(list)`.
+
+### Message rendering (`renderBody(raw)`)
+Routing logic for the message body:
+
+1. **URL to media uploaded by us** (regex matches our R2 URLs by extension):
+   - `.webm` / `.ogg` → `<audio class="inline-voice" controls>` (voice-note bubble)
+   - `.mp3` / `.m4a` → **Telegram-style music card** (see below)
+   - `.mp4` → `<video class="inline-video" controls>`
+   - `.jpg` / `.jpeg` / `.png` / `.gif` → `<img class="inline-photo">`
+2. **Plain text** → `escapeHtml` + replace `:shortcode:` with `<img class="inline-sticker" src="{R2 url}">` from the local sticker catalog
+
+### Sticker picker
+Bootstrap fetches `GET /web/stickers` once and caches the catalog. Composer has a 😀 button that toggles `.sticker-picker.open` (4-column grid). Clicking a sticker appends `:shortcode:` to the input (the receiver's renderer turns it back into an inline image).
+
+### Voice notes (`MediaRecorder`)
+🎤 button toggles recording:
+1. `getUserMedia({audio:true})`
+2. `new MediaRecorder(stream, { mimeType: 'audio/webm;codecs=opus' })` (fallback `audio/mp4`)
+3. On stop → blob assembled, posted to `POST /web/chat/{peerId}/voice` as multipart `audio`
+4. `loadMessages()` re-renders the conversation; the new URL ends in `.webm` so `renderBody` shows it as a voice bubble
+
+### Music cards (Telegram-style)
+For uploaded `.mp3` / `.m4a` files (e.g. via `/api/sendAudio`) `renderMusicCard(url)` produces:
+```html
+<div class="music-card" data-music-src="...">
+  <button class="music-play" type="button">▶</button>
+  <div class="music-meta">
+    <div class="music-title">{filename}</div>
+    <div class="music-duration">--:--</div>
+  </div>
+  <audio preload="metadata" src="..."></audio>
+</div>
+```
+Delegated handlers on `#messages` wire:
+- Click on `.music-play` → toggles `audio.play()`/`pause()`, pauses other cards' audio first (single-track-at-a-time)
+- `loadedmetadata` → fills `.music-duration` with `m:ss`
+- `ended` → resets the play button glyph
+
+### Telegram-style new-message toast
+`call.js` opens the WS connection and dispatches `aphrodite-new-message` CustomEvents. `chat.js` subscribes:
+- If the message is from the **active peer** → just `loadMessages()`
+- Otherwise → bumps unread badge on the contact, slides in a `.toast` (top-right, 5s), beeps via `AudioContext`, and triggers a native `Notification` if the user granted permission
+
+### Other actions
+- **Edit** (own messages) → `prompt()` → `POST /web/chat/message/{id}/edit`
+- **Delete** (own messages) → `DELETE /web/chat/message/{id}`
+- **Forward** (any message) → `prompt()` for target user_id → `POST /web/chat/message/{id}/forward`
+
+### Last-seen / online indicators
+`refreshAllStatuses()` polls `GET /web/user/{id}/status` for every contact every 30s (`window.formatLastSeen` from `i18n.js` formats the result using `ui.time.now/minutes_ago/hours_ago/days_ago/never` with `{0}` interpolation).
+
+---
+
+## WebRTC calls (`call.js`)
+
+Contact rows have a 📞 button → `data-call-user="<userId>"`. Click triggers:
+
+1. `POST /web/call/initiate/{calleeId}` → `{call_id}`
+2. `getUserMedia({audio:true, video:true})`
+3. `new RTCPeerConnection({ iceServers: [{urls:'stun:stun.l.google.com:19302'}] })`
+4. Add local tracks, `createOffer()`, `setLocalDescription()`
+5. Send `{type:"incoming-offer", to, callId, sdp}` over WS
+
+Callee side: incoming-offer pops the overlay (Accept/Reject), on accept `POST /web/call/{call_id}/answer?accept=true` + the symmetric SDP/ICE dance.
+
+The full-screen overlay (`.call-overlay`) shows:
+- Remote video full-bleed
+- Local video as 28%-wide PIP bottom-right
+- 3-button bar: Accept / Reject / Hang up (CSS hides irrelevant ones based on `data-state`)
+
+The same WS connection fans out **non-call** messages (e.g. `new-message`) by dispatching `aphrodite-new-message` CustomEvents on `document` so other modules can subscribe without opening their own WS.
+
+---
+
+## Feed (`feed.js`)
+
+Cursor-based infinite scroll:
+
+1. `IntersectionObserver` on `#feedSentinel` (the loading marker at the bottom)
+2. When intersecting → `GET /web/feed/page?cursor=<last-created_at>` → `{items, nextCursor}`
+3. Items are appended via `renderCard(post)`. `nextCursor === null` ends the feed (sentinel text → `ui.feed.end`)
+
+### Card rendering
+- Header: avatar + author username + `created_at` formatted via `Date.toLocaleString()`
+- Body: text, then media (inline `<img>` or `<video controls>`)
+- Repost banner (when `post.reposted_from`): `🔁 <author> ${ui.label.reposted}` + the original embedded
+- Actions: ♥ like (toggles `.liked`, optimistic counter), 💬 comment (prompt), 🔁 repost
+
+### Compose
+`<dialog id="composeDialog">` with textarea + file picker (image/video). Submit → `POST /web/feed/post` (multipart) → on success the feed is **wiped and reloaded from the top**.
+
+---
+
+## Custom system icons (`SystemIconsAdvice`)
+
+Backend exposes `${icons}` to every JSP via `@ControllerAdvice`. Sidebar uses `<c:choose>`:
+```jsp
+<c:when test="${not empty icons['chat']}"><img src="${icons['chat']}" class="nav-icon"></c:when>
+<c:otherwise>💬</c:otherwise>
+```
+Default-emoji fallback when no admin override is in place. Same pattern for `feed`, `groups`, `channels`, `profile`, `blocked`, `settings`, `admin`, etc.
+
+Admin uploads via `/admin/assets` (`admin-assets.jsp` + `admin-assets.js`) — table of known keys with per-row file-input + `↑` button.
+
+---
+
+## i18n (`i18n.js`)
+
+On boot reads cookie `aphrodite_lang` (default `it`) and fetches `/web/i18n/{lang}.json` (full bundle). Exposes:
+
+```js
+window.t(key, ...args)              // 'ui.action.send' → "Invia"; placeholders {0}/{1}/...
+window.formatLastSeen(status)       // {is_online, last_seen} → "Online ora" / "Ultimo accesso 5 min fa"
+```
+
+After load, dispatches `i18n-ready` on `document` for late subscribers.
+
+Server-side: every JSP uses `<spring:message code="..."/>`. Switch language via `?lang=en|it|ru` (handled by `LocaleChangeInterceptor`, sets cookie).
+
+Bundles in `src/main/resources/i18n/messages_{it,en,ru}.properties` cover: menu, actions, labels, time formatting, privacy values, restriction tokens, admin labels, channel labels, 2FA / QR / register copy, voice & toast notifications.
+
+---
+
+## AJAX conventions
+
+- Every browser → backend call goes through `fetch()`, never form-action navigation (login / register / logout included)
+- POST bodies: `URLSearchParams` for forms, `FormData` for multipart (file uploads)
+- Backend endpoints under `/web/*` always return JSON `{ok: true|false, error?, redirect?, ...}`
+- The frontend **never** calls `/api/*` directly — those exist for mobile/programmatic clients
+
+---
+
+## Stylesheet anatomy (`telegram.css`)
+
+Rough sections, top-to-bottom:
+1. CSS variables (color tokens)
+2. Reset + body
+3. Sidebar + nav-link + lang select
+4. Layout main + chat-list + contact rows + avatars
+5. Chat pane + bubbles + composer
+6. Buttons (`.primary`, `.danger`, `.link`)
+7. Feed + post-card + sentinel
+8. Profile pane + auth pages + dialogs
+9. Admin table + chips
+10. Call overlay + video grid
+11. Toast stack + unread badge + repost banner
+12. Sidebar custom icons + sticker picker + sticker tile
+13. Music card + voice/photo/video inline + recording animation
+
+---
+
+## Browser compatibility
+
+Designed for evergreen browsers (Chrome 100+, Firefox 100+, Safari 15.4+, Edge). Hard requirements:
+- `fetch`, `Promise`, async/await
+- `IntersectionObserver` (feed lazy load)
+- `MediaRecorder` (voice notes — Safari 14.1+ for `audio/mp4`, all others `audio/webm`)
+- `RTCPeerConnection` + `getUserMedia` (calls)
+- `WebSocket` (signaling + push)
+- `<dialog>` element (compose modals — Safari 15.4+)
+- `Notification` API (toast push, optional — graceful skip if denied)
+- `AudioContext` (toast beep, optional)
+
+No polyfills are shipped. IE / very old mobile = unsupported by design.
+
+---
+
+## Adding a new browser-facing feature (recipe)
+
+1. **Backend service** + repository if persistence is needed (see [BACKEND.md](BACKEND.md))
+2. **Web controller** under `web/controller/web/` returning JSON `{ok, ...}` from a `@PostMapping("/web/<area>/<action>")` (mark with `@ResponseBody`)
+3. **Reuse the JWT cookie filter** — the controller can take `@AuthUser AuthenticatedUser caller` directly
+4. **JSP** if the feature needs its own page; otherwise add to an existing one
+5. **JS module** in `static/js/<feature>.js`, hooked up via `<script src="/js/<feature>.js">` at the bottom of the JSP
+6. **i18n keys** in all three properties files (`messages_{it,en,ru}.properties`)
+7. **CSS** at the bottom of `telegram.css` in a new commented section
+8. **Never bypass the AJAX convention** — no `<form action method="post">` that navigates; always `fetch` + JSON
+
+---
+
+## Known follow-ups
+
+- `auth.js` is mostly legacy after the auth-v2 migration (only the sidebar's `data-logout` button still uses it). Scheduled cleanup in routine `trig_01Qa9pXqX45sCgYNxg7SdXE7` on **2026-05-14** — will inline the logout fetch into `refresh.js` and delete `auth.js`
+- `qrcode.min.js` from jsDelivr → vendor locally to `static/js/vendor/qrcode.min.js` in the same routine (security: no third-party CDN at runtime, deterministic builds)
+- Read receipts / "is typing" indicator: not implemented; would naturally hang off the same WS push channel
