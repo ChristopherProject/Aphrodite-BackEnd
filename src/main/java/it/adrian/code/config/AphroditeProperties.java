@@ -21,6 +21,8 @@ public class AphroditeProperties {
     private MongoTimeouts mongoTimeouts = new MongoTimeouts();
     private R2Timeouts r2Timeouts = new R2Timeouts();
     private Registration registration = new Registration();
+    private Sms sms = new Sms();
+    private Security security = new Security();
 
     @Getter
     @Setter
@@ -76,5 +78,20 @@ public class AphroditeProperties {
     @Setter
     public static class Registration {
         private long otpTtlSeconds = 600;
+    }
+
+    @Getter
+    @Setter
+    public static class Sms {
+        private String provider = "noop";
+        private String accountSid;
+        private String authToken;
+        private String fromNumber;
+    }
+
+    @Getter
+    @Setter
+    public static class Security {
+        private boolean cookieSecure = false;
     }
 }

@@ -79,7 +79,9 @@ public class JwtService {
             String accessToken = envelope.path("accessToken").asText();
             String sessionEncrypted = new String(Base64.getDecoder().decode(accessToken), StandardCharsets.UTF_8);
             JsonNode session = mapper.readTree(crypto.read(sessionEncrypted));
-            if (!session.has("renewal") || !session.has("expiration")) return Optional.empty();
+            if (!session.has("renewal") || !session.has("expiration") || !session.has("serial")) {
+                return Optional.empty();
+            }
             long renewal = session.path("renewal").asLong();
             long expiration = session.path("expiration").asLong();
             long now = TimeUtil.nowSeconds();
@@ -87,10 +89,24 @@ public class JwtService {
             if (!TimeUtil.isTokenWithinWindow(now, renewal, expiration)) return Optional.empty();
             String inner = session.path("session").asText();
             JsonNode payload = mapper.readTree(new String(Base64.getDecoder().decode(inner), StandardCharsets.UTF_8));
-            String hash = payload.path("hash_password").asText();
-            Optional<Document> live = users.findByPasswordHash(hash);
+            // Bind the token to a *specific* account: look up by the serial
+            // (userId) embedded in the envelope, then verify the password hash
+            // still matches. With unsalted SHA-256 several users could share an
+            // identical hash, so a hash-only lookup would happily resolve any
+            // of them and rotating the password would not actually invalidate
+            // outstanding tokens. Resolving by serial fixes both.
+            String serial = session.path("serial").asText();
+            if (serial.isEmpty()) return Optional.empty();
+            Optional<Document> live = users.findById(serial);
             if (live.isEmpty()) return Optional.empty();
-            users.touchLastSeen(live.get().getString("username"), now);
+            String embeddedHash = payload.path("hash_password").asText();
+            String storedHash = live.get().getString("hash_password");
+            if (storedHash == null || embeddedHash.isEmpty() || !storedHash.equals(embeddedHash)) {
+                return Optional.empty();
+            }
+            String username = live.get().getString("username");
+            if (!username.equals(payload.path("username").asText())) return Optional.empty();
+            users.touchLastSeen(username, now);
             return Optional.of(payload);
         } catch (Exception e) {
             log.debug("token validation failed: {}", e.getMessage());

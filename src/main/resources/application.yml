@@ -86,6 +86,9 @@ aphrodite:
     account-sid: ${TWILIO_ACCOUNT_SID:}
     auth-token: ${TWILIO_AUTH_TOKEN:}
     from-number: ${TWILIO_FROM_NUMBER:}
+  security:
+    # Set to true behind HTTPS in prod so the auth cookies are flagged Secure.
+    cookie-secure: ${APHRODITE_COOKIE_SECURE:false}
 
 logging:
   level:

@@ -54,16 +54,6 @@ public class UserRepository {
 
     /***
      *
-     * @param hashedPassword the SHA-256 hash already stored on the user document
-     * @return the user matching this hash; used during JWT validation to confirm
-     *         the token still corresponds to a live account.
-     */
-    public Optional<Document> findByPasswordHash(String hashedPassword) {
-        return Optional.ofNullable(users.find(Filters.eq("hash_password", hashedPassword)).first());
-    }
-
-    /***
-     *
      * @param username account username (unique on database)
      * @param number normalized phone number (country code + national number)
      * @param hashedPassword SHA-256 hash of the plaintext password
