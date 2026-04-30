@@ -222,6 +222,15 @@ public class UserRepository {
 
     /***
      *
+     * @param userId target account id
+     * @param email recovery email used for OTP delivery (2FA, password reset)
+     */
+    public void setRecoveryEmail(String userId, String email) {
+        users.updateOne(Filters.eq("_id", userId), Updates.set("recovery_email", email));
+    }
+
+    /***
+     *
      * @param username account username (unique on database)
      * @param hashedOtp SHA-256 hash of the one-time code emailed to the user
      */

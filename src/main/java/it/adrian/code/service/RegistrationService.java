@@ -92,6 +92,10 @@ public class RegistrationService {
             throw ApiException.badRequest("this username is already taken");
         }
         String userId = users.createUser(username, doc.getString("number"), doc.getString("hash_password"));
+        String email = doc.getString("email");
+        if (email != null && !email.isBlank()) {
+            users.setRecoveryEmail(userId, email);
+        }
         pending.consume(challengeId);
         return refreshTokens.issueNew(username, userId, doc.getString("hash_password"), "user");
     }

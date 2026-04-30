@@ -64,18 +64,35 @@ public class MediaService {
      * @param input raw HTTP request body
      * @param fromId sender user id
      * @param chatId recipient user id
-     * @param contentType HTTP Content-Type (audio/mpeg or audio/mp4)
+     * @param contentType HTTP Content-Type (audio/mpeg, audio/mp4, audio/webm,
+     *                    audio/ogg) — webm/ogg are produced by the browser
+     *                    MediaRecorder for voice messages.
      * @return the uploaded media's public URL.
      */
     public String sendAudio(InputStream input, String fromId, String chatId, String contentType) {
-        if (contentType == null || (!contentType.startsWith("audio/mpeg") && !contentType.startsWith("audio/mp4"))) {
-            throw ApiException.badRequest("Invalid Content-Type. Expected audio/mpeg or audio/mp4.");
+        if (contentType == null || !isSupportedAudio(contentType)) {
+            throw ApiException.badRequest(
+                    "Invalid Content-Type. Expected audio/mpeg, audio/mp4, audio/webm or audio/ogg.");
         }
         guardMessageGate(fromId, chatId);
-        String ext = contentType.contains("mpeg") ? "mp3" : "m4a";
+        String ext = audioExtension(contentType);
         String url = storage.upload(input, fromId, ext, contentType, "audio");
         messages.insertMessage(fromId, chatId, url, TimeUtil.nowFormatted());
         return url;
+    }
+
+    private boolean isSupportedAudio(String contentType) {
+        return contentType.startsWith("audio/mpeg")
+                || contentType.startsWith("audio/mp4")
+                || contentType.startsWith("audio/webm")
+                || contentType.startsWith("audio/ogg");
+    }
+
+    private String audioExtension(String contentType) {
+        if (contentType.startsWith("audio/mpeg")) return "mp3";
+        if (contentType.startsWith("audio/mp4")) return "m4a";
+        if (contentType.startsWith("audio/ogg")) return "ogg";
+        return "webm";
     }
 
     /***
