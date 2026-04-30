@@ -1,0 +1,61 @@
+package it.adrian.code.service;
+
+import it.adrian.code.config.AphroditeProperties;
+import it.adrian.code.web.exception.ApiException;
+import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
+import org.springframework.stereotype.Service;
+import software.amazon.awssdk.core.sync.RequestBody;
+import software.amazon.awssdk.services.s3.S3Client;
+import software.amazon.awssdk.services.s3.model.PutObjectRequest;
+
+import java.io.ByteArrayInputStream;
+import java.io.IOException;
+import java.io.InputStream;
+import java.util.UUID;
+
+/**
+ * Uploads media to Cloudflare R2 (S3-compatible) and returns the public URL.
+ */
+@Slf4j
+@Service
+@RequiredArgsConstructor
+public class StorageService {
+
+    private final S3Client s3;
+    private final AphroditeProperties props;
+
+    /***
+     *
+     * @param input request body input stream containing the media bytes
+     * @param userId caller's user id (used in the object key)
+     * @param extension file extension to append to the object key (jpg/png/mp4)
+     * @param contentType the HTTP Content-Type for the uploaded object
+     * @param folder logical folder under the bucket (photo/video/profile_pic/...)
+     * @return the publicly accessible URL of the uploaded object.
+     */
+    public String upload(InputStream input, String userId, String extension, String contentType, String folder) {
+        try {
+            byte[] bytes = input.readAllBytes();
+            String key = folder + "/" + userId + "/" + UUID.randomUUID() + "." + extension;
+            s3.putObject(
+                    PutObjectRequest.builder()
+                            .bucket(props.getR2().getBucketName())
+                            .key(key)
+                            .contentType(contentType)
+                            .contentLength((long) bytes.length)
+                            .build(),
+                    RequestBody.fromInputStream(new ByteArrayInputStream(bytes), bytes.length)
+            );
+            String base = props.getR2().getPublicDomain();
+            if (base == null || base.isBlank()) {
+                base = "https://" + props.getR2().getAccountId() + ".r2.cloudflarestorage.com/"
+                        + props.getR2().getBucketName();
+            }
+            return base.endsWith("/") ? base + key : base + "/" + key;
+        } catch (IOException e) {
+            log.error("R2 upload failed", e);
+            throw ApiException.internal("media upload failed");
+        }
+    }
+}

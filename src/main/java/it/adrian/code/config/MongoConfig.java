@@ -1,0 +1,43 @@
+package it.adrian.code.config;
+
+import com.mongodb.ConnectionString;
+import com.mongodb.MongoClientSettings;
+import com.mongodb.client.MongoClient;
+import com.mongodb.client.MongoClients;
+import com.mongodb.client.MongoDatabase;
+import com.mongodb.client.gridfs.GridFSBucket;
+import com.mongodb.client.gridfs.GridFSBuckets;
+import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Configuration;
+
+import java.util.concurrent.TimeUnit;
+
+@Configuration
+public class MongoConfig {
+
+    public static final String MEDIA_BUCKET_NAME = "medias";
+
+    @Bean(destroyMethod = "close")
+    public MongoClient mongoClient(AphroditeProperties props) {
+        AphroditeProperties.MongoTimeouts t = props.getMongoTimeouts();
+        MongoClientSettings settings = MongoClientSettings.builder()
+                .applyConnectionString(new ConnectionString(props.getMongo().getUri()))
+                .applyToSocketSettings(b -> b
+                        .connectTimeout(t.getConnectMs(), TimeUnit.MILLISECONDS)
+                        .readTimeout(t.getSocketMs(), TimeUnit.MILLISECONDS))
+                .applyToClusterSettings(b -> b
+                        .serverSelectionTimeout(t.getServerSelectionMs(), TimeUnit.MILLISECONDS))
+                .build();
+        return MongoClients.create(settings);
+    }
+
+    @Bean
+    public MongoDatabase mongoDatabase(MongoClient client, AphroditeProperties props) {
+        return client.getDatabase(props.getMongo().getDatabase());
+    }
+
+    @Bean
+    public GridFSBucket gridFSBucket(MongoDatabase database) {
+        return GridFSBuckets.create(database, MEDIA_BUCKET_NAME);
+    }
+}

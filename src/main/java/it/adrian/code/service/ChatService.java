@@ -1,0 +1,144 @@
+package it.adrian.code.service;
+
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import it.adrian.code.repository.MessageRepository;
+import it.adrian.code.repository.UserRepository;
+import it.adrian.code.util.TimeUtil;
+import lombok.RequiredArgsConstructor;
+import org.bson.Document;
+import org.springframework.stereotype.Service;
+
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Optional;
+
+/**
+ * Messaging operations: send, edit, delete, reply and load conversation
+ * history. Sending is gated by mutual friendship and the recipient's blocked
+ * list (handled by {@link SocialService}).
+ */
+@Service
+@RequiredArgsConstructor
+public class ChatService {
+
+    private final MessageRepository messages;
+    private final UserRepository users;
+    private final SocialService social;
+    private final RestrictionService restrictions;
+    private final org.springframework.beans.factory.ObjectProvider<PrivacyService> privacyProvider;
+    private final org.springframework.beans.factory.ObjectProvider<it.adrian.code.ws.RealtimeNotifier> notifierProvider;
+    private final ObjectMapper mapper = new ObjectMapper();
+
+    /***
+     *
+     * @param fromId sender user id
+     * @param toId recipient user id
+     * @param body message text (URL-decoded inside)
+     * @return the inserted message id; empty if the recipient is missing,
+     *         the sender is blocked or the two users are not mutual friends.
+     */
+    public Optional<String> send(String fromId, String toId, String body) {
+        restrictions.assertAllowed(fromId, RestrictionService.RESTRICT_MESSAGE);
+        if (users.findById(toId).isEmpty()) return Optional.empty();
+        if (social.eitherBlocked(fromId, toId)) return Optional.empty();
+        PrivacyService privacy = privacyProvider.getIfAvailable();
+        boolean allowed = privacy == null
+                ? social.areFriends(fromId, toId)
+                : privacy.canSee(toId, fromId, PrivacyService.FIELD_MESSAGES);
+        if (!allowed) return Optional.empty();
+        String content = body == null ? "" : body.replace("%20", " ");
+        String messageId = messages.insertMessage(fromId, toId, content, TimeUtil.nowFormatted());
+        it.adrian.code.ws.RealtimeNotifier notifier = notifierProvider.getIfAvailable();
+        if (notifier != null) {
+            notifier.notifyNewMessage(toId, fromId, messageId, content);
+        }
+        return Optional.of(messageId);
+    }
+
+    /***
+     *
+     * @param userA first participant user id (typically the caller)
+     * @param userB second participant user id
+     * @return the conversation as JSON nodes (each node is the raw Mongo doc).
+     */
+    public List<JsonNode> conversation(String userA, String userB) {
+        List<JsonNode> out = new ArrayList<>();
+        for (Document d : messages.conversation(userA, userB)) {
+            try {
+                out.add(mapper.readTree(d.toJson()));
+            } catch (Exception ignored) {
+            }
+        }
+        return out;
+    }
+
+    /***
+     *
+     * @param messageId message to edit
+     * @param callerUserId caller's id (must be the original sender)
+     * @param newContent replacement text
+     * @return true if the caller is the author and the update succeeded.
+     */
+    public boolean edit(String messageId, String callerUserId, String newContent) {
+        Optional<Document> msg = messages.findById(messageId);
+        if (msg.isEmpty()) return false;
+        if (!callerUserId.equals(msg.get().getString("from"))) return false;
+        return messages.updateContent(messageId, newContent.replace("%20", " "));
+    }
+
+    /***
+     *
+     * @param messageId message to delete
+     * @param callerUserId caller's id (must be the original sender)
+     * @return true if the caller is the author and the message was removed.
+     */
+    public boolean delete(String messageId, String callerUserId) {
+        Optional<Document> msg = messages.findById(messageId);
+        if (msg.isEmpty()) return false;
+        if (!callerUserId.equals(msg.get().getString("from"))) return false;
+        return messages.delete(messageId);
+    }
+
+    /***
+     *
+     * @param messageId parent message id
+     * @param callerUserId caller's id (the reply author)
+     * @param content reply text (URL-decoded inside)
+     * @return the generated reply id, or empty if the parent message is missing.
+     */
+    public Optional<String> reply(String messageId, String callerUserId, String content) {
+        String text = content == null ? "" : content.replace("%20", " ");
+        return messages.appendReply(messageId, callerUserId, text, TimeUtil.nowFormatted());
+    }
+
+    /***
+     *
+     * @param messageId message to forward (must be visible to the caller)
+     * @param callerUserId caller's id (who forwards)
+     * @param targetUserId destination user id
+     * @return the new message id of the forwarded copy. Empty when the message
+     *         is missing, the caller cannot see it, or the social gate (block /
+     *         friendship) prevents delivery to the target.
+     */
+    public Optional<String> forward(String messageId, String callerUserId, String targetUserId) {
+        Optional<Document> orig = messages.findById(messageId);
+        if (orig.isEmpty()) return Optional.empty();
+        Document doc = orig.get();
+        String origFrom = doc.getString("from");
+        String origTo = doc.getString("to");
+        if (!callerUserId.equals(origFrom) && !callerUserId.equals(origTo)) return Optional.empty();
+        if (users.findById(targetUserId).isEmpty()) return Optional.empty();
+        if (social.eitherBlocked(callerUserId, targetUserId)) return Optional.empty();
+        if (!social.areFriends(callerUserId, targetUserId)) return Optional.empty();
+        Map<String, Object> attribution = new LinkedHashMap<>();
+        attribution.put("user_id", origFrom);
+        users.findById(origFrom).ifPresent(u -> attribution.put("username", u.getString("username")));
+        attribution.put("message_id", messageId);
+        Document origin = new Document(attribution);
+        String content = doc.getString("message");
+        return Optional.of(messages.insertForwarded(callerUserId, targetUserId, content, TimeUtil.nowFormatted(), origin));
+    }
+}

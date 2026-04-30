@@ -1,0 +1,312 @@
+package it.adrian.code.repository;
+
+import com.mongodb.client.MongoCollection;
+import com.mongodb.client.MongoDatabase;
+import com.mongodb.client.model.Filters;
+import com.mongodb.client.model.Updates;
+import it.adrian.code.util.IdGenerator;
+import org.bson.Document;
+import org.springframework.stereotype.Repository;
+
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Optional;
+
+/**
+ * MongoDB persistence for the {@code userData} collection: accounts, profile,
+ * friends/blocked lists, last-seen and OTP scratch field.
+ */
+@Repository
+public class UserRepository {
+
+    private final MongoCollection<Document> users;
+
+    public UserRepository(MongoDatabase database) {
+        this.users = database.getCollection(CollectionNames.USERS);
+    }
+
+    /***
+     *
+     * @param username account username (unique on database)
+     * @return true if a user with this username already exists.
+     */
+    public boolean existsByUsername(String username) {
+        return users.find(Filters.eq("username", username)).first() != null;
+    }
+
+    /***
+     *
+     * @param username account username (unique on database)
+     * @return the raw user document, if present.
+     */
+    public Optional<Document> findByUsername(String username) {
+        return Optional.ofNullable(users.find(Filters.eq("username", username)).first());
+    }
+
+    /***
+     *
+     * @param userId unique account id (the Mongo {@code _id} field)
+     * @return the raw user document, if present.
+     */
+    public Optional<Document> findById(String userId) {
+        return Optional.ofNullable(users.find(Filters.eq("_id", userId)).first());
+    }
+
+    /***
+     *
+     * @param hashedPassword the SHA-256 hash already stored on the user document
+     * @return the user matching this hash; used during JWT validation to confirm
+     *         the token still corresponds to a live account.
+     */
+    public Optional<Document> findByPasswordHash(String hashedPassword) {
+        return Optional.ofNullable(users.find(Filters.eq("hash_password", hashedPassword)).first());
+    }
+
+    /***
+     *
+     * @param username account username (unique on database)
+     * @param number normalized phone number (country code + national number)
+     * @param hashedPassword SHA-256 hash of the plaintext password
+     * @return the generated unique user id stored as the document {@code _id}.
+     */
+    public String createUser(String username, String number, String hashedPassword) {
+        String userId;
+        do {
+            userId = IdGenerator.generateRandomId();
+        } while (users.find(Filters.eq("_id", userId)).first() != null);
+        Document doc = new Document()
+                .append("_id", userId)
+                .append("username", username)
+                .append("number", number)
+                .append("hash_password", hashedPassword)
+                .append("role", "user");
+        users.insertOne(doc);
+        return userId;
+    }
+
+    /***
+     *
+     * @param username account username (unique on database).
+     * Backfills the {@code role} field on legacy accounts created before the
+     * role column existed; defaults to {@code "user"}.
+     */
+    public void ensureRole(String username) {
+        Document user = users.find(Filters.eq("username", username)).first();
+        if (user != null && !user.containsKey("role")) {
+            users.updateOne(Filters.eq("username", username), new Document("$set", new Document("role", "user")));
+        }
+    }
+
+    /***
+     *
+     * @param username account username (unique on database)
+     * @param hashedPassword the new SHA-256 password hash to persist
+     */
+    public void updatePassword(String username, String hashedPassword) {
+        users.updateOne(Filters.eq("username", username), Updates.set("hash_password", hashedPassword));
+    }
+
+    /***
+     *
+     * @param userId unique account id
+     * @param biography new profile biography text
+     */
+    public void updateBiography(String userId, String biography) {
+        users.updateOne(Filters.eq("_id", userId), Updates.set("biography", biography));
+    }
+
+    /***
+     *
+     * @param userId unique account id
+     * @param url public URL of the uploaded profile picture
+     */
+    public void updateProfilePhoto(String userId, String url) {
+        users.updateOne(Filters.eq("_id", userId), Updates.set("profile_pic", url));
+    }
+
+    /***
+     *
+     * @param username account username (unique on database)
+     * @param epochSeconds the wall-clock unix timestamp to record as last activity
+     */
+    public void touchLastSeen(String username, long epochSeconds) {
+        users.updateOne(Filters.eq("username", username), Updates.set("last_seen", epochSeconds));
+    }
+
+    /***
+     *
+     * @param userId target account id
+     * @param banned true to ban (block login), false to unban
+     */
+    public void setBanned(String userId, boolean banned) {
+        users.updateOne(Filters.eq("_id", userId), Updates.set("banned", banned));
+    }
+
+    /***
+     *
+     * @return all user documents (used by the admin panel listing).
+     */
+    public java.util.List<Document> findAll() {
+        java.util.List<Document> out = new java.util.ArrayList<>();
+        for (Document d : users.find()) out.add(d);
+        return out;
+    }
+
+    /***
+     *
+     * @param userId target account id
+     * @return list of restriction tokens applied to the user (never null).
+     */
+    public List<String> getRestrictions(String userId) {
+        Document doc = users.find(Filters.eq("_id", userId)).first();
+        if (doc == null) return new ArrayList<>();
+        List<String> r = doc.getList("restrictions", String.class);
+        return r == null ? new ArrayList<>() : r;
+    }
+
+    /***
+     *
+     * @param userId target account id
+     * @param restrictions full list of restriction tokens (replaces previous)
+     */
+    public void setRestrictions(String userId, List<String> restrictions) {
+        users.updateOne(Filters.eq("_id", userId), Updates.set("restrictions", restrictions));
+    }
+
+    /***
+     *
+     * @param userId target account id
+     * @return privacy map ({field -> "everyone"|"friends"|"nobody"}). Empty
+     *         when the user has not configured privacy yet — callers should
+     *         apply the default policy.
+     */
+    public Document getPrivacy(String userId) {
+        Document doc = users.find(Filters.eq("_id", userId)).first();
+        if (doc == null) return new Document();
+        Document p = doc.get("privacy", Document.class);
+        return p == null ? new Document() : p;
+    }
+
+    /***
+     *
+     * @param userId target account id
+     * @param privacy privacy map (full replacement)
+     */
+    public void setPrivacy(String userId, Document privacy) {
+        users.updateOne(Filters.eq("_id", userId), Updates.set("privacy", privacy));
+    }
+
+    /***
+     *
+     * @param userId target account id
+     * @return 2FA settings document ({@code enabled: bool, channel: string});
+     *         empty when never configured.
+     */
+    public Document getTwoFactor(String userId) {
+        Document doc = users.find(Filters.eq("_id", userId)).first();
+        if (doc == null) return new Document();
+        Document tfa = doc.get("two_factor", Document.class);
+        return tfa == null ? new Document() : tfa;
+    }
+
+    /***
+     *
+     * @param userId target account id
+     * @param enabled true to enable 2FA on login
+     * @param channel preferred OTP channel ("email" or "sms")
+     */
+    public void setTwoFactor(String userId, boolean enabled, String channel) {
+        Document tfa = new Document("enabled", enabled).append("channel", channel);
+        users.updateOne(Filters.eq("_id", userId), Updates.set("two_factor", tfa));
+    }
+
+    /***
+     *
+     * @param username account username (unique on database)
+     * @param hashedOtp SHA-256 hash of the one-time code emailed to the user
+     */
+    public void saveOtp(String username, String hashedOtp) {
+        users.updateOne(Filters.eq("username", username), Updates.set("otp_code", hashedOtp));
+    }
+
+    /***
+     *
+     * @param username account username (unique on database).
+     * Removes the OTP field after it has been consumed for a password reset.
+     */
+    public void clearOtp(String username) {
+        users.updateOne(Filters.eq("username", username), Updates.unset("otp_code"));
+    }
+
+    /***
+     *
+     * @param userId unique account id
+     * @return list of friend user ids (never null; empty if the user has none).
+     */
+    public List<String> getFriends(String userId) {
+        Document doc = users.find(Filters.eq("_id", userId)).first();
+        if (doc == null) return new ArrayList<>();
+        List<String> friends = doc.getList("friends", String.class);
+        return friends == null ? new ArrayList<>() : friends;
+    }
+
+    /***
+     *
+     * @param userId unique account id
+     * @return list of enemy (blocked) user ids (never null; empty if none).
+     *         Reads the {@code enemies} field; legacy {@code blocked} docs are
+     *         migrated on startup by {@code EnemiesFieldMigration}.
+     */
+    public List<String> getBlocked(String userId) {
+        Document doc = users.find(Filters.eq("_id", userId)).first();
+        if (doc == null) return new ArrayList<>();
+        List<String> enemies = doc.getList("enemies", String.class);
+        return enemies == null ? new ArrayList<>() : enemies;
+    }
+
+    /***
+     *
+     * @param userId the user adding a friend
+     * @param friendId the user to add to the friends list
+     * @return true if added; false if already present.
+     */
+    public boolean addFriend(String userId, String friendId) {
+        List<String> friends = getFriends(userId);
+        if (friends.contains(friendId)) return false;
+        friends.add(friendId);
+        users.updateOne(Filters.eq("_id", userId), Updates.set("friends", friends));
+        return true;
+    }
+
+    /***
+     *
+     * @param userId the user removing a friend
+     * @param friendId the user to remove from the friends list
+     */
+    public void removeFriend(String userId, String friendId) {
+        users.updateOne(Filters.eq("_id", userId), Updates.pull("friends", friendId));
+    }
+
+    /***
+     *
+     * @param userId the user blocking someone
+     * @param blockedId the user to mark as enemy (also removed from friends)
+     */
+    public void addBlocked(String userId, String blockedId) {
+        List<String> enemies = getBlocked(userId);
+        if (!enemies.contains(blockedId)) {
+            enemies.add(blockedId);
+            users.updateOne(Filters.eq("_id", userId), Updates.set("enemies", enemies));
+        }
+        users.updateOne(Filters.eq("_id", userId), Updates.pull("friends", blockedId));
+    }
+
+    /***
+     *
+     * @param userId the user unblocking someone
+     * @param blockedId the user to remove from the enemies list
+     */
+    public void removeBlocked(String userId, String blockedId) {
+        users.updateOne(Filters.eq("_id", userId), Updates.pull("enemies", blockedId));
+    }
+}

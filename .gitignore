@@ -1,0 +1,25 @@
+# Build output
+target/
+*.class
+*.war
+*.jar
+
+# IDE
+.idea/
+*.iml
+.vscode/
+.settings/
+.classpath
+.project
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Claude Code local state (memory, plans, settings)
+.claude/
+
+# Local env / secrets
+.env
+.env.local
+*.local.yml

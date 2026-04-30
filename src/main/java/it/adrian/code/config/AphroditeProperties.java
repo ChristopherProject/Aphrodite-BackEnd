@@ -1,0 +1,80 @@
+package it.adrian.code.config;
+
+import lombok.Getter;
+import lombok.Setter;
+import org.springframework.boot.context.properties.ConfigurationProperties;
+
+@Getter
+@Setter
+@ConfigurationProperties(prefix = "aphrodite")
+public class AphroditeProperties {
+
+    private String serverName;
+    private String userAgent;
+    private String corsAllowedOrigin;
+    private long onlineThresholdSeconds;
+    private long storyTtlSeconds;
+    private Jwt jwt = new Jwt();
+    private Mongo mongo = new Mongo();
+    private R2 r2 = new R2();
+    private Signaling signaling = new Signaling();
+    private MongoTimeouts mongoTimeouts = new MongoTimeouts();
+    private R2Timeouts r2Timeouts = new R2Timeouts();
+    private Registration registration = new Registration();
+
+    @Getter
+    @Setter
+    public static class Jwt {
+        private String secret;
+        private long expirationSeconds;
+        private long refreshExpirationSeconds = 7 * 24 * 3600L;
+        private long qrChallengeTtlSeconds = 60L;
+        private long login2faTtlSeconds = 300L;
+    }
+
+    @Getter
+    @Setter
+    public static class Mongo {
+        private String uri;
+        private String database;
+    }
+
+    @Getter
+    @Setter
+    public static class R2 {
+        private String accountId;
+        private String accessKeyId;
+        private String secretAccessKey;
+        private String bucketName;
+        private String publicDomain;
+    }
+
+    @Getter
+    @Setter
+    public static class Signaling {
+        private String path;
+        private int maxTextMessageSize = 65536;
+        private long maxSessionIdleTimeoutMs = 600_000L;
+    }
+
+    @Getter
+    @Setter
+    public static class MongoTimeouts {
+        private int connectMs = 5000;
+        private int socketMs = 15000;
+        private int serverSelectionMs = 5000;
+    }
+
+    @Getter
+    @Setter
+    public static class R2Timeouts {
+        private int connectMs = 5000;
+        private int socketMs = 30000;
+    }
+
+    @Getter
+    @Setter
+    public static class Registration {
+        private long otpTtlSeconds = 600;
+    }
+}

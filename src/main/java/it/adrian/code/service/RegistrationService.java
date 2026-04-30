@@ -1,0 +1,98 @@
+package it.adrian.code.service;
+
+import it.adrian.code.config.AphroditeProperties;
+import it.adrian.code.repository.PendingRegistrationRepository;
+import it.adrian.code.repository.UserRepository;
+import it.adrian.code.util.IdGenerator;
+import it.adrian.code.util.TimeUtil;
+import it.adrian.code.web.exception.ApiException;
+import jakarta.mail.MessagingException;
+import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
+import org.bson.Document;
+import org.springframework.stereotype.Service;
+
+/**
+ * Two-step OTP-gated registration. Step 1 stores a pending challenge and
+ * delivers the OTP via the chosen channel (email or SMS). Step 2 verifies the
+ * OTP and materialises the user. On confirm we mint both an access JWT and a
+ * brand-new refresh-token family.
+ */
+@Slf4j
+@Service
+@RequiredArgsConstructor
+public class RegistrationService {
+
+    private final PendingRegistrationRepository pending;
+    private final UserRepository users;
+    private final PasswordService passwords;
+    private final MailService mail;
+    private final SmsService sms;
+    private final RefreshTokenService refreshTokens;
+    private final AphroditeProperties props;
+
+    /***
+     *
+     * @param username desired username (must be unique)
+     * @param password plaintext password (length-validated by the DTO)
+     * @param countryCode dialing prefix (e.g. {@code +39})
+     * @param number national phone digits
+     * @param email recipient email — required for {@link OtpChannel#EMAIL}
+     * @param channel delivery channel for the OTP
+     * @return challenge id the caller passes to {@link #confirm}.
+     */
+    public String start(String username, String password, String countryCode, String number,
+                        String email, OtpChannel channel) {
+        if (users.existsByUsername(username)) {
+            throw ApiException.badRequest("this username is already taken");
+        }
+        if (channel == OtpChannel.EMAIL && (email == null || email.isBlank())) {
+            throw ApiException.badRequest("email is required for the EMAIL channel");
+        }
+        String otp = IdGenerator.generateOtpCode();
+        String fullPhone = countryCode + number;
+        String challengeId = pending.create(
+                username, passwords.hash(password), fullPhone,
+                email == null ? "" : email, passwords.hash(otp), props.getRegistration().getOtpTtlSeconds());
+        try {
+            if (channel == OtpChannel.SMS) {
+                sms.send(fullPhone, "Aphrodite registration code: " + otp);
+            } else {
+                mail.sendOtp(email, username, otp);
+            }
+        } catch (MessagingException | ApiException e) {
+            log.error("registration OTP delivery failed via {}", channel, e);
+            pending.consume(challengeId);
+            throw e instanceof ApiException ae ? ae
+                    : ApiException.internal("Cannot send registration OTP, please verify the contact you provided.");
+        }
+        return challengeId;
+    }
+
+    /***
+     *
+     * @param challengeId id returned by {@link #start}
+     * @param otpCode plaintext code received via email or SMS
+     * @return access + refresh tokens for the freshly created account.
+     */
+    public AuthTokens confirm(String challengeId, String otpCode) {
+        Document doc = pending.findById(challengeId)
+                .orElseThrow(() -> ApiException.badRequest("registration challenge not found or expired"));
+        Object expires = doc.get("expires_at");
+        if (expires instanceof java.util.Date d && d.getTime() / 1000 < TimeUtil.nowSeconds()) {
+            pending.consume(challengeId);
+            throw ApiException.badRequest("registration challenge expired");
+        }
+        if (!passwords.verify(otpCode, doc.getString("otp_hash"))) {
+            throw ApiException.badRequest("invalid OTP code");
+        }
+        String username = doc.getString("username");
+        if (users.existsByUsername(username)) {
+            pending.consume(challengeId);
+            throw ApiException.badRequest("this username is already taken");
+        }
+        String userId = users.createUser(username, doc.getString("number"), doc.getString("hash_password"));
+        pending.consume(challengeId);
+        return refreshTokens.issueNew(username, userId, doc.getString("hash_password"), "user");
+    }
+}

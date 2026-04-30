@@ -1,0 +1,66 @@
+package it.adrian.code.service;
+
+import it.adrian.code.repository.UserRepository;
+import it.adrian.code.web.exception.ApiException;
+import lombok.RequiredArgsConstructor;
+import org.bson.Document;
+import org.springframework.stereotype.Service;
+
+import java.util.LinkedHashMap;
+import java.util.Map;
+import java.util.Optional;
+
+/**
+ * Password authentication entry point. On a valid password it either issues
+ * tokens directly or, when the user opted into 2FA, returns a challenge to be
+ * redeemed at {@code /api/login/2fa}. Registration moved to
+ * {@link RegistrationService} (OTP-gated 2-step).
+ */
+@Service
+@RequiredArgsConstructor
+public class AuthService {
+
+    private final UserRepository users;
+    private final PasswordService passwords;
+    private final TwoFactorService twoFactor;
+    private final RefreshTokenService refreshTokens;
+
+    /***
+     *
+     * @param username account username
+     * @param password plaintext password
+     * @return either {@code {state:"ok", authToken, refreshToken}} or
+     *         {@code {state:"2fa_required", challenge_id}} when the user has
+     *         enabled the second factor.
+     * @throws ApiException 401 on bad credentials or banned account.
+     */
+    public Map<String, Object> login(String username, String password) {
+        Document user = users.findByUsername(username)
+                .orElseThrow(() -> ApiException.unauthorized("user isn't present in database"));
+        if (Boolean.TRUE.equals(user.getBoolean("banned"))) {
+            throw ApiException.unauthorized("account banned");
+        }
+        users.ensureRole(username);
+        String role = Optional.ofNullable(user.getString("role")).orElse("user");
+        if (!role.equalsIgnoreCase("user") && !role.equalsIgnoreCase("admin")) {
+            throw ApiException.internal("invalid role");
+        }
+        String storedHash = user.getString("hash_password");
+        if (!passwords.verify(password, storedHash)) {
+            throw ApiException.unauthorized("401 Unauthorized");
+        }
+        String userId = user.getString("_id");
+        Map<String, Object> out = new LinkedHashMap<>();
+        if (twoFactor.isEnabled(userId)) {
+            String challengeId = twoFactor.startChallenge(user);
+            out.put("state", "2fa_required");
+            out.put("challenge_id", challengeId);
+            return out;
+        }
+        AuthTokens tokens = refreshTokens.issueNew(username, userId, storedHash, role);
+        out.put("state", "ok");
+        out.put("authToken", tokens.authToken());
+        out.put("refreshToken", tokens.refreshToken());
+        return out;
+    }
+}

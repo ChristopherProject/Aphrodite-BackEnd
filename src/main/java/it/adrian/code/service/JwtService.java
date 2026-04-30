@@ -1,0 +1,100 @@
+package it.adrian.code.service;
+
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import it.adrian.code.config.AphroditeProperties;
+import it.adrian.code.repository.UserRepository;
+import it.adrian.code.util.TimeUtil;
+import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
+import org.bson.Document;
+import org.springframework.stereotype.Service;
+
+import java.nio.charset.StandardCharsets;
+import java.util.Base64;
+import java.util.Optional;
+
+/**
+ * Custom JWT service. Wire format and validation logic preserved verbatim from
+ * the original {@code Querys#authJWTLogin} / {@code validateJWT}: a Base64
+ * envelope wrapping {@code accessToken} (an AES-CBC-signed session blob) and a
+ * {@code signature} (the AES-CBC-signed delivery header). Kept intentionally
+ * compatible with already-issued tokens.
+ */
+@Slf4j
+@Service
+@RequiredArgsConstructor
+public class JwtService {
+
+    private final CryptoService crypto;
+    private final UserRepository users;
+    private final AphroditeProperties props;
+    private final ObjectMapper mapper = new ObjectMapper();
+
+    /***
+     *
+     * @param username account username (already authenticated)
+     * @param userId account unique id (used as token serial)
+     * @param hashedPassword stored SHA-256 hash (embedded in the inner session
+     *                      to bind the token to the password — rotating the
+     *                      password invalidates outstanding tokens)
+     * @param role account role (user / staff)
+     * @return the encoded auth token to be returned to the caller.
+     */
+    public String issue(String username, String userId, String hashedPassword, String role) {
+        long renewal = TimeUtil.nowSeconds();
+        long expiration = renewal + props.getJwt().getExpirationSeconds();
+        String header = "{\"certificate\":\"Aphrodite\",\"type\":\"JWT\", \"version\": \"1.0\""
+                + ",\"delivered\": " + renewal + "}";
+        String data = "{\"state\": \"success\", \"username\": \"" + username
+                + "\", \"hash_password\": \"" + hashedPassword
+                + "\", \"role\": \"" + role + "\"}";
+        String sessionInner = Base64.getEncoder().encodeToString(data.getBytes(StandardCharsets.UTF_8));
+        String session = crypto.sign("{\"session\":\"" + sessionInner + "\","
+                + "\"renewal\": " + renewal + ","
+                + "\"serial\": " + userId + ","
+                + "\"expiration\": " + expiration + "}");
+        String envelope = "{\"accessToken\": \""
+                + Base64.getEncoder().encodeToString(session.getBytes(StandardCharsets.UTF_8))
+                + "\", \"signature\": \"" + crypto.sign(header) + "\"}";
+        return Base64.getEncoder().encodeToString(envelope.getBytes(StandardCharsets.UTF_8));
+    }
+
+    /***
+     *
+     * @param token the token returned by {@link #issue}
+     * @return the inner session payload (with username, hash_password, role) if
+     *         the token is structurally valid, the renewal/expiration window
+     *         holds and the embedded password hash still matches a live user.
+     *         Touches {@code last_seen} as a side effect when valid.
+     */
+    public Optional<JsonNode> validate(String token) {
+        try {
+            String envelopeJson = new String(Base64.getDecoder().decode(token), StandardCharsets.UTF_8);
+            JsonNode envelope = mapper.readTree(envelopeJson);
+            String signature = envelope.path("signature").asText(null);
+            if (signature == null) return Optional.empty();
+            JsonNode header = mapper.readTree(crypto.read(signature));
+            long delivered = header.path("delivered").asLong();
+            String accessToken = envelope.path("accessToken").asText();
+            String sessionEncrypted = new String(Base64.getDecoder().decode(accessToken), StandardCharsets.UTF_8);
+            JsonNode session = mapper.readTree(crypto.read(sessionEncrypted));
+            if (!session.has("renewal") || !session.has("expiration")) return Optional.empty();
+            long renewal = session.path("renewal").asLong();
+            long expiration = session.path("expiration").asLong();
+            long now = TimeUtil.nowSeconds();
+            if (now - delivered > expiration) return Optional.empty();
+            if (!TimeUtil.isTokenWithinWindow(now, renewal, expiration)) return Optional.empty();
+            String inner = session.path("session").asText();
+            JsonNode payload = mapper.readTree(new String(Base64.getDecoder().decode(inner), StandardCharsets.UTF_8));
+            String hash = payload.path("hash_password").asText();
+            Optional<Document> live = users.findByPasswordHash(hash);
+            if (live.isEmpty()) return Optional.empty();
+            users.touchLastSeen(live.get().getString("username"), now);
+            return Optional.of(payload);
+        } catch (Exception e) {
+            log.debug("token validation failed: {}", e.getMessage());
+            return Optional.empty();
+        }
+    }
+}

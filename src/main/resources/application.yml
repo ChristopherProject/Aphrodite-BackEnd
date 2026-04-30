@@ -1,0 +1,95 @@
+server:
+  port: ${APHRODITE_PORT:80}
+  tomcat:
+    connection-timeout: 20000          # 20s waiting on initial request line
+    keep-alive-timeout: 30000          # 30s idle on a kept-alive connection
+    max-connections: 8192
+    accept-count: 200
+    threads:
+      max: 200
+      min-spare: 10
+  shutdown: graceful
+
+spring:
+  application:
+    name: Aphrodite
+  lifecycle:
+    timeout-per-shutdown-phase: 30s
+  mvc:
+    async:
+      request-timeout: 30000
+    view:
+      prefix: /WEB-INF/jsp/
+      suffix: .jsp
+  web:
+    resources:
+      static-locations: classpath:/static/
+  servlet:
+    multipart:
+      max-file-size: 50MB
+      max-request-size: 50MB
+  mail:
+    host: ${SMTP_HOST:ssl0.ovh.net}
+    port: ${SMTP_PORT:587}
+    username: ${SMTP_EMAIL:support@nobusware.it}
+    password: ${SMTP_PASSWORD:}
+    properties:
+      mail:
+        smtp:
+          auth: true
+          starttls:
+            enable: true
+          ssl:
+            trust: ${SMTP_HOST:ssl0.ovh.net}
+            protocols: TLSv1.2
+          connectiontimeout: 5000
+          timeout: 10000
+
+aphrodite:
+  server-name: Aphrodite
+  user-agent: "Aphrodite/2.0.0 (Mozilla/5.0 (Aphrodite OS 1.0; NobusCore; AMD x64)"
+  cors-allowed-origin: "*"
+  online-threshold-seconds: 300
+  story-ttl-seconds: 86400
+  jwt:
+    # AES key used for token signing — keep stable to preserve existing sessions.
+    # Override with a stronger value via env var in production.
+    secret: ${APHRODITE_JWT_SECRET:B374A26A71490437}
+    expiration-seconds: 900                      # 15 min — short on purpose; rotate via refresh
+    refresh-expiration-seconds: 604800           # 7 days
+    qr-challenge-ttl-seconds: 60
+    login-2fa-ttl-seconds: 300
+  mongo:
+    uri: ${MONGO_URI:mongodb://localhost:27017}
+    database: ${MONGO_DATABASE:aphrodite}
+  r2:
+    account-id: ${R2_ACCOUNT_ID:}
+    access-key-id: ${R2_ACCESS_KEY_ID:}
+    secret-access-key: ${R2_SECRET_ACCESS_KEY:}
+    bucket-name: ${R2_BUCKET_NAME:aphrodite-media}
+    public-domain: ${R2_PUBLIC_DOMAIN:}
+  signaling:
+    path: /ws/signaling
+    max-text-message-size: 65536
+    max-session-idle-timeout-ms: 600000          # 10m idle before closing the WS
+  mongo-timeouts:
+    connect-ms: 5000
+    socket-ms: 15000
+    server-selection-ms: 5000
+  r2-timeouts:
+    connect-ms: 5000
+    socket-ms: 30000
+  registration:
+    otp-ttl-seconds: 600                          # registration challenge lives 10m
+  sms:
+    provider: ${SMS_PROVIDER:noop}                # noop | twilio
+    account-sid: ${TWILIO_ACCOUNT_SID:}
+    auth-token: ${TWILIO_AUTH_TOKEN:}
+    from-number: ${TWILIO_FROM_NUMBER:}
+
+logging:
+  level:
+    root: INFO
+    it.adrian.code: INFO
+    org.springframework.web: WARN
+    org.mongodb.driver: WARN

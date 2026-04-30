@@ -1,0 +1,24 @@
+<%@ include file="layout/head.jspf" %>
+<body class="app">
+<%@ include file="layout/sidebar.jspf" %>
+<main class="layout-main">
+    <section class="profile-pane">
+        <header class="panel-header"><spring:message code="ui.label.blocked"/></header>
+        <ul class="contact-list">
+            <c:forEach var="enemy" items="${enemies}">
+                <li class="contact">
+                    <img class="avatar" src="${empty enemy.profile_pic ? '/images/default-avatar.png' : enemy.profile_pic}" alt="">
+                    <div class="contact-meta">
+                        <span class="contact-name">${enemy.username}</span>
+                    </div>
+                    <button class="link" data-action="remove-enemy" data-user-id="${enemy.user_id}">
+                        <spring:message code="ui.action.unblock"/>
+                    </button>
+                </li>
+            </c:forEach>
+        </ul>
+    </section>
+</main>
+<script src="/js/profile.js"></script>
+</body>
+</html>
