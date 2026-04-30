@@ -28,6 +28,7 @@ public class TwoFactorService {
     private final MailService mail;
     private final SmsService sms;
     private final RefreshTokenService refreshTokens;
+    private final RateLimiter rateLimiter;
     private final AphroditeProperties props;
 
     /***
@@ -95,11 +96,18 @@ public class TwoFactorService {
      * @throws ApiException 401 on missing/expired challenge or wrong OTP.
      */
     public AuthTokens redeemChallenge(String challengeId, String otpCode) {
+        AphroditeProperties.RateLimit limits = props.getRateLimit();
+        String rateKey = "2fa-verify:" + challengeId;
+        if (!rateLimiter.tryAcquire(rateKey,
+                limits.getOtpVerifyMaxAttempts(), limits.getOtpVerifyWindowMs())) {
+            throw ApiException.tooMany("too many OTP attempts on this challenge");
+        }
         Document doc = pending.findById(challengeId)
                 .orElseThrow(() -> ApiException.unauthorized("login challenge not found or expired"));
         if (!passwords.verify(otpCode, doc.getString("otp_hash"))) {
             throw ApiException.unauthorized("invalid OTP code");
         }
+        rateLimiter.reset(rateKey);
         pending.consume(challengeId);
         String userId = doc.getString("user_id");
         Document user = users.findById(userId)

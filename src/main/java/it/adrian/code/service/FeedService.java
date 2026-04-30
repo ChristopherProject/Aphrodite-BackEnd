@@ -1,8 +1,7 @@
 package it.adrian.code.service;
 
-import com.fasterxml.jackson.databind.JsonNode;
-import com.fasterxml.jackson.databind.ObjectMapper;
 import it.adrian.code.repository.PostRepository;
+import it.adrian.code.web.exception.ApiException;
 import lombok.RequiredArgsConstructor;
 import org.bson.Document;
 import org.springframework.stereotype.Service;
@@ -25,13 +24,14 @@ public class FeedService {
 
     public static final int DEFAULT_PAGE_SIZE = 20;
     public static final int MAX_PAGE_SIZE = 50;
+    public static final int MAX_POST_CONTENT_LENGTH = 5000;
+    public static final int MAX_COMMENT_LENGTH = 1000;
 
     private final PostRepository posts;
     private final MediaService media;
     private final UserService users;
     private final SocialService social;
     private final RestrictionService restrictions;
-    private final ObjectMapper mapper = new ObjectMapper();
 
     /***
      *
@@ -43,6 +43,10 @@ public class FeedService {
      */
     public String create(String authorId, String content, InputStream mediaInput, String contentType) {
         restrictions.assertAllowed(authorId, RestrictionService.RESTRICT_POST);
+        if (content != null && content.length() > MAX_POST_CONTENT_LENGTH) {
+            throw ApiException.badRequest("post content must be at most "
+                    + MAX_POST_CONTENT_LENGTH + " characters");
+        }
         String mediaUrl = null;
         String mediaType = null;
         if (mediaInput != null && contentType != null) {
@@ -130,6 +134,13 @@ public class FeedService {
      * @return the new comment id; empty if the post does not exist.
      */
     public java.util.Optional<String> comment(String postId, String authorId, String text) {
+        if (text == null || text.isBlank()) {
+            throw ApiException.badRequest("comment text is required");
+        }
+        if (text.length() > MAX_COMMENT_LENGTH) {
+            throw ApiException.badRequest("comment must be at most "
+                    + MAX_COMMENT_LENGTH + " characters");
+        }
         return posts.addComment(postId, authorId, text);
     }
 

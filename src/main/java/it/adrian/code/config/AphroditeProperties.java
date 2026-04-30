@@ -23,6 +23,7 @@ public class AphroditeProperties {
     private Registration registration = new Registration();
     private Sms sms = new Sms();
     private Security security = new Security();
+    private RateLimit rateLimit = new RateLimit();
 
     @Getter
     @Setter
@@ -93,5 +94,19 @@ public class AphroditeProperties {
     @Setter
     public static class Security {
         private boolean cookieSecure = false;
+    }
+
+    @Getter
+    @Setter
+    public static class RateLimit {
+        // Failed login attempts per username before further requests are 429ed.
+        private int loginMaxAttempts = 5;
+        private long loginWindowMs = 15L * 60 * 1000;
+        // OTP send (registration / 2FA / password reset) per username or phone.
+        private int otpSendMaxAttempts = 3;
+        private long otpSendWindowMs = 30L * 60 * 1000;
+        // OTP verification attempts per challenge or username.
+        private int otpVerifyMaxAttempts = 5;
+        private long otpVerifyWindowMs = 15L * 60 * 1000;
     }
 }

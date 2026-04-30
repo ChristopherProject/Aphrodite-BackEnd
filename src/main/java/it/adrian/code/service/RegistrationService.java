@@ -29,6 +29,7 @@ public class RegistrationService {
     private final MailService mail;
     private final SmsService sms;
     private final RefreshTokenService refreshTokens;
+    private final RateLimiter rateLimiter;
     private final AphroditeProperties props;
 
     /***
@@ -49,8 +50,13 @@ public class RegistrationService {
         if (channel == OtpChannel.EMAIL && (email == null || email.isBlank())) {
             throw ApiException.badRequest("email is required for the EMAIL channel");
         }
-        String otp = IdGenerator.generateOtpCode();
         String fullPhone = countryCode + number;
+        AphroditeProperties.RateLimit limits = props.getRateLimit();
+        if (!rateLimiter.tryAcquire("register-send:" + fullPhone,
+                limits.getOtpSendMaxAttempts(), limits.getOtpSendWindowMs())) {
+            throw ApiException.tooMany("too many registration attempts for this number, try later");
+        }
+        String otp = IdGenerator.generateOtpCode();
         String challengeId = pending.create(
                 username, passwords.hash(password), fullPhone,
                 email == null ? "" : email, passwords.hash(otp), props.getRegistration().getOtpTtlSeconds());
@@ -76,6 +82,12 @@ public class RegistrationService {
      * @return access + refresh tokens for the freshly created account.
      */
     public AuthTokens confirm(String challengeId, String otpCode) {
+        AphroditeProperties.RateLimit limits = props.getRateLimit();
+        String rateKey = "register-verify:" + challengeId;
+        if (!rateLimiter.tryAcquire(rateKey,
+                limits.getOtpVerifyMaxAttempts(), limits.getOtpVerifyWindowMs())) {
+            throw ApiException.tooMany("too many OTP attempts on this challenge");
+        }
         Document doc = pending.findById(challengeId)
                 .orElseThrow(() -> ApiException.badRequest("registration challenge not found or expired"));
         Object expires = doc.get("expires_at");
@@ -86,6 +98,7 @@ public class RegistrationService {
         if (!passwords.verify(otpCode, doc.getString("otp_hash"))) {
             throw ApiException.badRequest("invalid OTP code");
         }
+        rateLimiter.reset(rateKey);
         String username = doc.getString("username");
         if (users.existsByUsername(username)) {
             pending.consume(challengeId);

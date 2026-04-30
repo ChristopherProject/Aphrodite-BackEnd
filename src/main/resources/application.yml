@@ -89,6 +89,13 @@ aphrodite:
   security:
     # Set to true behind HTTPS in prod so the auth cookies are flagged Secure.
     cookie-secure: ${APHRODITE_COOKIE_SECURE:false}
+  rate-limit:
+    login-max-attempts: 5
+    login-window-ms: 900000          # 15 min — failed logins per username
+    otp-send-max-attempts: 3
+    otp-send-window-ms: 1800000      # 30 min — OTP sends per recipient
+    otp-verify-max-attempts: 5
+    otp-verify-window-ms: 900000     # 15 min — OTP verify attempts
 
 logging:
   level:

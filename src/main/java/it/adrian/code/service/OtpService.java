@@ -1,8 +1,8 @@
 package it.adrian.code.service;
 
+import it.adrian.code.config.AphroditeProperties;
 import it.adrian.code.repository.UserRepository;
 import it.adrian.code.util.IdGenerator;
-import it.adrian.code.util.PhoneFormatter;
 import it.adrian.code.web.exception.ApiException;
 import jakarta.mail.MessagingException;
 import lombok.RequiredArgsConstructor;
@@ -25,6 +25,8 @@ public class OtpService {
     private final PasswordService passwords;
     private final MailService mail;
     private final SmsService sms;
+    private final RateLimiter rateLimiter;
+    private final AphroditeProperties props;
 
     /***
      *
@@ -35,6 +37,11 @@ public class OtpService {
      * @throws ApiException 400 if the user does not exist, 500 on delivery failure
      */
     public void requestOtp(String username, String contact, OtpChannel channel) {
+        AphroditeProperties.RateLimit limits = props.getRateLimit();
+        if (!rateLimiter.tryAcquire("otp-send:" + username,
+                limits.getOtpSendMaxAttempts(), limits.getOtpSendWindowMs())) {
+            throw ApiException.tooMany("too many OTP requests, try again later");
+        }
         Document user = users.findByUsername(username)
                 .orElseThrow(() -> ApiException.badRequest("User not found."));
         String code = IdGenerator.generateOtpCode();
@@ -66,11 +73,18 @@ public class OtpService {
      * @return true on success; false if the OTP is missing or wrong.
      */
     public boolean resetPassword(String username, String otpCode, String newPassword) {
+        AphroditeProperties.RateLimit limits = props.getRateLimit();
+        String rateKey = "otp-verify:" + username;
+        if (!rateLimiter.tryAcquire(rateKey,
+                limits.getOtpVerifyMaxAttempts(), limits.getOtpVerifyWindowMs())) {
+            throw ApiException.tooMany("too many OTP attempts, try again later");
+        }
         Document user = users.findByUsername(username).orElse(null);
         if (user == null) return false;
         String storedHash = user.getString("otp_code");
         if (storedHash == null) return false;
         if (!passwords.verify(otpCode, storedHash)) return false;
+        rateLimiter.reset(rateKey);
         users.clearOtp(username);
         users.updatePassword(username, passwords.hash(newPassword));
         return true;

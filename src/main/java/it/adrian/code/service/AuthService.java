@@ -1,5 +1,6 @@
 package it.adrian.code.service;
 
+import it.adrian.code.config.AphroditeProperties;
 import it.adrian.code.repository.UserRepository;
 import it.adrian.code.web.exception.ApiException;
 import lombok.RequiredArgsConstructor;
@@ -24,6 +25,8 @@ public class AuthService {
     private final PasswordService passwords;
     private final TwoFactorService twoFactor;
     private final RefreshTokenService refreshTokens;
+    private final RateLimiter rateLimiter;
+    private final AphroditeProperties props;
 
     /***
      *
@@ -35,6 +38,11 @@ public class AuthService {
      * @throws ApiException 401 on bad credentials or banned account.
      */
     public Map<String, Object> login(String username, String password) {
+        String rateKey = "login:" + username;
+        AphroditeProperties.RateLimit limits = props.getRateLimit();
+        if (!rateLimiter.tryAcquire(rateKey, limits.getLoginMaxAttempts(), limits.getLoginWindowMs())) {
+            throw ApiException.tooMany("too many login attempts, try again later");
+        }
         Document user = users.findByUsername(username)
                 .orElseThrow(() -> ApiException.unauthorized("user isn't present in database"));
         if (Boolean.TRUE.equals(user.getBoolean("banned"))) {
@@ -49,7 +57,15 @@ public class AuthService {
         if (!passwords.verify(password, storedHash)) {
             throw ApiException.unauthorized("401 Unauthorized");
         }
+        rateLimiter.reset(rateKey);
         String userId = user.getString("_id");
+        // Lazy migration: a successful verify against a legacy SHA-256 hash is
+        // our only chance to upgrade — we have the plaintext here and won't see
+        // it again until the next login.
+        if (passwords.isLegacyHash(storedHash)) {
+            storedHash = passwords.hash(password);
+            users.updatePassword(username, storedHash);
+        }
         Map<String, Object> out = new LinkedHashMap<>();
         if (twoFactor.isEnabled(userId)) {
             String challengeId = twoFactor.startChallenge(user);
