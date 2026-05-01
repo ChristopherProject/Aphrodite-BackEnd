@@ -77,9 +77,9 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
     @Override
     protected boolean shouldNotFilter(@NonNull HttpServletRequest request) {
         String path = request.getServletPath();
-        if (PUBLIC_PATHS.contains(path)) return false;
+        if (PUBLIC_PATHS.contains(path)) return true;
         for (String p : PUBLIC_PREFIXES) {
-            if (path.startsWith(p)) return false;
+            if (path.startsWith(p)) return true;
         }
         return false;
     }

@@ -5,6 +5,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import it.adrian.code.repository.MessageRepository;
 import it.adrian.code.repository.UserRepository;
 import it.adrian.code.util.TimeUtil;
+import it.adrian.code.web.exception.ApiException;
 import lombok.RequiredArgsConstructor;
 import org.bson.Document;
 import org.springframework.stereotype.Service;
@@ -24,6 +25,8 @@ import java.util.Optional;
 @RequiredArgsConstructor
 public class ChatService {
 
+    public static final int MAX_MESSAGE_LENGTH = 4096;
+
     private final MessageRepository messages;
     private final UserRepository users;
     private final SocialService social;
@@ -31,6 +34,16 @@ public class ChatService {
     private final org.springframework.beans.factory.ObjectProvider<PrivacyService> privacyProvider;
     private final org.springframework.beans.factory.ObjectProvider<it.adrian.code.ws.RealtimeNotifier> notifierProvider;
     private final ObjectMapper mapper = new ObjectMapper();
+
+    private static String enforceLimit(String body, String fieldName) {
+        if (body == null) return "";
+        String content = body.replace("%20", " ");
+        if (content.length() > MAX_MESSAGE_LENGTH) {
+            throw ApiException.badRequest(fieldName + " must be at most "
+                    + MAX_MESSAGE_LENGTH + " characters");
+        }
+        return content;
+    }
 
     /***
      *
@@ -49,7 +62,7 @@ public class ChatService {
                 ? social.areFriends(fromId, toId)
                 : privacy.canSee(toId, fromId, PrivacyService.FIELD_MESSAGES);
         if (!allowed) return Optional.empty();
-        String content = body == null ? "" : body.replace("%20", " ");
+        String content = enforceLimit(body, "message");
         String messageId = messages.insertMessage(fromId, toId, content, TimeUtil.nowFormatted());
         it.adrian.code.ws.RealtimeNotifier notifier = notifierProvider.getIfAvailable();
         if (notifier != null) {
@@ -86,7 +99,7 @@ public class ChatService {
         Optional<Document> msg = messages.findById(messageId);
         if (msg.isEmpty()) return false;
         if (!callerUserId.equals(msg.get().getString("from"))) return false;
-        return messages.updateContent(messageId, newContent.replace("%20", " "));
+        return messages.updateContent(messageId, enforceLimit(newContent, "message_content"));
     }
 
     /***
@@ -110,7 +123,7 @@ public class ChatService {
      * @return the generated reply id, or empty if the parent message is missing.
      */
     public Optional<String> reply(String messageId, String callerUserId, String content) {
-        String text = content == null ? "" : content.replace("%20", " ");
+        String text = enforceLimit(content, "content");
         return messages.appendReply(messageId, callerUserId, text, TimeUtil.nowFormatted());
     }
 

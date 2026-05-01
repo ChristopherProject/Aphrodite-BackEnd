@@ -1,3 +1,7 @@
 package it.adrian.code.web.dto;
 
-public record StoryRequest(String caption) {}
+import jakarta.validation.constraints.Size;
+
+public record StoryRequest(
+        @Size(max = 512, message = "caption must be at most 512 characters") String caption
+) {}

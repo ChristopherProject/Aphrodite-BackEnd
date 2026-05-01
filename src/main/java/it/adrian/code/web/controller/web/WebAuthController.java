@@ -259,7 +259,7 @@ public class WebAuthController {
         cookie.setHttpOnly(true);
         cookie.setPath("/");
         cookie.setMaxAge(ttlSeconds);
-        cookie.setSecure(false);
+        cookie.setSecure(props.getSecurity().isCookieSecure());
         return cookie;
     }
 
