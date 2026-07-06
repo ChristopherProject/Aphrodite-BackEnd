@@ -1,6 +1,7 @@
 package it.adrian.code.service;
 
 import it.adrian.code.repository.E2ePublicKeyRepository;
+import it.adrian.code.repository.SecretBackupRepository;
 import it.adrian.code.repository.UserRepository;
 import it.adrian.code.web.exception.ApiException;
 import lombok.RequiredArgsConstructor;
@@ -21,11 +22,15 @@ import java.util.Optional;
 public class SecretChatService {
 
     private static final int MAX_PUBLIC_KEY_B64 = 512;
+    private static final int MAX_BACKUP_CIPHERTEXT_B64 = 5 * 1024 * 1024;
+    private static final long MAX_ENCRYPTED_MEDIA_BYTES = 50L * 1024 * 1024;
 
     private final E2ePublicKeyRepository keys;
+    private final SecretBackupRepository backups;
     private final UserRepository users;
     private final SocialService social;
     private final RestrictionService restrictions;
+    private final StorageService storage;
 
     /***
      * @param userId    authenticated user
@@ -82,6 +87,65 @@ public class SecretChatService {
             return true;
         } catch (ApiException e) {
             return false;
+        }
+    }
+
+    /***
+     * Stores an encrypted backup blob. Content is opaque to the server.
+     */
+    public void saveBackup(String userId, String salt, String iv, String ciphertext, long version) {
+        validateBackupFields(salt, iv, ciphertext, version);
+        backups.upsert(userId, salt.trim(), iv.trim(), ciphertext.trim(), version);
+    }
+
+    /***
+     * @param userId owner
+     * @return encrypted backup metadata + blob, or empty when none exists.
+     */
+    public Optional<Map<String, Object>> loadBackup(String userId) {
+        return backups.findByUserId(userId).map(doc -> {
+            Map<String, Object> out = new LinkedHashMap<>();
+            out.put("salt", doc.getString("salt"));
+            out.put("iv", doc.getString("iv"));
+            out.put("ciphertext", doc.getString("ciphertext"));
+            out.put("version", doc.getLong("version"));
+            out.put("updated_at", doc.getLong("updated_at"));
+            return out;
+        });
+    }
+
+    /***
+     * Uploads client-encrypted media bytes to object storage. File is opaque
+     * ({@code application/octet-stream}, {@code .enc} extension).
+     *
+     * @return public URL of the encrypted object
+     */
+    public String uploadEncryptedMedia(java.io.InputStream input, String userId) {
+        restrictions.assertAllowed(userId, RestrictionService.RESTRICT_MEDIA);
+        try {
+            byte[] bytes = input.readAllBytes();
+            if (bytes.length > MAX_ENCRYPTED_MEDIA_BYTES) {
+                throw ApiException.badRequest("encrypted media too large");
+            }
+            return storage.upload(new java.io.ByteArrayInputStream(bytes), userId, "enc",
+                    "application/octet-stream", "secret-media");
+        } catch (java.io.IOException e) {
+            throw ApiException.internal("encrypted media upload failed");
+        }
+    }
+
+    private void validateBackupFields(String salt, String iv, String ciphertext, long version) {
+        if (salt == null || salt.isBlank() || salt.length() > 128) {
+            throw ApiException.badRequest("invalid backup salt");
+        }
+        if (iv == null || iv.isBlank() || iv.length() > 64) {
+            throw ApiException.badRequest("invalid backup iv");
+        }
+        if (ciphertext == null || ciphertext.isBlank() || ciphertext.length() > MAX_BACKUP_CIPHERTEXT_B64) {
+            throw ApiException.badRequest("invalid backup ciphertext");
+        }
+        if (version < 1) {
+            throw ApiException.badRequest("invalid backup version");
         }
     }
 

@@ -15,6 +15,7 @@ public final class CollectionNames {
     public static final String QR_CHALLENGES = "qr_challenges";
     public static final String CHAIN_KEYS = "chain_keys";
     public static final String E2E_PUBLIC_KEYS = "e2e_public_keys";
+    public static final String SECRET_CHAT_BACKUPS = "secret_chat_backups";
 
     private CollectionNames() {}
 }

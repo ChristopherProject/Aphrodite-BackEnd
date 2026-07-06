@@ -13,7 +13,24 @@
     let secretMode = false;
     let secretPrivateKey = null;
 
-    SecretChat.init().then(({ privateKey }) => { secretPrivateKey = privateKey; }).catch(console.error);
+    SecretChat.init(window.APHRODITE.meId).then(({ privateKey }) => { secretPrivateKey = privateKey; }).catch(console.error);
+
+    const secretFileInput = document.createElement('input');
+    secretFileInput.type = 'file';
+    secretFileInput.hidden = true;
+    secretFileInput.accept = 'image/*,audio/*,video/mp4';
+    document.body.appendChild(secretFileInput);
+    secretFileInput.addEventListener('change', async () => {
+        const file = secretFileInput.files && secretFileInput.files[0];
+        secretFileInput.value = '';
+        if (!file || !secretMode || !activePeerId || !secretPrivateKey) return;
+        try {
+            await SecretChat.sendSecretMedia(window.APHRODITE.meId, activePeerId, file, secretPrivateKey);
+            loadMessages();
+        } catch (e) {
+            alert('Secret media failed: ' + e.message);
+        }
+    });
 
     chatList.addEventListener('click', e => {
         const li = e.target.closest('.contact');
@@ -37,8 +54,26 @@
         chatHeader.innerHTML = `
             <span>${escapeHtml(activePeerName)}${lock}</span>
             <span class="contact-status" id="activeStatus"></span>
-            <button type="button" id="secretToggle" class="link" title="Secret E2E chat">${secretMode ? '🔒 Secret' : '🔓 Normal'}</button>`;
+            <button type="button" id="secretToggle" class="link" title="Secret E2E chat">${secretMode ? '🔒 Secret' : '🔓 Normal'}</button>
+            ${secretMode ? '<button type="button" id="secretBackupBtn" class="link" title="Backup sync">☁️</button><button type="button" id="secretMediaBtn" class="link" title="Encrypted media">📎</button>' : ''}`;
         document.getElementById('secretToggle').addEventListener('click', toggleSecretMode);
+        if (secretMode) {
+            document.getElementById('secretBackupBtn').addEventListener('click', syncSecretBackup);
+            document.getElementById('secretMediaBtn').addEventListener('click', () => secretFileInput.click());
+        }
+    }
+
+    async function syncSecretBackup() {
+        const pass = await SecretChatBackup.ensurePassphrase();
+        if (!pass) return;
+        const result = await SecretChatBackup.pushBackup(window.APHRODITE.meId, pass);
+        if (result.ok) alert('Backup synced (' + result.count + ' messages)');
+        else if (result.reason === 'remote_newer') {
+            if (confirm('Cloud backup is newer. Restore from backup?')) {
+                const restored = await SecretChatBackup.pullBackup(window.APHRODITE.meId, pass);
+                if (restored.ok) loadMessages();
+            }
+        } else alert('Backup sync failed');
     }
 
     async function toggleSecretMode() {
@@ -50,6 +85,8 @@
         pollTimer = setInterval(loadMessages, secretMode ? 5000 : 3000);
         if (secretMode) {
             await SecretChat.flushOutbox(window.APHRODITE.meId, activePeerId, secretPrivateKey);
+            const pass = await SecretChatBackup.ensurePassphrase();
+            if (pass) await SecretChatBackup.pushBackup(window.APHRODITE.meId, pass).catch(() => {});
         }
         loadMessages();
     }
@@ -70,14 +107,39 @@
         renderMessages(data);
     }
 
-    function renderSecretMessages(list) {
+    async function renderSecretMessages(list) {
         const meId = window.APHRODITE.meId;
         messages.innerHTML = list.map(m => {
             const mine = m.mine === true || String(m.from) === String(meId);
             const pending = mine && m.delivered === false ? ' <em>(pending)</em>' : '';
-            return `<div class="bubble secret ${mine ? 'me' : 'other'}">${renderBody(m.plaintext || '')}${pending}<div class="meta">${escapeHtml(m.timestamp || '')} 🔒</div></div>`;
+            const parsed = SecretChat.parsePayload(m.plaintext || '');
+            const body = parsed.kind === 'media'
+                ? `<div class="secret-media" data-msg-id="${escapeHtml(m.id)}">🔒 media…</div>`
+                : escapeHtml(parsed.text || '');
+            return `<div class="bubble secret ${mine ? 'me' : 'other'}">${body}${pending}<div class="meta">${escapeHtml(m.timestamp || '')} 🔒</div></div>`;
         }).join('');
         messages.scrollTop = messages.scrollHeight;
+
+        for (const m of list) {
+            const parsed = SecretChat.parsePayload(m.plaintext || '');
+            if (parsed.kind !== 'media') continue;
+            const slot = messages.querySelector(`.secret-media[data-msg-id="${cssEscape(m.id)}"]`);
+            if (!slot) continue;
+            try {
+                const url = await SecretChat.decryptMediaBlob(parsed);
+                if (parsed.mime && parsed.mime.startsWith('image/')) {
+                    slot.innerHTML = `<img class="inline-photo" src="${url}" alt="">`;
+                } else if (parsed.mime && parsed.mime.startsWith('audio/')) {
+                    slot.innerHTML = `<audio class="inline-voice" controls preload="metadata" src="${url}"></audio>`;
+                } else if (parsed.mime && parsed.mime.startsWith('video/')) {
+                    slot.innerHTML = `<video class="inline-video" controls preload="metadata" src="${url}"></video>`;
+                } else {
+                    slot.innerHTML = `<a href="${url}" download="${escapeHtml(parsed.name || 'file')}">🔒 ${escapeHtml(parsed.name || 'file')}</a>`;
+                }
+            } catch (e) {
+                slot.textContent = '🔒 media unavailable';
+            }
+        }
     }
 
     function renderMessages(list) {
@@ -284,10 +346,6 @@
     if (voiceBtn) {
         voiceBtn.addEventListener('click', async () => {
             if (!activePeerId) return;
-            if (secretMode) {
-                alert('Voice notes are not available in secret chat mode');
-                return;
-            }
             if (recorder && recorder.state === 'recording') {
                 recorder.stop();
                 return;
@@ -309,6 +367,18 @@
                     stream.getTracks().forEach(t => t.stop());
                     if (recorderChunks.length === 0) return;
                     const blob = new Blob(recorderChunks, { type: recorder.mimeType || 'audio/webm' });
+                    if (secretMode && secretPrivateKey) {
+                        try {
+                            await SecretChat.sendSecretMedia(
+                                window.APHRODITE.meId, activePeerId, blob, secretPrivateKey,
+                                { mime: recorder.mimeType || 'audio/webm', name: 'voice.webm' }
+                            );
+                            loadMessages();
+                        } catch (e) {
+                            alert('Secret voice failed: ' + e.message);
+                        }
+                        return;
+                    }
                     const fd = new FormData();
                     fd.append('audio', blob, 'voice.' + (recorder.mimeType.includes('mp4') ? 'm4a' : 'webm'));
                     const res = await fetch(`/web/chat/${activePeerId}/voice`, { method: 'POST', body: fd });

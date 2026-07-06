@@ -36,6 +36,7 @@
 </script>
 <script src="/js/secret-chat-crypto.js"></script>
 <script src="/js/secret-chat-store.js"></script>
+<script src="/js/secret-chat-backup.js"></script>
 <script src="/js/secret-chat.js"></script>
 <script src="/js/i18n.js"></script>
 <script src="/js/chat.js"></script>

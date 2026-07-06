@@ -57,6 +57,39 @@
         });
     }
 
+    async function exportAllMessages() {
+        const db = await openDb();
+        return new Promise((resolve, reject) => {
+            const tx = db.transaction(MSG_STORE, 'readonly');
+            const req = tx.objectStore(MSG_STORE).getAll();
+            req.onsuccess = () => resolve(req.result || []);
+            req.onerror = () => reject(req.error);
+        });
+    }
+
+    async function importMessages(records) {
+        if (!records || !records.length) return 0;
+        const db = await openDb();
+        return new Promise((resolve, reject) => {
+            const tx = db.transaction(MSG_STORE, 'readwrite');
+            const store = tx.objectStore(MSG_STORE);
+            let merged = 0;
+            records.forEach(r => {
+                if (r && r.id) {
+                    store.put(r);
+                    merged += 1;
+                }
+            });
+            tx.oncomplete = () => resolve(merged);
+            tx.onerror = () => reject(tx.error);
+        });
+    }
+
+    async function countMessages() {
+        const all = await exportAllMessages();
+        return all.length;
+    }
+
     async function queueOutbox(entry) {
         const db = await openDb();
         return new Promise((resolve, reject) => {
@@ -92,6 +125,9 @@
     global.SecretChatStore = {
         saveMessage,
         listMessages,
+        exportAllMessages,
+        importMessages,
+        countMessages,
         queueOutbox,
         listOutbox,
         removeOutbox
