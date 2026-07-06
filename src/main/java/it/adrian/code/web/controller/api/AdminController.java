@@ -2,6 +2,7 @@ package it.adrian.code.web.controller.api;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import it.adrian.code.service.AdminService;
+import it.adrian.code.service.OperationalSecurityService;
 import it.adrian.code.web.security.AuthUser;
 import it.adrian.code.web.security.AuthenticatedUser;
 import lombok.RequiredArgsConstructor;
@@ -29,6 +30,7 @@ import java.util.Map;
 public class AdminController {
 
     private final AdminService admin;
+    private final OperationalSecurityService operationalSecurity;
 
     /***
      *
@@ -115,5 +117,13 @@ public class AdminController {
                                                        @PathVariable String userId,
                                                        @PathVariable String peerId) {
         return ResponseEntity.ok(admin.ghostConversation(caller, userId, peerId));
+    }
+
+    /***
+     * Read-only TLS/secret rotation posture for operators (no secret values).
+     */
+    @GetMapping("/security/rotation-status")
+    public ResponseEntity<Map<String, Object>> rotationStatus(@AuthUser AuthenticatedUser caller) {
+        return ResponseEntity.ok(operationalSecurity.rotationStatus(caller));
     }
 }

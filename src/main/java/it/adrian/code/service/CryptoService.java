@@ -42,17 +42,30 @@ public class CryptoService {
 
     public String read(String signed) {
         try {
-            byte[] decoded = Base64.getDecoder().decode(signed.getBytes(StandardCharsets.UTF_8));
-            String encryptedText = new String(decoded, StandardCharsets.UTF_8);
-            String[] tokens = encryptedText.replace("[", "").replace("]", "").split(",");
-            byte[] bytes = new byte[tokens.length];
-            for (int i = 0; i < tokens.length; i++) {
-                bytes[i] = (byte) Integer.parseInt(tokens[i].trim(), 16);
+            return readWithKey(signed, props.getJwt().getSecret());
+        } catch (Exception primaryFailure) {
+            String previous = props.getJwt().getPreviousSecret();
+            if (previous != null && !previous.isBlank()
+                    && !previous.equals(props.getJwt().getSecret())) {
+                try {
+                    return readWithKey(signed, previous);
+                } catch (Exception ignored) {
+                    // fall through to original error
+                }
             }
-            return decrypt(bytes, props.getJwt().getSecret());
-        } catch (Exception e) {
-            throw new IllegalStateException("Read failed", e);
+            throw new IllegalStateException("Read failed", primaryFailure);
         }
+    }
+
+    private String readWithKey(String signed, String key) throws Exception {
+        byte[] decoded = Base64.getDecoder().decode(signed.getBytes(StandardCharsets.UTF_8));
+        String encryptedText = new String(decoded, StandardCharsets.UTF_8);
+        String[] tokens = encryptedText.replace("[", "").replace("]", "").split(",");
+        byte[] bytes = new byte[tokens.length];
+        for (int i = 0; i < tokens.length; i++) {
+            bytes[i] = (byte) Integer.parseInt(tokens[i].trim(), 16);
+        }
+        return decrypt(bytes, key);
     }
 
     private byte[] encrypt(String input, String key) throws Exception {

@@ -1,0 +1,21 @@
+# Production profile — enable with SPRING_PROFILES_ACTIVE=prod
+# TLS termination is expected at the reverse proxy; the app enforces HTTPS redirects.
+
+spring:
+  config:
+    activate:
+      on-profile: prod
+
+server:
+  forward-headers-strategy: framework
+
+aphrodite:
+  security:
+    enforce-production: true
+    cookie-secure: true
+    require-tls: true
+    trust-forwarded-headers: true
+
+logging:
+  level:
+    it.adrian.code.config.SecurityStartupValidator: INFO

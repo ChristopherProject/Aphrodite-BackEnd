@@ -30,6 +30,8 @@ public class AphroditeProperties {
     @Setter
     public static class Jwt {
         private String secret;
+        /** Previous signing key — validates old tokens during grace rotation only. */
+        private String previousSecret = "";
         private long expirationSeconds;
         private long refreshExpirationSeconds = 7 * 24 * 3600L;
         private long qrChallengeTtlSeconds = 60L;
@@ -105,6 +107,10 @@ public class AphroditeProperties {
         private String cookieSameSite = "Strict";
         /** When true (or Spring profile {@code prod}), startup fails on weak secrets. */
         private boolean enforceProduction = false;
+        /** Redirect HTTP to HTTPS and reject non-TLS in production checks. */
+        private boolean requireTls = false;
+        /** Trust {@code X-Forwarded-Proto} from reverse proxy (nginx, Caddy, CF). */
+        private boolean trustForwardedHeaders = true;
     }
 
     @Getter

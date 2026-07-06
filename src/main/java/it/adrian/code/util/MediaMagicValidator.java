@@ -69,7 +69,7 @@ public final class MediaMagicValidator {
             throw ApiException.badRequest("truncated " + label + " upload");
         }
         for (int i = 0; i < magic.length; i++) {
-            if ((data[offset + i] & 0xFF) != magic[i]) {
+            if ((data[offset + i] & 0xFF) != (magic[i] & 0xFF)) {
                 throw ApiException.badRequest(
                         "file content does not match declared Content-Type (" + label + ")");
             }

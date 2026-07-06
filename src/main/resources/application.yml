@@ -1,5 +1,6 @@
 server:
   port: ${APHRODITE_PORT:80}
+  forward-headers-strategy: ${APHRODITE_FORWARD_HEADERS:framework}
   tomcat:
     connection-timeout: 20000          # 20s waiting on initial request line
     keep-alive-timeout: 30000          # 30s idle on a kept-alive connection
@@ -56,6 +57,8 @@ aphrodite:
     # AES key used for token signing — keep stable to preserve existing sessions.
     # Override with a stronger value via env var in production.
     secret: ${APHRODITE_JWT_SECRET:B374A26A71490437}
+    # During rotation: set to the OLD secret while APHRODITE_JWT_SECRET is the NEW one.
+    previous-secret: ${APHRODITE_JWT_SECRET_PREVIOUS:}
     expiration-seconds: 900                      # 15 min — short on purpose; rotate via refresh
     refresh-expiration-seconds: 604800           # 7 days
     qr-challenge-ttl-seconds: 60
@@ -94,8 +97,12 @@ aphrodite:
     # Set to true behind HTTPS in prod so the auth cookies are flagged Secure.
     cookie-secure: ${APHRODITE_COOKIE_SECURE:false}
     cookie-same-site: ${APHRODITE_COOKIE_SAME_SITE:Strict}
-    # Fail startup when JWT secret / cookies / CORS are unsafe (also auto on profile prod).
+    # Fail startup when JWT secret / cookies / CORS / TLS are unsafe (also auto on profile prod).
     enforce-production: ${APHRODITE_ENFORCE_PRODUCTION_SECURITY:false}
+    # Redirect HTTP→HTTPS when true (auto-enabled with profile prod).
+    require-tls: ${APHRODITE_REQUIRE_TLS:false}
+    # Trust X-Forwarded-Proto from reverse proxy (nginx, Caddy, Cloudflare).
+    trust-forwarded-headers: ${APHRODITE_TRUST_FORWARDED_HEADERS:true}
   chain-ratchet:
     enabled: ${APHRODITE_CHAIN_RATCHET_ENABLED:true}
     ttl-seconds: 604800                    # 7d — matches refresh token lifetime
