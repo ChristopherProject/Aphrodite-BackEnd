@@ -15,6 +15,8 @@ import java.util.HexFormat;
 public final class ChainKeyCrypto {
 
     public static final int CHAIN_KEY_BYTES = 32;
+    public static final int NONCE_BYTES = 16;
+    public static final int NONCE_HEX_LENGTH = NONCE_BYTES * 2;
     private static final String HMAC_ALG = "HmacSHA256";
     private static final byte[] LABEL_MESSAGE = "message".getBytes(StandardCharsets.UTF_8);
     private static final byte[] LABEL_CHAIN = "chain".getBytes(StandardCharsets.UTF_8);
@@ -49,17 +51,41 @@ public final class ChainKeyCrypto {
     }
 
     /***
+     * @return 16 random bytes encoded as 32-char hex for {@code X-Chain-Nonce}.
+     */
+    public static String randomNonceHex() {
+        byte[] nonce = new byte[NONCE_BYTES];
+        RNG.nextBytes(nonce);
+        return HexFormat.of().formatHex(nonce);
+    }
+
+    /***
      * @param messageKey derived message key for this request
      * @param method     HTTP verb (uppercase)
      * @param path       request path (including query string when present)
      * @param timestamp  unix seconds sent in {@code X-Chain-Timestamp}
+     * @param nonce      single-use random hex from {@code X-Chain-Nonce}
      * @param body       raw request body (empty string when absent)
      * @return HMAC-SHA256 signature bytes.
      */
     public static byte[] signRequest(byte[] messageKey, String method, String path,
-                                     long timestamp, String body) {
-        String payload = method + "\n" + path + "\n" + timestamp + "\n" + body;
+                                     long timestamp, String nonce, String body) {
+        String payload = method + "\n" + path + "\n" + timestamp + "\n" + nonce + "\n" + body;
         return hmac(messageKey, payload.getBytes(StandardCharsets.UTF_8));
+    }
+
+    /***
+     * @param nonce hex string from {@code X-Chain-Nonce}
+     * @return true when format is valid.
+     */
+    public static boolean isValidNonce(String nonce) {
+        if (nonce == null || nonce.length() != NONCE_HEX_LENGTH) return false;
+        try {
+            HexFormat.of().parseHex(nonce);
+            return true;
+        } catch (IllegalArgumentException e) {
+            return false;
+        }
     }
 
     /***

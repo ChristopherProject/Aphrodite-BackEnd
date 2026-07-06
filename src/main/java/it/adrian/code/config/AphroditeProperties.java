@@ -101,7 +101,7 @@ public class AphroditeProperties {
     @Setter
     public static class ChainRatchet {
         /** When false the signature filter is a no-op (legacy clients keep working). */
-        private boolean enabled = false;
+        private boolean enabled = true;
         /** Chain document TTL — after expiry the client must re-bootstrap. */
         private long ttlSeconds = 7 * 24 * 3600L;
         /** Max clock skew accepted on {@code X-Chain-Timestamp}. */

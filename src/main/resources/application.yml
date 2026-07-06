@@ -90,7 +90,7 @@ aphrodite:
     # Set to true behind HTTPS in prod so the auth cookies are flagged Secure.
     cookie-secure: ${APHRODITE_COOKIE_SECURE:false}
   chain-ratchet:
-    enabled: ${APHRODITE_CHAIN_RATCHET_ENABLED:false}
+    enabled: ${APHRODITE_CHAIN_RATCHET_ENABLED:true}
     ttl-seconds: 604800                    # 7d — matches refresh token lifetime
     max-clock-skew-seconds: 30
     max-skip-cache-entries: 50

@@ -15,8 +15,9 @@ import java.util.Optional;
 
 /**
  * Symmetric key ratcheting for per-request HTTP authentication. Each verified
- * request advances the chain; out-of-order deliveries are handled via a bounded
- * skip cache (same principle as Signal's Double Ratchet message-key cache).
+ * request advances the chain with a fresh HMAC derived from a single-use
+ * message key; the same signed payload cannot be accepted twice even when the
+ * JWT is still valid.
  */
 @Slf4j
 @Service
@@ -39,19 +40,24 @@ public class ChainKeyRatchetService {
 
     /***
      * Verifies a signed request and advances ratchet state. Returns normally on
-     * success; throws {@link ApiException} 401 on any mismatch (no silent recovery).
+     * success; throws {@link ApiException} 401 on replay, mismatch, or lost race.
      *
      * @param keyId         {@code X-Chain-Key-Id}
      * @param userId        caller from JWT (must own the chain)
      * @param requestIndex  {@code X-Chain-Index}
      * @param timestamp     {@code X-Chain-Timestamp}
+     * @param nonce         {@code X-Chain-Nonce} — fresh random per request
      * @param signatureHex  {@code X-Chain-Signature}
      * @param method        HTTP method
      * @param path          signing path
      * @param body          raw body
      */
     public void verifyAndAdvance(String keyId, String userId, int requestIndex, long timestamp,
-                                 String signatureHex, String method, String path, String body) {
+                                 String nonce, String signatureHex, String method, String path, String body) {
+        if (!ChainKeyCrypto.isValidNonce(nonce)) {
+            throw ApiException.unauthorized("invalid chain nonce");
+        }
+
         AphroditeProperties.ChainRatchet cfg = props.getChainRatchet();
         validateTimestamp(timestamp, cfg.getMaxClockSkewSeconds());
 
@@ -71,8 +77,11 @@ public class ChainKeyRatchetService {
         Document skipCache = doc.get("skip_cache", Document.class);
 
         if (requestIndex == expectedCounter) {
-            verifyAtCurrent(chainKey, requestIndex, presentedSig, method, path, timestamp, body);
-            advanceFromIndex(keyId, chainKey, requestIndex, skipCache);
+            verifyAtCurrent(chainKey, presentedSig, method, path, timestamp, nonce, body);
+            byte[] nextChain = ChainKeyCrypto.deriveNextChainKey(chainKey);
+            if (!chains.advanceIfExpected(keyId, expectedCounter, nextChain, requestIndex + 1, skipCache)) {
+                throw ApiException.unauthorized("chain replay detected");
+            }
             return;
         }
 
@@ -83,20 +92,24 @@ public class ChainKeyRatchetService {
             }
             SkipAdvanceResult result = deriveSkipAndVerify(
                     chainKey, expectedCounter, requestIndex, skipCache,
-                    presentedSig, method, path, timestamp, body, cfg);
-            chains.updateState(keyId, result.nextChainKey(), result.nextCounter(), result.skipCache());
+                    presentedSig, method, path, timestamp, nonce, body, cfg);
+            if (!chains.advanceIfExpected(
+                    keyId, expectedCounter, result.nextChainKey(), result.nextCounter(), result.skipCache())) {
+                throw ApiException.unauthorized("chain replay detected");
+            }
             return;
         }
 
-        // requestIndex < expectedCounter — look up skip cache (likely out-of-order delivery)
+        // requestIndex < expectedCounter — out-of-order delivery via skip cache
         Optional<byte[]> cached = ChainKeyRepository.getSkipEntry(skipCache, requestIndex);
         if (cached.isEmpty()) {
             throw ApiException.unauthorized("chain replay or expired skip slot");
         }
-        byte[] messageKey = cached.get();
-        verifySignature(messageKey, presentedSig, method, path, timestamp, body);
+        verifySignature(cached.get(), presentedSig, method, path, timestamp, nonce, body);
         Document pruned = ChainKeyRepository.removeSkipEntry(skipCache, requestIndex);
-        chains.updateState(keyId, chainKey, expectedCounter, pruned);
+        if (!chains.consumeSkipIfPresent(keyId, expectedCounter, requestIndex, chainKey, pruned)) {
+            throw ApiException.unauthorized("chain replay detected");
+        }
     }
 
     /***
@@ -124,28 +137,23 @@ public class ChainKeyRatchetService {
                 "chainIndex", bootstrap.counter());
     }
 
-    private void verifyAtCurrent(byte[] chainKey, int index, byte[] presentedSig,
-                                 String method, String path, long timestamp, String body) {
+    private void verifyAtCurrent(byte[] chainKey, byte[] presentedSig,
+                                 String method, String path, long timestamp, String nonce, String body) {
         byte[] messageKey = ChainKeyCrypto.deriveMessageKey(chainKey);
-        verifySignature(messageKey, presentedSig, method, path, timestamp, body);
-    }
-
-    private void advanceFromIndex(String keyId, byte[] chainKey, int index, Document skipCache) {
-        byte[] nextChain = ChainKeyCrypto.deriveNextChainKey(chainKey);
-        chains.updateState(keyId, nextChain, index + 1, skipCache);
+        verifySignature(messageKey, presentedSig, method, path, timestamp, nonce, body);
     }
 
     private SkipAdvanceResult deriveSkipAndVerify(byte[] chainKey, int expectedCounter, int requestIndex,
                                                   Document skipCache, byte[] presentedSig,
-                                                  String method, String path, long timestamp, String body,
-                                                  AphroditeProperties.ChainRatchet cfg) {
+                                                  String method, String path, long timestamp, String nonce,
+                                                  String body, AphroditeProperties.ChainRatchet cfg) {
         byte[] currentChain = chainKey;
         Document cache = skipCache == null ? new Document() : new Document(skipCache);
 
         for (int i = expectedCounter; i <= requestIndex; i++) {
             byte[] messageKey = ChainKeyCrypto.deriveMessageKey(currentChain);
             if (i == requestIndex) {
-                verifySignature(messageKey, presentedSig, method, path, timestamp, body);
+                verifySignature(messageKey, presentedSig, method, path, timestamp, nonce, body);
             } else {
                 cache = ChainKeyRepository.putSkipEntry(
                         cache, i, messageKey, cfg.getSkipCacheTtlSeconds(), cfg.getMaxSkipCacheEntries());
@@ -156,8 +164,8 @@ public class ChainKeyRatchetService {
     }
 
     private void verifySignature(byte[] messageKey, byte[] presentedSig,
-                                 String method, String path, long timestamp, String body) {
-        byte[] expected = ChainKeyCrypto.signRequest(messageKey, method, path, timestamp, body);
+                                 String method, String path, long timestamp, String nonce, String body) {
+        byte[] expected = ChainKeyCrypto.signRequest(messageKey, method, path, timestamp, nonce, body);
         if (!ChainKeyCrypto.constantTimeEquals(expected, presentedSig)) {
             throw ApiException.unauthorized("chain signature mismatch");
         }

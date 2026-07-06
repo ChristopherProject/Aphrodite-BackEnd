@@ -1,12 +1,13 @@
 // request-auth.js — symmetric chain ratchet signing for /api/* clients.
-// Requires chain bootstrap material (chainKeyId, chainKey, chainIndex) from login
-// or POST /api/auth/chain/bootstrap.
+// Every request gets a fresh nonce + a new HMAC key (ratchet index advances).
+// Replaying a captured request fails even with a valid JWT.
 (function (global) {
     'use strict';
 
     const HEADER_KEY_ID = 'X-Chain-Key-Id';
     const HEADER_INDEX = 'X-Chain-Index';
     const HEADER_TIMESTAMP = 'X-Chain-Timestamp';
+    const HEADER_NONCE = 'X-Chain-Nonce';
     const HEADER_SIGNATURE = 'X-Chain-Signature';
 
     let state = loadState();
@@ -14,15 +15,33 @@
     function loadState() {
         try {
             const raw = sessionStorage.getItem('aphrodite_chain');
-            return raw ? JSON.parse(raw) : null;
+            if (!raw) return null;
+            const parsed = JSON.parse(raw);
+            if (parsed.chainKey && typeof parsed.chainKey === 'string') {
+                parsed.chainKey = base64ToBytes(parsed.chainKey);
+            }
+            return parsed;
         } catch (_) {
             return null;
         }
     }
 
     function persistState() {
-        if (state) sessionStorage.setItem('aphrodite_chain', JSON.stringify(state));
-        else sessionStorage.removeItem('aphrodite_chain');
+        if (!state) {
+            sessionStorage.removeItem('aphrodite_chain');
+            return;
+        }
+        sessionStorage.setItem('aphrodite_chain', JSON.stringify({
+            keyId: state.keyId,
+            chainKey: bytesToBase64(state.chainKey),
+            index: state.index
+        }));
+    }
+
+    function bytesToBase64(bytes) {
+        let bin = '';
+        bytes.forEach(b => { bin += String.fromCharCode(b); });
+        return btoa(bin);
     }
 
     /** Store bootstrap material returned by the server (base64 chain key). */
@@ -64,6 +83,12 @@
         return Array.from(bytes).map(b => b.toString(16).padStart(2, '0')).join('');
     }
 
+    function randomNonceHex() {
+        const buf = new Uint8Array(16);
+        crypto.getRandomValues(buf);
+        return bytesToHex(buf);
+    }
+
     async function deriveMessageKey(chainKey) {
         return hmacSha256(chainKey, utf8('message'));
     }
@@ -82,14 +107,16 @@
         const messageKey = await deriveMessageKey(state.chainKey);
         const nextChainKey = await deriveNextChainKey(state.chainKey);
         const timestamp = Math.floor(Date.now() / 1000);
+        const nonce = randomNonceHex();
         const path = signingPath(url);
-        const payload = method.toUpperCase() + '\n' + path + '\n' + timestamp + '\n' + (body || '');
+        const payload = method.toUpperCase() + '\n' + path + '\n' + timestamp + '\n' + nonce + '\n' + (body || '');
         const signature = await hmacSha256(messageKey, utf8(payload));
 
         const headers = {
             [HEADER_KEY_ID]: state.keyId,
             [HEADER_INDEX]: String(state.index),
             [HEADER_TIMESTAMP]: String(timestamp),
+            [HEADER_NONCE]: nonce,
             [HEADER_SIGNATURE]: bytesToHex(signature)
         };
 
@@ -100,7 +127,7 @@
     }
 
     /**
-     * Drop-in fetch wrapper: signs the request then sends it.
+     * Drop-in fetch wrapper: signs each request with a unique nonce + ratchet key.
      * @param {string} url absolute or relative URL
      * @param {RequestInit} options standard fetch options
      */

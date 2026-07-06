@@ -7,6 +7,7 @@ import com.mongodb.client.model.IndexOptions;
 import com.mongodb.client.model.Indexes;
 import com.mongodb.client.model.Updates;
 import com.mongodb.client.result.DeleteResult;
+import com.mongodb.client.result.UpdateResult;
 import it.adrian.code.util.TimeUtil;
 import org.bson.Document;
 import org.bson.types.Binary;
@@ -69,20 +70,40 @@ public class ChainKeyRepository {
     }
 
     /***
-     * Atomically replaces ratchet state after a verified request.
+     * Atomically advances the chain only when {@code expected_counter} still
+     * matches {@code ifExpected}. Prevents replay of the same index under
+     * concurrent delivery.
      *
-     * @param keyId            chain identifier
-     * @param newChainKey      advanced chain key
-     * @param newCounter       next expected index
-     * @param updatedSkipCache skip cache document (index → {key, expires_at})
+     * @return true when the update succeeded (first and only consumer).
      */
-    public void updateState(String keyId, byte[] newChainKey, int newCounter, Document updatedSkipCache) {
-        chains.updateOne(
-                Filters.eq("_id", keyId),
+    public boolean advanceIfExpected(String keyId, int ifExpected, byte[] newChainKey,
+                                     int newCounter, Document updatedSkipCache) {
+        UpdateResult result = chains.updateOne(
+                Filters.and(Filters.eq("_id", keyId), Filters.eq("expected_counter", ifExpected)),
                 Updates.combine(
                         Updates.set("chain_key", encodeKey(newChainKey)),
                         Updates.set("expected_counter", newCounter),
                         Updates.set("skip_cache", updatedSkipCache)));
+        return result.getModifiedCount() > 0;
+    }
+
+    /***
+     * Atomically consumes a skip-cache slot. Fails when the slot was already
+     * used (replay) or never existed.
+     *
+     * @return true when the skip entry was present and removed.
+     */
+    public boolean consumeSkipIfPresent(String keyId, int ifExpected, int skipIndex,
+                                        byte[] chainKey, Document updatedSkipCache) {
+        UpdateResult result = chains.updateOne(
+                Filters.and(
+                        Filters.eq("_id", keyId),
+                        Filters.eq("expected_counter", ifExpected),
+                        Filters.exists("skip_cache." + skipIndex, true)),
+                Updates.combine(
+                        Updates.set("chain_key", encodeKey(chainKey)),
+                        Updates.set("skip_cache", updatedSkipCache)));
+        return result.getModifiedCount() > 0;
     }
 
     /***

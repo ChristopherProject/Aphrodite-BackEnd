@@ -22,7 +22,8 @@ public class WebConfig implements WebMvcConfigurer {
                 .allowedOriginPatterns(props.getCorsAllowedOrigin())
                 .allowedMethods("GET", "POST", "PUT", "DELETE", "OPTIONS")
                 .allowedHeaders("Content-Type", "Authorization", "User-Agent",
-                        "X-Chain-Key-Id", "X-Chain-Index", "X-Chain-Timestamp", "X-Chain-Signature")
+                        "X-Chain-Key-Id", "X-Chain-Index", "X-Chain-Timestamp",
+                        "X-Chain-Nonce", "X-Chain-Signature")
                 .maxAge(3600);
     }
 

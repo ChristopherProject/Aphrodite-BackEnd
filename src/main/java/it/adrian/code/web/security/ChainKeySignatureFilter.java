@@ -37,6 +37,7 @@ public class ChainKeySignatureFilter extends OncePerRequestFilter {
     public static final String HEADER_INDEX = "X-Chain-Index";
     public static final String HEADER_TIMESTAMP = "X-Chain-Timestamp";
     public static final String HEADER_SIGNATURE = "X-Chain-Signature";
+    public static final String HEADER_NONCE = "X-Chain-Nonce";
 
     private static final Set<String> EXCLUDED_PATHS = Set.of(
             "/api/auth/chain/bootstrap",
@@ -81,8 +82,10 @@ public class ChainKeySignatureFilter extends OncePerRequestFilter {
         String indexHeader = request.getHeader(HEADER_INDEX);
         String timestampHeader = request.getHeader(HEADER_TIMESTAMP);
         String signature = request.getHeader(HEADER_SIGNATURE);
+        String nonce = request.getHeader(HEADER_NONCE);
 
-        if (isBlank(keyId) || isBlank(indexHeader) || isBlank(timestampHeader) || isBlank(signature)) {
+        if (isBlank(keyId) || isBlank(indexHeader) || isBlank(timestampHeader)
+                || isBlank(signature) || isBlank(nonce)) {
             throw ApiException.unauthorized("missing chain authentication headers");
         }
 
@@ -107,7 +110,7 @@ public class ChainKeySignatureFilter extends OncePerRequestFilter {
         String signingPath = buildSigningPath(request);
 
         ratchet.verifyAndAdvance(
-                keyId, caller.userId(), index, timestamp, signature,
+                keyId, caller.userId(), index, timestamp, nonce, signature,
                 request.getMethod().toUpperCase(), signingPath, body);
     }
 
