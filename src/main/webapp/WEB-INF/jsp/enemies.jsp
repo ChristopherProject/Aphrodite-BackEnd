@@ -4,7 +4,7 @@
 <main class="layout-main">
     <section class="profile-pane">
         <header class="panel-header"><spring:message code="ui.label.blocked"/></header>
-        <ul class="contact-list">
+        <ul class="contact-list list-pane">
             <c:forEach var="enemy" items="${enemies}">
                 <li class="contact">
                     <img class="avatar" src="${empty enemy.profile_pic ? '/images/default-avatar.png' : enemy.profile_pic}" alt="">

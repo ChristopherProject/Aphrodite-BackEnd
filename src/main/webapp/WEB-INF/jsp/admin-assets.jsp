@@ -3,10 +3,10 @@
 <%@ include file="layout/sidebar.jspf" %>
 <main class="layout-main">
     <section class="profile-pane">
-        <header class="panel-header">🎨 <spring:message code="ui.admin.assets.title"/></header>
-        <div class="profile-card" style="text-align:left;max-width:760px;">
+        <header class="panel-header"><spring:message code="ui.admin.assets.title"/></header>
+        <div class="profile-card profile-card--wide">
 
-            <h3>🖼 <spring:message code="ui.admin.assets.stickers"/></h3>
+            <h3><spring:message code="ui.admin.assets.stickers"/></h3>
             <form id="stickerForm" enctype="multipart/form-data">
                 <label><spring:message code="ui.admin.assets.shortcode"/>
                     <input type="text" name="shortcode" placeholder=":rotfl:" pattern=":[a-z0-9_-]{2,32}:" required>
@@ -26,7 +26,7 @@
                 </c:forEach>
             </div>
 
-            <h3 style="margin-top:24px;">🛠 <spring:message code="ui.admin.assets.system_icons"/></h3>
+            <h3 class="section-gap"><spring:message code="ui.admin.assets.system_icons"/></h3>
             <p class="muted"><spring:message code="ui.admin.assets.system_icons_hint"/></p>
             <table class="admin-table">
                 <thead><tr><th>key</th><th>preview</th><th>upload</th></tr></thead>
@@ -36,7 +36,7 @@
                             <td><code>${key}</code></td>
                             <td>
                                 <c:choose>
-                                    <c:when test="${not empty icons[key]}"><img src="${icons[key]}" style="height:24px;"></c:when>
+                                    <c:when test="${not empty icons[key]}"><img src="${icons[key]}" class="icon-preview" alt=""></c:when>
                                     <c:otherwise><span class="muted">(default)</span></c:otherwise>
                                 </c:choose>
                             </td>

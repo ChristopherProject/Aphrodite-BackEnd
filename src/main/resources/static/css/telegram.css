@@ -230,6 +230,38 @@ a:hover { text-decoration: underline; }
 }
 .contact-status.online { color: var(--success); }
 
+.contact-sub { font-size: var(--fs-xs); }
+
+.list-pane {
+    max-width: 640px;
+    margin: var(--s-4) auto;
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: var(--r-lg);
+    overflow: hidden;
+}
+
+.profile-pane > .panel-header {
+    max-width: 640px;
+    margin: var(--s-4) auto 0;
+    border: 1px solid var(--border);
+    border-radius: var(--r-lg) var(--r-lg) 0 0;
+    border-bottom: none;
+}
+
+.profile-pane > .list-pane {
+    margin-top: 0;
+    border-radius: 0 0 var(--r-lg) var(--r-lg);
+}
+
+.profile-pane > .profile-card {
+    margin-top: var(--s-4);
+}
+
+.profile-pane > .admin-table {
+    margin-top: var(--s-4);
+}
+
 /* Chat pane */
 .chat-pane {
     flex: 1;
@@ -537,6 +569,35 @@ button.link, .link {
 
 .profile-card h2 { margin: var(--s-3) 0 var(--s-2); font-size: var(--fs-xl); }
 .profile-card h3 { margin: var(--s-4) 0 var(--s-2); font-size: var(--fs-lg); text-align: left; }
+.profile-card--wide {
+    max-width: 760px;
+    text-align: left;
+}
+
+.section-gap { margin-top: var(--s-6); }
+
+.icon-preview { height: 24px; }
+
+.inspect-friends {
+    border: 1px solid var(--border);
+    border-radius: var(--r-md);
+    overflow: hidden;
+    text-align: left;
+}
+
+.inspect-messages {
+    background: var(--bg);
+    border: 1px solid var(--border);
+    border-radius: var(--r-md);
+    min-height: 120px;
+    margin-top: var(--s-3);
+}
+
+.inspect-convo-title {
+    margin: var(--s-4) 0 var(--s-2);
+    text-align: left;
+    font-size: var(--fs-md);
+}
 
 .profile-form {
     display: flex;
@@ -648,6 +709,14 @@ button.link, .link {
     font-size: var(--fs-sm);
     text-align: center;
     margin: var(--s-4) 0 0;
+}
+
+.auth-card--center { text-align: center; }
+
+.qr-box {
+    display: flex;
+    justify-content: center;
+    margin: var(--s-4) 0;
 }
 
 /* Dialog */

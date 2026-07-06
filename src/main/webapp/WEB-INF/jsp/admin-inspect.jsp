@@ -38,13 +38,13 @@
                         <img class="avatar" src="${empty friend.profile_pic ? '/images/default-avatar.png' : friend.profile_pic}" alt="">
                         <div class="contact-meta">
                             <span class="contact-name">${friend.username}</span>
-                            <span class="muted" style="font-size:12px;">${friend.user_id}</span>
+                            <span class="muted contact-sub">${friend.user_id}</span>
                         </div>
                     </li>
                 </c:forEach>
             </ul>
-            <h4 id="convoTitle" style="display:none"></h4>
-            <div class="messages" id="ghostMessages" style="background:#f7f9fc; border-radius:8px;"></div>
+            <h4 id="convoTitle" class="inspect-convo-title" hidden></h4>
+            <div class="messages inspect-messages" id="ghostMessages"></div>
         </div>
     </section>
 </main>

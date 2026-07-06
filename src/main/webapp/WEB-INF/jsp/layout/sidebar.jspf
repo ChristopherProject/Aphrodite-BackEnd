@@ -1,45 +1,47 @@
 <%@ taglib prefix="spring" uri="http://www.springframework.org/tags" %>
 <%@ taglib prefix="c" uri="jakarta.tags.core" %>
+<%@ taglib prefix="fn" uri="jakarta.tags.functions" %>
+<c:set var="nav" value="${pageContext.request.servletPath}"/>
 <aside class="sidebar">
     <div class="sidebar-header">
         <span class="brand"><spring:message code="ui.title.app"/></span>
         <button type="button" class="logout-btn" data-logout title="<spring:message code='ui.menu.logout'/>">⏻</button>
     </div>
     <nav class="sidebar-nav">
-        <a href="/chat" class="nav-link">
+        <a href="/chat" class="nav-link${nav == '/chat' ? ' active' : ''}">
             <c:choose><c:when test="${not empty icons['chat']}"><img src="${icons['chat']}" class="nav-icon" alt=""></c:when><c:otherwise>💬</c:otherwise></c:choose>
             <spring:message code="ui.menu.chat"/>
         </a>
-        <a href="/feed" class="nav-link">
+        <a href="/feed" class="nav-link${nav == '/feed' ? ' active' : ''}">
             <c:choose><c:when test="${not empty icons['feed']}"><img src="${icons['feed']}" class="nav-icon" alt=""></c:when><c:otherwise>📰</c:otherwise></c:choose>
             <spring:message code="ui.menu.feed"/>
         </a>
-        <a href="/groups" class="nav-link">
+        <a href="/groups" class="nav-link${nav == '/groups' ? ' active' : ''}">
             <c:choose><c:when test="${not empty icons['groups']}"><img src="${icons['groups']}" class="nav-icon" alt=""></c:when><c:otherwise>👥</c:otherwise></c:choose>
             <spring:message code="ui.menu.groups"/>
         </a>
-        <a href="/channels" class="nav-link">
+        <a href="/channels" class="nav-link${nav == '/channels' ? ' active' : ''}">
             <c:choose><c:when test="${not empty icons['channels']}"><img src="${icons['channels']}" class="nav-icon" alt=""></c:when><c:otherwise>📢</c:otherwise></c:choose>
             <spring:message code="ui.menu.channels"/>
         </a>
-        <a href="/profile" class="nav-link">
+        <a href="/profile" class="nav-link${nav == '/profile' ? ' active' : ''}">
             <c:choose><c:when test="${not empty icons['profile']}"><img src="${icons['profile']}" class="nav-icon" alt=""></c:when><c:otherwise>👤</c:otherwise></c:choose>
             <spring:message code="ui.menu.profile"/>
         </a>
-        <a href="/enemies" class="nav-link">
+        <a href="/enemies" class="nav-link${nav == '/enemies' ? ' active' : ''}">
             <c:choose><c:when test="${not empty icons['blocked']}"><img src="${icons['blocked']}" class="nav-icon" alt=""></c:when><c:otherwise>🚫</c:otherwise></c:choose>
             <spring:message code="ui.menu.blocked"/>
         </a>
-        <a href="/settings" class="nav-link">
+        <a href="/settings" class="nav-link${nav == '/settings' ? ' active' : ''}">
             <c:choose><c:when test="${not empty icons['settings']}"><img src="${icons['settings']}" class="nav-icon" alt=""></c:when><c:otherwise>⚙</c:otherwise></c:choose>
             <spring:message code="ui.menu.settings"/>
         </a>
         <c:if test="${currentUser != null && currentUser.role() == 'admin'}">
-            <a href="/admin" class="nav-link">
+            <a href="/admin" class="nav-link${fn:startsWith(nav, '/admin') && nav != '/admin/assets' ? ' active' : ''}">
                 <c:choose><c:when test="${not empty icons['admin']}"><img src="${icons['admin']}" class="nav-icon" alt=""></c:when><c:otherwise>🛡</c:otherwise></c:choose>
                 <spring:message code="ui.menu.admin"/>
             </a>
-            <a href="/admin/assets" class="nav-link">🎨 <spring:message code="ui.admin.assets.title"/></a>
+            <a href="/admin/assets" class="nav-link${nav == '/admin/assets' ? ' active' : ''}">🎨 <spring:message code="ui.admin.assets.title"/></a>
         </c:if>
     </nav>
     <div class="sidebar-footer">

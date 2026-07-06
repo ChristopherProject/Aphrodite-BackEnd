@@ -50,11 +50,10 @@
 
     function updateChatHeader() {
         if (!activePeerId) return;
-        const lock = secretMode ? ' 🔒' : '';
         chatHeader.innerHTML = `
-            <span>${escapeHtml(activePeerName)}${lock}</span>
+            <span>${escapeHtml(activePeerName)}</span>
             <span class="contact-status" id="activeStatus"></span>
-            <button type="button" id="secretToggle" class="link">${secretMode ? '🔒 Segreta' : '🔓 Normale'}</button>`;
+            <button type="button" id="secretToggle" class="link">${secretMode ? 'Segreta' : 'Normale'}</button>`;
         document.getElementById('secretToggle').addEventListener('click', toggleSecretMode);
         updateComposerForSecretMode();
     }
