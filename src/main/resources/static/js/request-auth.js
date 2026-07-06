@@ -181,14 +181,6 @@
                 }
             } catch (_) { /* not a rotation error */ }
         }
-        if (res.status === 429) {
-            try {
-                const err = await res.clone().json();
-                const waitMs = err.retryAfterMs || 20000;
-                await new Promise(r => setTimeout(r, waitMs));
-                return signedFetch(url, options, _retried);
-            } catch (_) { /* give up */ }
-        }
         return res;
     }
 
