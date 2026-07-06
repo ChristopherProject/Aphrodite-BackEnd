@@ -124,16 +124,19 @@ public class ChainKeySignatureFilter extends OncePerRequestFilter {
         String rateKey = "chain-req:" + userId;
         long remaining = rateLimiter.suspensionRemainingMs(rateKey);
         if (remaining > 0) {
-            throw new RateLimitedException(remaining);
+            throw rateLimited();
         }
         if (!rateLimiter.tryAcquireOrSuspend(
                 rateKey,
                 cfg.getRateLimitMaxRequests(),
                 cfg.getRateLimitWindowMs(),
                 cfg.getRateLimitSuspensionMs())) {
-            long suspendedFor = rateLimiter.suspensionRemainingMs(rateKey);
-            throw new RateLimitedException(suspendedFor > 0 ? suspendedFor : cfg.getRateLimitSuspensionMs());
+            throw rateLimited();
         }
+    }
+
+    private static RateLimitedException rateLimited() {
+        return new RateLimitedException();
     }
 
     private void writeError(HttpServletResponse response, ApiException ex) throws IOException {
@@ -141,28 +144,14 @@ public class ChainKeySignatureFilter extends OncePerRequestFilter {
         body.put("error", ex.getStatus().value() + " " + ex.getStatus().getReasonPhrase());
         body.put("message", ex.getMessage());
         response.setStatus(ex.getStatus().value());
-        if (ex instanceof RateLimitedException limited) {
-            long retryMs = limited.retryAfterMs();
-            body.put("retryAfterMs", retryMs);
-            response.setHeader("Retry-After", String.valueOf(Math.max(1, (retryMs + 999) / 1000)));
-        }
         response.setHeader(HttpHeaders.USER_AGENT, props.getUserAgent());
         response.setContentType(MediaType.APPLICATION_JSON_VALUE);
         objectMapper.writeValue(response.getOutputStream(), body);
     }
 
-    /** Carries the remaining suspension time for 429 responses. */
     static final class RateLimitedException extends ApiException {
-        private final long retryAfterMs;
-
-        RateLimitedException(long retryAfterMs) {
-            super(org.springframework.http.HttpStatus.TOO_MANY_REQUESTS,
-                    "request rate exceeded — suspended for " + retryAfterMs + "ms");
-            this.retryAfterMs = retryAfterMs;
-        }
-
-        long retryAfterMs() {
-            return retryAfterMs;
+        RateLimitedException() {
+            super(org.springframework.http.HttpStatus.TOO_MANY_REQUESTS, "request rate exceeded");
         }
     }
 
