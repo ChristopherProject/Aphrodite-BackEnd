@@ -23,6 +23,8 @@ class ProductionSecurityRulesTest {
         AphroditeProperties props = defaults();
         props.getSecurity().setEnforceProduction(true);
         props.getSecurity().setRequireTls(false);
+        props.getSecurity().setAllowedHosts("aphrodite.example");
+        props.getSecurity().setTrustedProxyCidrs("10.0.0.0/8");
 
         List<String> violations = ProductionSecurityRules.validate(props, new String[]{"prod"});
         assertFalse(violations.isEmpty());
@@ -32,24 +34,33 @@ class ProductionSecurityRulesTest {
     }
 
     @Test
-    void prodProfileAcceptsStrongConfiguration() {
-        AphroditeProperties props = defaults();
-        props.getSecurity().setEnforceProduction(true);
-        props.getSecurity().setCookieSecure(true);
-        props.getSecurity().setRequireTls(true);
-        props.getJwt().setSecret("a-very-long-production-secret-key-value");
+    void prodProfileRejectsOpenLocalMongo() {
+        AphroditeProperties props = strongProd();
+        props.getMongo().setUri("mongodb://localhost:27017");
 
+        List<String> violations = ProductionSecurityRules.validate(props, new String[]{"prod"});
+        assertTrue(violations.stream().anyMatch(v -> v.contains("MONGO_URI")));
+    }
+
+    @Test
+    void prodProfileRequiresAllowedHosts() {
+        AphroditeProperties props = strongProd();
+        props.getSecurity().setAllowedHosts("");
+
+        List<String> violations = ProductionSecurityRules.validate(props, new String[]{"prod"});
+        assertTrue(violations.stream().anyMatch(v -> v.contains("ALLOWED_HOSTS")));
+    }
+
+    @Test
+    void prodProfileAcceptsStrongConfiguration() {
+        AphroditeProperties props = strongProd();
         assertTrue(ProductionSecurityRules.validate(props, new String[]{"prod"}).isEmpty());
     }
 
     @Test
     void rejectsPreviousSecretSameAsCurrent() {
-        AphroditeProperties props = defaults();
-        props.getSecurity().setEnforceProduction(true);
-        props.getSecurity().setCookieSecure(true);
-        props.getSecurity().setRequireTls(true);
-        String secret = "a-very-long-production-secret-key-value";
-        props.getJwt().setSecret(secret);
+        AphroditeProperties props = strongProd();
+        String secret = props.getJwt().getSecret();
         props.getJwt().setPreviousSecret(secret);
 
         List<String> violations = ProductionSecurityRules.validate(props, new String[]{"prod"});
@@ -62,6 +73,19 @@ class ProductionSecurityRulesTest {
         props.setCorsAllowedOrigin("");
         props.setJwt(new Jwt());
         props.setSecurity(new Security());
+        props.setMongo(new AphroditeProperties.Mongo());
+        return props;
+    }
+
+    private static AphroditeProperties strongProd() {
+        AphroditeProperties props = defaults();
+        props.getSecurity().setEnforceProduction(true);
+        props.getSecurity().setCookieSecure(true);
+        props.getSecurity().setRequireTls(true);
+        props.getSecurity().setAllowedHosts("aphrodite.example");
+        props.getSecurity().setTrustedProxyCidrs("10.0.0.0/8");
+        props.getJwt().setSecret("a-very-long-production-secret-key-value");
+        props.getMongo().setUri("mongodb://user:pass@mongo.internal:27017/aphrodite");
         return props;
     }
 }

@@ -50,6 +50,29 @@ class HttpsEnforcementFilterTest {
     }
 
     @Test
+    void redirectsWhenForwardedProtoSpoofedFromUntrustedIp() throws Exception {
+        AphroditeProperties props = new AphroditeProperties();
+        props.getSecurity().setRequireTls(true);
+        props.getSecurity().setTrustForwardedHeaders(true);
+        props.getSecurity().setTrustedProxyCidrs("10.0.0.0/8");
+        HttpsEnforcementFilter filter = new HttpsEnforcementFilter(props);
+
+        MockHttpServletRequest req = new MockHttpServletRequest("GET", "/login");
+        req.setScheme("http");
+        req.setSecure(false);
+        req.setRemoteAddr("203.0.113.50");
+        req.addHeader("X-Forwarded-Proto", "https");
+        req.setServerName("aphrodite.example");
+        MockHttpServletResponse res = new MockHttpServletResponse();
+        FilterChain chain = mock(FilterChain.class);
+
+        filter.doFilter(req, res, chain);
+
+        assertEquals(308, res.getStatus());
+        verify(chain, never()).doFilter(req, res);
+    }
+
+    @Test
     void disabledWhenRequireTlsFalse() throws Exception {
         AphroditeProperties props = new AphroditeProperties();
         props.getSecurity().setRequireTls(false);

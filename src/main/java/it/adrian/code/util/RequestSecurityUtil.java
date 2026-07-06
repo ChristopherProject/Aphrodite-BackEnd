@@ -13,14 +13,25 @@ public final class RequestSecurityUtil {
     /***
      * @param request incoming HTTP request
      * @param trustForwardedHeaders when true, honour {@code X-Forwarded-Proto}
+     * @param trustedProxyCidrs comma-separated trusted proxy IPs/CIDRs
      * @return true when the client connection is considered HTTPS
      */
-    public static boolean isSecureRequest(HttpServletRequest request, boolean trustForwardedHeaders) {
+    public static boolean isSecureRequest(HttpServletRequest request,
+                                          boolean trustForwardedHeaders,
+                                          String trustedProxyCidrs) {
         if (request.isSecure()) return true;
         if (!trustForwardedHeaders) return false;
+        if (!TrustedProxyUtil.isTrustedProxy(request.getRemoteAddr(), trustedProxyCidrs)) {
+            return false;
+        }
         String forwarded = request.getHeader("X-Forwarded-Proto");
         if (forwarded == null || forwarded.isBlank()) return false;
         return "https".equalsIgnoreCase(forwarded.split(",")[0].trim());
+    }
+
+    /** @deprecated use {@link #isSecureRequest(HttpServletRequest, boolean, String)} */
+    public static boolean isSecureRequest(HttpServletRequest request, boolean trustForwardedHeaders) {
+        return isSecureRequest(request, trustForwardedHeaders, "");
     }
 
     /***
@@ -40,5 +51,18 @@ public final class RequestSecurityUtil {
             url.append('?').append(query);
         }
         return url.toString();
+    }
+
+    /** Paths that must never be cached by shared proxies or browser disk cache. */
+    public static boolean isSensitivePath(String path) {
+        if (path == null) return false;
+        return path.startsWith("/api/")
+                || path.startsWith("/web/auth/")
+                || path.startsWith("/web/login")
+                || path.startsWith("/web/logout")
+                || path.startsWith("/web/register")
+                || path.startsWith("/web/secret-chat/")
+                || path.startsWith("/web/signaling/")
+                || path.equals("/web/events");
     }
 }

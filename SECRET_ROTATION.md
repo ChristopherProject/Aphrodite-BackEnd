@@ -77,5 +77,17 @@ If using embedded Tomcat TLS, renew keystore and restart — `require-tls` still
 | `APHRODITE_COOKIE_SECURE=true` | Secure cookies |
 | `APHRODITE_REQUIRE_TLS=true` | HTTP→HTTPS redirect |
 | `APHRODITE_TRUST_FORWARDED_HEADERS=true` | Behind reverse proxy |
+| `APHRODITE_TRUSTED_PROXY_CIDRS` | IPs/CIDRs allowed to set `X-Forwarded-*` |
+| `APHRODITE_ALLOWED_HOSTS` | Public hostnames this instance serves |
 
 Startup fails in prod if any required control is missing (`ProductionSecurityRules`).
+
+### Trusted proxy CIDRs
+
+When rotating infrastructure (new load balancer, new VPC subnet):
+
+1. Add the **new** proxy CIDR to `APHRODITE_TRUSTED_PROXY_CIDRS` (comma-separated)
+2. Deploy and verify TLS redirect + login still work
+3. Remove the old CIDR once traffic has migrated
+
+Never leave the app port exposed to the public internet without restricting which remote addresses may set forwarded headers.

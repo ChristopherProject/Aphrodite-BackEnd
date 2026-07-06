@@ -26,10 +26,21 @@ class RequestSecurityUtilTest {
     }
 
     @Test
-    void ignoresForwardedWhenTrustDisabled() {
+    void ignoresForwardedWhenProxyNotTrusted() {
         MockHttpServletRequest req = new MockHttpServletRequest();
+        req.setSecure(false);
+        req.setRemoteAddr("8.8.8.8");
         req.addHeader("X-Forwarded-Proto", "https");
-        assertFalse(RequestSecurityUtil.isSecureRequest(req, false));
+        assertFalse(RequestSecurityUtil.isSecureRequest(req, true, "10.0.0.0/8"));
+    }
+
+    @Test
+    void acceptsForwardedFromTrustedProxy() {
+        MockHttpServletRequest req = new MockHttpServletRequest();
+        req.setSecure(false);
+        req.setRemoteAddr("10.0.0.5");
+        req.addHeader("X-Forwarded-Proto", "https");
+        assertTrue(RequestSecurityUtil.isSecureRequest(req, true, "10.0.0.0/8"));
     }
 
     @Test

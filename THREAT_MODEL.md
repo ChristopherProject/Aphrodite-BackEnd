@@ -54,6 +54,11 @@ This document describes what Aphrodite protects against, what it explicitly does
 | MIME confusion uploads | Magic-byte validation before R2 |
 | Clickjacking | `X-Frame-Options: DENY`, CSP `frame-ancestors` |
 | HTTP downgrade | `HttpsEnforcementFilter` when `require-tls` |
+| X-Forwarded-Proto spoofing | `TrustedProxyUtil` — only trusted proxy CIDRs may set forwarded headers |
+| Host header poisoning | `HostAllowlistFilter` when `APHRODITE_ALLOWED_HOSTS` is set |
+| Scanner / CVE probes | `InfrastructureProbeFilter` drops common exploit paths early |
+| Sensitive response caching | `Cache-Control: no-store` on auth/API/signaling paths |
+| Error detail leakage | Prod profile disables stack traces and binding errors in HTTP responses |
 
 ## Out of scope / known limitations
 
@@ -106,8 +111,12 @@ SPRING_PROFILES_ACTIVE=prod
 APHRODITE_JWT_SECRET=<random ≥32 chars>
 APHRODITE_COOKIE_SECURE=true
 APHRODITE_REQUIRE_TLS=true
+APHRODITE_ALLOWED_HOSTS=aphrodite.example,www.aphrodite.example
+APHRODITE_TRUSTED_PROXY_CIDRS=10.0.0.0/8   # CIDR of your reverse proxy / load balancer
 # Reverse proxy must send X-Forwarded-Proto: https
 ```
+
+**Important:** If the app port is reachable directly from the internet, clients could otherwise spoof `X-Forwarded-Proto: https` and bypass TLS redirect. Restrict ingress to the proxy only, and list proxy IPs in `APHRODITE_TRUSTED_PROXY_CIDRS`.
 
 See [SECRET_ROTATION.md](SECRET_ROTATION.md) for key rotation without mass logout.
 

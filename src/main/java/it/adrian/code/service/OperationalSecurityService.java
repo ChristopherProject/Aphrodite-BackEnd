@@ -43,6 +43,12 @@ public class OperationalSecurityService {
         out.put("require_tls", props.getSecurity().isRequireTls());
         out.put("cookie_secure", props.getSecurity().isCookieSecure());
         out.put("trust_forwarded_headers", props.getSecurity().isTrustForwardedHeaders());
+        out.put("trusted_proxy_cidrs_configured",
+                props.getSecurity().getTrustedProxyCidrs() != null
+                        && !props.getSecurity().getTrustedProxyCidrs().isBlank());
+        out.put("allowed_hosts_configured",
+                props.getSecurity().getAllowedHosts() != null
+                        && !props.getSecurity().getAllowedHosts().isBlank());
         out.put("chain_ratchet_enabled", props.getChainRatchet().isEnabled());
         out.put("chain_rotate_after_seconds", props.getChainRatchet().getRotateAfterSeconds());
         out.put("chain_rotate_after_requests", props.getChainRatchet().getRotateAfterRequests());

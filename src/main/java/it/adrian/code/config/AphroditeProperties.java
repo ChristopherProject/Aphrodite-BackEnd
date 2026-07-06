@@ -111,6 +111,10 @@ public class AphroditeProperties {
         private boolean requireTls = false;
         /** Trust {@code X-Forwarded-Proto} from reverse proxy (nginx, Caddy, CF). */
         private boolean trustForwardedHeaders = true;
+        /** Comma-separated IPs/CIDRs allowed to set {@code X-Forwarded-*} (empty = loopback only). */
+        private String trustedProxyCidrs = "";
+        /** Comma-separated hostnames for {@code Host} header validation (empty = disabled). */
+        private String allowedHosts = "";
     }
 
     @Getter

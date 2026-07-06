@@ -35,7 +35,9 @@ public class HttpsEnforcementFilter extends OncePerRequestFilter {
             return;
         }
 
-        if (RequestSecurityUtil.isSecureRequest(request, props.getSecurity().isTrustForwardedHeaders())) {
+        if (RequestSecurityUtil.isSecureRequest(request,
+                props.getSecurity().isTrustForwardedHeaders(),
+                props.getSecurity().getTrustedProxyCidrs())) {
             chain.doFilter(request, response);
             return;
         }

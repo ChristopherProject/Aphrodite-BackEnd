@@ -1,6 +1,7 @@
 package it.adrian.code.web.security;
 
 import it.adrian.code.config.AphroditeProperties;
+import it.adrian.code.util.RequestSecurityUtil;
 import jakarta.servlet.FilterChain;
 import jakarta.servlet.ServletException;
 import jakarta.servlet.http.HttpServletRequest;
@@ -39,6 +40,14 @@ public class SecurityHeadersFilter extends OncePerRequestFilter {
         response.setHeader("Content-Security-Policy", buildCsp());
         response.setHeader("Cross-Origin-Opener-Policy", "same-origin");
         response.setHeader("Cross-Origin-Resource-Policy", "same-origin");
+        response.setHeader("X-Permitted-Cross-Domain-Policies", "none");
+        if (props.getSecurity().isRequireTls()) {
+            response.setHeader("Strict-Transport-Security", "max-age=31536000; includeSubDomains");
+        }
+        if (RequestSecurityUtil.isSensitivePath(request.getServletPath())) {
+            response.setHeader("Cache-Control", "no-store, no-cache, must-revalidate, private");
+            response.setHeader("Pragma", "no-cache");
+        }
         chain.doFilter(request, response);
     }
 

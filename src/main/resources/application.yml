@@ -103,6 +103,10 @@ aphrodite:
     require-tls: ${APHRODITE_REQUIRE_TLS:false}
     # Trust X-Forwarded-Proto from reverse proxy (nginx, Caddy, Cloudflare).
     trust-forwarded-headers: ${APHRODITE_TRUST_FORWARDED_HEADERS:true}
+    # IPs/CIDRs allowed to set X-Forwarded-* (empty = loopback only).
+    trusted-proxy-cidrs: ${APHRODITE_TRUSTED_PROXY_CIDRS:}
+    # Public hostnames served by this instance (empty = Host check disabled).
+    allowed-hosts: ${APHRODITE_ALLOWED_HOSTS:}
   chain-ratchet:
     enabled: ${APHRODITE_CHAIN_RATCHET_ENABLED:true}
     ttl-seconds: 604800                    # 7d — matches refresh token lifetime
