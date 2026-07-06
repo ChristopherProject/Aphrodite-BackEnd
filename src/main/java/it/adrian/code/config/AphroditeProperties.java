@@ -116,6 +116,12 @@ public class AphroditeProperties {
         private long rotateAfterSeconds = 900L;
         /** Max signed requests per root key before mandatory rotation (0 = time-only). */
         private int rotateAfterRequests = 500;
+        /** Signed API requests allowed per user per window before suspension. */
+        private int rateLimitMaxRequests = 30;
+        /** Sliding window for {@link #rateLimitMaxRequests}. */
+        private long rateLimitWindowMs = 1000L;
+        /** Per-user cooldown when request spam is detected. */
+        private long rateLimitSuspensionMs = 20_000L;
     }
 
     @Getter

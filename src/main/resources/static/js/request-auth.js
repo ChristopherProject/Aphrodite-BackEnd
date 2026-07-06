@@ -152,7 +152,7 @@
         if (!res.ok) throw new Error('chain rotation via refresh failed');
         const json = await res.json();
         if (json.refreshToken) setRefreshToken(json.refreshToken);
-        initChain(json);
+        initSession(json);
         return json;
     }
 
@@ -181,10 +181,19 @@
                 }
             } catch (_) { /* not a rotation error */ }
         }
+        if (res.status === 429) {
+            try {
+                const err = await res.clone().json();
+                const waitMs = err.retryAfterMs || 20000;
+                await new Promise(r => setTimeout(r, waitMs));
+                return signedFetch(url, options, _retried);
+            } catch (_) { /* give up */ }
+        }
         return res;
     }
 
     global.AphroditeRequestAuth = {
+        initSession,
         initChain,
         setRefreshToken,
         clearChain,

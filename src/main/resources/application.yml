@@ -98,6 +98,9 @@ aphrodite:
     max-skip-ahead: 50                     # max indices derivable in one request
     rotate-after-seconds: 900              # 15m — rotate root key with JWT refresh
     rotate-after-requests: 500             # mandatory rotation after N signed requests
+    rate-limit-max-requests: 30            # signed /api/* calls per user per window
+    rate-limit-window-ms: 1000             # 1s sliding window
+    rate-limit-suspension-ms: 20000          # 20s user suspension on spam
   rate-limit:
     login-max-attempts: 5
     login-window-ms: 900000          # 15 min — failed logins per username

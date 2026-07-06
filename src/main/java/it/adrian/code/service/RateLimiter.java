@@ -27,6 +27,7 @@ public class RateLimiter {
     }
 
     private final ConcurrentHashMap<String, Window> windows = new ConcurrentHashMap<>();
+    private final ConcurrentHashMap<String, Long> suspendedUntil = new ConcurrentHashMap<>();
     private final SecureRandom random = new SecureRandom();
 
     /***
@@ -57,9 +58,44 @@ public class RateLimiter {
      */
     public void reset(String key) {
         windows.remove(key);
+        suspendedUntil.remove(key);
+    }
+
+    /***
+     * @param key rate-limit key
+     * @return remaining suspension time in milliseconds (0 when not suspended).
+     */
+    public long suspensionRemainingMs(String key) {
+        long now = System.currentTimeMillis();
+        Long until = suspendedUntil.get(key);
+        if (until == null || until <= now) {
+            if (until != null) suspendedUntil.remove(key, until);
+            return 0;
+        }
+        return until - now;
+    }
+
+    /***
+     * Sliding-window acquire that suspends the key when the budget is exhausted.
+     * While suspended every call returns {@code false} until the cooldown elapses.
+     *
+     * @param key           caller-scoped identity
+     * @param maxAttempts   allowed calls per window
+     * @param windowMs      sliding-window length
+     * @param suspensionMs  cooldown applied when spam is detected
+     * @return true when the call is allowed.
+     */
+    public boolean tryAcquireOrSuspend(String key, int maxAttempts, long windowMs, long suspensionMs) {
+        long remaining = suspensionRemainingMs(key);
+        if (remaining > 0) return false;
+        if (tryAcquire(key, maxAttempts, windowMs)) return true;
+        suspendedUntil.put(key, System.currentTimeMillis() + suspensionMs);
+        windows.remove(key);
+        return false;
     }
 
     private void sweep(long now) {
         windows.entrySet().removeIf(e -> e.getValue().resetAt < now);
+        suspendedUntil.entrySet().removeIf(e -> e.getValue() <= now);
     }
 }

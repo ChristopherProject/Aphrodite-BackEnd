@@ -3,6 +3,7 @@ package it.adrian.code.web.security;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import it.adrian.code.config.AphroditeProperties;
 import it.adrian.code.service.ChainKeyRatchetService;
+import it.adrian.code.service.RateLimiter;
 import it.adrian.code.web.exception.ApiException;
 import jakarta.servlet.FilterChain;
 import jakarta.servlet.ServletException;
@@ -46,6 +47,7 @@ public class ChainKeySignatureFilter extends OncePerRequestFilter {
     );
 
     private final ChainKeyRatchetService ratchet;
+    private final RateLimiter rateLimiter;
     private final AphroditeProperties props;
     private final ObjectMapper objectMapper;
 
@@ -78,6 +80,8 @@ public class ChainKeySignatureFilter extends OncePerRequestFilter {
         if (caller == null) {
             throw ApiException.unauthorized("missing authentication");
         }
+
+        enforceRequestRateLimit(caller.userId());
 
         String keyId = request.getHeader(HEADER_KEY_ID);
         String indexHeader = request.getHeader(HEADER_INDEX);
@@ -115,14 +119,51 @@ public class ChainKeySignatureFilter extends OncePerRequestFilter {
                 request.getMethod().toUpperCase(), signingPath, body);
     }
 
+    private void enforceRequestRateLimit(String userId) {
+        AphroditeProperties.ChainRatchet cfg = props.getChainRatchet();
+        String rateKey = "chain-req:" + userId;
+        long remaining = rateLimiter.suspensionRemainingMs(rateKey);
+        if (remaining > 0) {
+            throw new RateLimitedException(remaining);
+        }
+        if (!rateLimiter.tryAcquireOrSuspend(
+                rateKey,
+                cfg.getRateLimitMaxRequests(),
+                cfg.getRateLimitWindowMs(),
+                cfg.getRateLimitSuspensionMs())) {
+            long suspendedFor = rateLimiter.suspensionRemainingMs(rateKey);
+            throw new RateLimitedException(suspendedFor > 0 ? suspendedFor : cfg.getRateLimitSuspensionMs());
+        }
+    }
+
     private void writeError(HttpServletResponse response, ApiException ex) throws IOException {
         Map<String, Object> body = new LinkedHashMap<>();
         body.put("error", ex.getStatus().value() + " " + ex.getStatus().getReasonPhrase());
         body.put("message", ex.getMessage());
         response.setStatus(ex.getStatus().value());
+        if (ex instanceof RateLimitedException limited) {
+            long retryMs = limited.retryAfterMs();
+            body.put("retryAfterMs", retryMs);
+            response.setHeader("Retry-After", String.valueOf(Math.max(1, (retryMs + 999) / 1000)));
+        }
         response.setHeader(HttpHeaders.USER_AGENT, props.getUserAgent());
         response.setContentType(MediaType.APPLICATION_JSON_VALUE);
         objectMapper.writeValue(response.getOutputStream(), body);
+    }
+
+    /** Carries the remaining suspension time for 429 responses. */
+    static final class RateLimitedException extends ApiException {
+        private final long retryAfterMs;
+
+        RateLimitedException(long retryAfterMs) {
+            super(org.springframework.http.HttpStatus.TOO_MANY_REQUESTS,
+                    "request rate exceeded — suspended for " + retryAfterMs + "ms");
+            this.retryAfterMs = retryAfterMs;
+        }
+
+        long retryAfterMs() {
+            return retryAfterMs;
+        }
     }
 
     private static ContentCachingRequestWrapper wrapRequest(HttpServletRequest request) {
