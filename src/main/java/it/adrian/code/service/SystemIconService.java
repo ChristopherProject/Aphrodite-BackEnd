@@ -1,6 +1,7 @@
 package it.adrian.code.service;
 
 import it.adrian.code.repository.SystemIconRepository;
+import it.adrian.code.util.MediaMagicValidator;
 import it.adrian.code.web.exception.ApiException;
 import it.adrian.code.web.security.AuthenticatedUser;
 import lombok.RequiredArgsConstructor;
@@ -44,8 +45,15 @@ public class SystemIconService {
         if (contentType == null || !contentType.startsWith("image/")) {
             throw ApiException.badRequest("invalid Content-Type for icon");
         }
+        byte[] bytes;
+        try {
+            bytes = input.readAllBytes();
+        } catch (java.io.IOException e) {
+            throw ApiException.badRequest("failed to read icon upload");
+        }
+        MediaMagicValidator.assertMatches(bytes, contentType);
         String ext = contentType.substring("image/".length());
-        String url = storage.upload(input, "system-icons-" + key, ext, contentType, "system-icons");
+        String url = storage.upload(bytes, "system-icons-" + key, ext, contentType, "system-icons");
         repo.set(key, url);
         return url;
     }

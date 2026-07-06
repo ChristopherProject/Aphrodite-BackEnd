@@ -103,6 +103,8 @@ public class AphroditeProperties {
         private boolean cookieSecure = false;
         /** SameSite attribute for auth cookies ({@code Strict}, {@code Lax}, or empty). */
         private String cookieSameSite = "Strict";
+        /** When true (or Spring profile {@code prod}), startup fails on weak secrets. */
+        private boolean enforceProduction = false;
     }
 
     @Getter

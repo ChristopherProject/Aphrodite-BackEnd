@@ -192,8 +192,8 @@ public class WebAuthController {
             return body;
         }
         try {
-            String userId = jwt.extractSerial(JwtAuthenticationFilter.extractToken(request))
-                    .orElseThrow(() -> ApiException.unauthorized("missing session"));
+            String userId = jwt.validateSerial(JwtAuthenticationFilter.extractToken(request))
+                    .orElseThrow(() -> ApiException.unauthorized("invalid session"));
             String familyId = refreshTokens.familyIdForRefreshToken(refresh)
                     .orElseThrow(() -> ApiException.unauthorized("invalid refresh token"));
             body.put("ok", true);

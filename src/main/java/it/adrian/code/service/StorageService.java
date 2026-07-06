@@ -36,7 +36,24 @@ public class StorageService {
      */
     public String upload(InputStream input, String userId, String extension, String contentType, String folder) {
         try {
-            byte[] bytes = input.readAllBytes();
+            return upload(input.readAllBytes(), userId, extension, contentType, folder);
+        } catch (IOException e) {
+            log.error("R2 upload read failed", e);
+            throw ApiException.internal("media upload failed");
+        }
+    }
+
+    /***
+     *
+     * @param bytes validated media bytes
+     * @param userId caller's user id (used in the object key)
+     * @param extension file extension to append to the object key
+     * @param contentType the HTTP Content-Type for the uploaded object
+     * @param folder logical folder under the bucket
+     * @return the publicly accessible URL of the uploaded object.
+     */
+    public String upload(byte[] bytes, String userId, String extension, String contentType, String folder) {
+        try {
             String key = folder + "/" + userId + "/" + UUID.randomUUID() + "." + extension;
             s3.putObject(
                     PutObjectRequest.builder()
@@ -53,7 +70,7 @@ public class StorageService {
                         + props.getR2().getBucketName();
             }
             return base.endsWith("/") ? base + key : base + "/" + key;
-        } catch (IOException e) {
+        } catch (Exception e) {
             log.error("R2 upload failed", e);
             throw ApiException.internal("media upload failed");
         }

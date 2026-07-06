@@ -50,6 +50,7 @@
         </select>
     </div>
 </aside>
+<script src="/js/safe-url.js"></script>
 <script src="/js/auth.js"></script>
 <script src="/js/request-auth.js"></script>
 <script src="/js/refresh.js"></script>

@@ -48,7 +48,8 @@ spring:
 aphrodite:
   server-name: Aphrodite
   user-agent: "Aphrodite/2.0.0 (Mozilla/5.0 (Aphrodite OS 1.0; NobusCore; AMD x64)"
-  cors-allowed-origin: "*"
+  # Comma-separated origins for cross-origin API clients. Empty = same-origin only.
+  cors-allowed-origin: ${APHRODITE_CORS_ORIGINS:}
   online-threshold-seconds: 300
   story-ttl-seconds: 86400
   jwt:
@@ -93,6 +94,8 @@ aphrodite:
     # Set to true behind HTTPS in prod so the auth cookies are flagged Secure.
     cookie-secure: ${APHRODITE_COOKIE_SECURE:false}
     cookie-same-site: ${APHRODITE_COOKIE_SAME_SITE:Strict}
+    # Fail startup when JWT secret / cookies / CORS are unsafe (also auto on profile prod).
+    enforce-production: ${APHRODITE_ENFORCE_PRODUCTION_SECURITY:false}
   chain-ratchet:
     enabled: ${APHRODITE_CHAIN_RATCHET_ENABLED:true}
     ttl-seconds: 604800                    # 7d — matches refresh token lifetime

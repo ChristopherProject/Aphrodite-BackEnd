@@ -1,11 +1,13 @@
 package it.adrian.code.service;
 
 import it.adrian.code.repository.MessageRepository;
+import it.adrian.code.util.MediaMagicValidator;
 import it.adrian.code.util.TimeUtil;
 import it.adrian.code.web.exception.ApiException;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 
+import java.io.IOException;
 import java.io.InputStream;
 
 /**
@@ -35,8 +37,10 @@ public class MediaService {
     public String sendPhoto(InputStream input, String fromId, String chatId, String contentType) {
         validateImage(contentType);
         guardMessageGate(fromId, chatId);
+        byte[] bytes = readBytes(input);
+        MediaMagicValidator.assertMatches(bytes, contentType);
         String ext = contentType.contains("png") ? "png" : "jpg";
-        String url = storage.upload(input, fromId, ext, contentType, "photo");
+        String url = storage.upload(bytes, fromId, ext, contentType, "photo");
         messages.insertMessage(fromId, chatId, url, TimeUtil.nowFormatted());
         return url;
     }
@@ -54,7 +58,9 @@ public class MediaService {
             throw ApiException.badRequest("Invalid Content-Type. Expected video/mp4.");
         }
         guardMessageGate(fromId, chatId);
-        String url = storage.upload(input, fromId, "mp4", contentType, "video");
+        byte[] bytes = readBytes(input);
+        MediaMagicValidator.assertMatches(bytes, contentType);
+        String url = storage.upload(bytes, fromId, "mp4", contentType, "video");
         messages.insertMessage(fromId, chatId, url, TimeUtil.nowFormatted());
         return url;
     }
@@ -75,8 +81,10 @@ public class MediaService {
                     "Invalid Content-Type. Expected audio/mpeg, audio/mp4, audio/webm or audio/ogg.");
         }
         guardMessageGate(fromId, chatId);
+        byte[] bytes = readBytes(input);
+        MediaMagicValidator.assertMatches(bytes, contentType);
         String ext = audioExtension(contentType);
-        String url = storage.upload(input, fromId, ext, contentType, "audio");
+        String url = storage.upload(bytes, fromId, ext, contentType, "audio");
         messages.insertMessage(fromId, chatId, url, TimeUtil.nowFormatted());
         return url;
     }
@@ -104,8 +112,10 @@ public class MediaService {
      */
     public String uploadProfilePhoto(InputStream input, String userId, String contentType) {
         validateImage(contentType);
+        byte[] bytes = readBytes(input);
+        MediaMagicValidator.assertMatches(bytes, contentType);
         String ext = contentType.contains("png") ? "png" : "jpg";
-        return storage.upload(input, userId, ext, contentType, "profile_pic");
+        return storage.upload(bytes, userId, ext, contentType, "profile_pic");
     }
 
     /***
@@ -123,7 +133,9 @@ public class MediaService {
         else if (contentType.startsWith("image/jpg") || contentType.startsWith("image/jpeg")) ext = "jpg";
         else if (contentType.startsWith("video/mp4")) ext = "mp4";
         else throw ApiException.badRequest("Invalid Content-Type for story.");
-        String url = storage.upload(input, userId, ext, contentType, folder);
+        byte[] bytes = readBytes(input);
+        MediaMagicValidator.assertMatches(bytes, contentType);
+        String url = storage.upload(bytes, userId, ext, contentType, folder);
         return new StoryUpload(url, contentType);
     }
 
@@ -140,6 +152,14 @@ public class MediaService {
         restrictions.assertAllowed(fromId, RestrictionService.RESTRICT_MEDIA);
         if (social.eitherBlocked(fromId, toId) || !social.areFriends(fromId, toId)) {
             throw ApiException.badRequest("cannot send media. Check you are friends with this user.");
+        }
+    }
+
+    private byte[] readBytes(InputStream input) {
+        try {
+            return input.readAllBytes();
+        } catch (IOException e) {
+            throw ApiException.badRequest("failed to read upload body");
         }
     }
 

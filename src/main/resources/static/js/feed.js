@@ -49,13 +49,12 @@
             ? `<div class="repost-banner">🔁 <strong>${escapeHtml(post.author_username || post.author_id)}</strong> ${window.t('ui.label.reposted')}</div>`
             : '';
         const head = post.reposted_from || post;
-        const mediaHtml = head.media_url ? (head.media_type && head.media_type.startsWith('video')
-            ? `<video controls class="post-media" src="${head.media_url}"></video>`
-            : `<img class="post-media" src="${head.media_url}" alt="">`) : '';
+        const mediaHtml = head.media_url ? renderPostMedia(head.media_url, head.media_type) : '';
+        const avatarSrc = safeUrl(head.author_profile_pic) || '/images/default-avatar.png';
         card.innerHTML = `
             ${repostBanner}
             <div class="post-head">
-                <img class="avatar" src="${head.author_profile_pic || '/images/default-avatar.png'}" alt="">
+                <img class="avatar" src="${avatarSrc}" alt="">
                 <div>
                     <div><strong>${escapeHtml(head.author_username || head.author_id)}</strong></div>
                     <div class="muted" style="font-size:12px;">${formatTs(post.created_at)}</div>
@@ -127,5 +126,19 @@
 
     function escapeHtml(s) {
         return String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+    }
+
+    function safeUrl(raw) {
+        if (raw && raw.startsWith('/')) return raw;
+        return (window.APHRODITE_SAFE_URL && window.APHRODITE_SAFE_URL.safeMediaUrl(raw)) || null;
+    }
+
+    function renderPostMedia(url, mediaType) {
+        const safe = safeUrl(url);
+        if (!safe) return '';
+        if (mediaType && mediaType.startsWith('video')) {
+            return `<video controls class="post-media" src="${safe}"></video>`;
+        }
+        return `<img class="post-media" src="${safe}" alt="">`;
     }
 })();

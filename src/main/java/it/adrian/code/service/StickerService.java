@@ -1,6 +1,7 @@
 package it.adrian.code.service;
 
 import it.adrian.code.repository.StickerRepository;
+import it.adrian.code.util.MediaMagicValidator;
 import it.adrian.code.web.exception.ApiException;
 import it.adrian.code.web.security.AuthenticatedUser;
 import lombok.RequiredArgsConstructor;
@@ -45,8 +46,15 @@ public class StickerService {
         if (contentType == null || (!contentType.startsWith("image/") && !contentType.equals("image/webp"))) {
             throw ApiException.badRequest("invalid Content-Type for sticker");
         }
+        byte[] bytes;
+        try {
+            bytes = input.readAllBytes();
+        } catch (java.io.IOException e) {
+            throw ApiException.badRequest("failed to read sticker upload");
+        }
+        MediaMagicValidator.assertMatches(bytes, contentType);
         String ext = contentType.substring("image/".length());
-        String url = storage.upload(input, "stickers", ext, contentType, "stickers");
+        String url = storage.upload(bytes, "stickers", ext, contentType, "stickers");
         return stickers.create(shortcode, url, contentType, caller.userId());
     }
 

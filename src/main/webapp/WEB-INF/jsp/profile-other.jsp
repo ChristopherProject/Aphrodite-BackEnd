@@ -7,7 +7,7 @@
         <div class="profile-card">
             <img class="avatar-lg" src="${empty user.profile_pic ? '/images/default-avatar.png' : user.profile_pic}" alt="">
             <h2>${user.username}</h2>
-            <p class="muted">${user.biography}</p>
+            <p class="muted"><c:out value="${user.biography}"/></p>
             <div class="actions">
                 <button class="primary" data-action="add-friend" data-user-id="${user.user_id}">
                     <spring:message code="ui.action.add_friend"/>

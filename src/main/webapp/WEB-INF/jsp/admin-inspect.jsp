@@ -11,7 +11,7 @@
             <img class="avatar-lg" src="${empty inspect.profile_pic ? '/images/default-avatar.png' : inspect.profile_pic}" alt="">
             <h2>${inspect.username}</h2>
             <p class="muted">user_id: ${inspect.user_id}</p>
-            <p>${inspect.biography}</p>
+            <p><c:out value="${inspect.biography}"/></p>
             <p>
                 <strong>role:</strong> ${inspect.role} •
                 <strong>banned:</strong> ${inspect.banned} •
@@ -49,7 +49,7 @@
     </section>
 </main>
 <script>
-    window.GHOST_TARGET = '${targetUserId}';
+    window.GHOST_TARGET = '<c:out value="${targetUserId}"/>';
 </script>
 <script src="/js/admin-inspect.js"></script>
 </body>

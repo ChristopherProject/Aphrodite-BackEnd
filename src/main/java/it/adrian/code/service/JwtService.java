@@ -134,4 +134,16 @@ public class JwtService {
             return Optional.empty();
         }
     }
+
+    /***
+     * Full validation (expiry, password binding) then returns the embedded user id.
+     *
+     * @param token encoded auth token
+     * @return user id when the token is fully valid
+     */
+    public Optional<String> validateSerial(String token) {
+        if (token == null || token.isBlank()) return Optional.empty();
+        if (validate(token).isEmpty()) return Optional.empty();
+        return extractSerial(token);
+    }
 }

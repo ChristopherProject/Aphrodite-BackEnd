@@ -7,10 +7,10 @@
         <div class="profile-card">
             <img class="avatar-lg" src="${empty me.profile_pic ? '/images/default-avatar.png' : me.profile_pic}" alt="">
             <h2>${me.username}</h2>
-            <p class="muted">${me.biography}</p>
+            <p class="muted"><c:out value="${me.biography}"/></p>
             <form id="bioForm" class="profile-form">
                 <label><spring:message code="ui.label.biography"/>
-                    <textarea name="biography" rows="3">${me.biography}</textarea>
+                    <textarea name="biography" rows="3"><c:out value="${me.biography}"/></textarea>
                 </label>
                 <button type="submit" class="primary"><spring:message code="ui.action.edit"/></button>
             </form>

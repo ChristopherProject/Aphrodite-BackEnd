@@ -129,14 +129,19 @@
             if (!slot) continue;
             try {
                 const url = await SecretChat.decryptMediaBlob(parsed);
+                const safe = safeUrl(url);
+                if (!safe) {
+                    slot.textContent = '🔒 media unavailable';
+                    continue;
+                }
                 if (parsed.mime && parsed.mime.startsWith('image/')) {
-                    slot.innerHTML = `<img class="inline-photo" src="${url}" alt="">`;
+                    slot.innerHTML = `<img class="inline-photo" src="${safe}" alt="">`;
                 } else if (parsed.mime && parsed.mime.startsWith('audio/')) {
-                    slot.innerHTML = `<audio class="inline-voice" controls preload="metadata" src="${url}"></audio>`;
+                    slot.innerHTML = `<audio class="inline-voice" controls preload="metadata" src="${safe}"></audio>`;
                 } else if (parsed.mime && parsed.mime.startsWith('video/')) {
-                    slot.innerHTML = `<video class="inline-video" controls preload="metadata" src="${url}"></video>`;
+                    slot.innerHTML = `<video class="inline-video" controls preload="metadata" src="${safe}"></video>`;
                 } else {
-                    slot.innerHTML = `<a href="${url}" download="${escapeHtml(parsed.name || 'file')}">🔒 ${escapeHtml(parsed.name || 'file')}</a>`;
+                    slot.innerHTML = `<a href="${safe}" download="${escapeHtml(parsed.name || 'file')}">🔒 ${escapeHtml(parsed.name || 'file')}</a>`;
                 }
             } catch (e) {
                 slot.textContent = '🔒 media unavailable';
@@ -239,6 +244,10 @@
         return String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
     }
 
+    function safeUrl(raw) {
+        return (window.APHRODITE_SAFE_URL && window.APHRODITE_SAFE_URL.safeMediaUrl(raw)) || null;
+    }
+
     // ---- Stickers / custom emoji ----
 
     let stickerCatalog = [];
@@ -246,9 +255,11 @@
         stickerCatalog = Array.isArray(list) ? list : [];
         const picker = document.getElementById('stickerPicker');
         if (picker) {
-            picker.innerHTML = stickerCatalog.map(s =>
-                `<img src="${s.image_url}" alt="${s.shortcode}" data-shortcode="${s.shortcode}" title="${s.shortcode}">`
-            ).join('');
+            picker.innerHTML = stickerCatalog.map(s => {
+                const src = safeUrl(s.image_url);
+                if (!src) return '';
+                return `<img src="${src}" alt="${escapeHtml(s.shortcode)}" data-shortcode="${escapeHtml(s.shortcode)}" title="${escapeHtml(s.shortcode)}">`;
+            }).join('');
         }
     });
 
@@ -268,7 +279,8 @@
     function renderBody(raw) {
         // 1) URL to media uploaded by us → inline player / preview
         if (typeof raw === 'string' && /^https?:\/\/\S+\.(?:webm|ogg|mp3|m4a|mp4|jpg|jpeg|png|gif)(?:\?\S*)?$/i.test(raw.trim())) {
-            const url = raw.trim();
+            const url = safeUrl(raw.trim());
+            if (!url) return escapeHtml(raw);
             const lower = url.toLowerCase().split('?')[0];
             // Voice note (recorded via MediaRecorder → webm/ogg) → compact bubble
             if (/\.(webm|ogg)$/.test(lower)) {
@@ -287,7 +299,9 @@
         return escapeHtml(raw).replace(/:[a-z0-9_-]{2,32}:/g, code => {
             const found = stickerCatalog.find(s => s.shortcode === code);
             if (!found) return code;
-            return `<img class="inline-sticker" src="${found.image_url}" alt="${code}" title="${code}">`;
+            const src = safeUrl(found.image_url);
+            if (!src) return code;
+            return `<img class="inline-sticker" src="${src}" alt="${escapeHtml(code)}" title="${escapeHtml(code)}">`;
         });
     }
 

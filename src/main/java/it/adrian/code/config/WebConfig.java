@@ -18,12 +18,17 @@ public class WebConfig implements WebMvcConfigurer {
 
     @Override
     public void addCorsMappings(CorsRegistry registry) {
+        String origins = props.getCorsAllowedOrigin();
+        if (origins == null || origins.isBlank() || "*".equals(origins.trim())) {
+            return;
+        }
         registry.addMapping("/**")
-                .allowedOriginPatterns(props.getCorsAllowedOrigin())
+                .allowedOriginPatterns(origins.split(","))
                 .allowedMethods("GET", "POST", "PUT", "DELETE", "OPTIONS")
                 .allowedHeaders("Content-Type", "Authorization", "User-Agent",
                         "X-Chain-Key-Id", "X-Chain-Index", "X-Chain-Timestamp",
                         "X-Chain-Nonce", "X-Chain-Signature")
+                .allowCredentials(true)
                 .maxAge(3600);
     }
 
