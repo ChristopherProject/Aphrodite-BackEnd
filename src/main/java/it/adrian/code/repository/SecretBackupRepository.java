@@ -11,8 +11,8 @@ import org.springframework.stereotype.Repository;
 import java.util.Optional;
 
 /**
- * Opaque encrypted backups for secret-chat history. The server cannot decrypt
- * these blobs — only stores ciphertext for multi-device restore.
+ * Opaque encrypted backups for secret-chat history. Ciphertext is produced
+ * client-side; the server stores blobs for automatic multi-device restore.
  */
 @Repository
 public class SecretBackupRepository {
@@ -25,15 +25,13 @@ public class SecretBackupRepository {
 
     /***
      * @param userId     backup owner
-     * @param salt       PBKDF2 salt (public, required for multi-device)
      * @param iv         AES-GCM IV (Base64)
      * @param ciphertext encrypted backup blob (Base64)
-     * @param version    monotonic client version for conflict detection
+     * @param version    monotonic version for conflict detection
      */
-    public void upsert(String userId, String salt, String iv, String ciphertext, long version) {
+    public void upsert(String userId, String iv, String ciphertext, long version) {
         Document doc = new Document()
                 .append("_id", userId)
-                .append("salt", salt)
                 .append("iv", iv)
                 .append("ciphertext", ciphertext)
                 .append("version", version)

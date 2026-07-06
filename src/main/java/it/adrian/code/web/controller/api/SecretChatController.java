@@ -53,11 +53,16 @@ public class SecretChatController {
         return ResponseEntity.ok(out);
     }
 
+    @GetMapping("/backup-key")
+    public ResponseEntity<Map<String, Object>> backupKey(@AuthUser AuthenticatedUser caller) {
+        return ResponseEntity.ok(secretChat.backupKeyForUser(caller.userId()));
+    }
+
     @PutMapping("/backup")
     public ResponseEntity<Map<String, Object>> saveBackup(@AuthUser AuthenticatedUser caller,
                                                             @RequestBody Map<String, Object> body) {
         secretChat.saveBackup(caller.userId(),
-                str(body, "salt"), str(body, "iv"), str(body, "ciphertext"), num(body, "version"));
+                str(body, "iv"), str(body, "ciphertext"), num(body, "version"));
         return ResponseEntity.ok(Map.of("ok", true));
     }
 

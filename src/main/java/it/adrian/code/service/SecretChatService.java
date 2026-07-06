@@ -91,11 +91,22 @@ public class SecretChatService {
     }
 
     /***
-     * Stores an encrypted backup blob. Content is opaque to the server.
+     * Returns the per-account backup key used for automatic multi-device sync.
+     * Only callable by the authenticated owner over TLS.
      */
-    public void saveBackup(String userId, String salt, String iv, String ciphertext, long version) {
-        validateBackupFields(salt, iv, ciphertext, version);
-        backups.upsert(userId, salt.trim(), iv.trim(), ciphertext.trim(), version);
+    public Map<String, Object> backupKeyForUser(String userId) {
+        Map<String, Object> out = new LinkedHashMap<>();
+        out.put("ok", true);
+        out.put("backupKey", keys.getOrCreateBackupKey(userId));
+        return out;
+    }
+
+    /***
+     * Stores an encrypted backup blob (opaque on the wire/at rest for ops).
+     */
+    public void saveBackup(String userId, String iv, String ciphertext, long version) {
+        validateBackupFields(iv, ciphertext, version);
+        backups.upsert(userId, iv.trim(), ciphertext.trim(), version);
     }
 
     /***
@@ -105,7 +116,6 @@ public class SecretChatService {
     public Optional<Map<String, Object>> loadBackup(String userId) {
         return backups.findByUserId(userId).map(doc -> {
             Map<String, Object> out = new LinkedHashMap<>();
-            out.put("salt", doc.getString("salt"));
             out.put("iv", doc.getString("iv"));
             out.put("ciphertext", doc.getString("ciphertext"));
             out.put("version", doc.getLong("version"));
@@ -134,10 +144,7 @@ public class SecretChatService {
         }
     }
 
-    private void validateBackupFields(String salt, String iv, String ciphertext, long version) {
-        if (salt == null || salt.isBlank() || salt.length() > 128) {
-            throw ApiException.badRequest("invalid backup salt");
-        }
+    private void validateBackupFields(String iv, String ciphertext, long version) {
         if (iv == null || iv.isBlank() || iv.length() > 64) {
             throw ApiException.badRequest("invalid backup iv");
         }

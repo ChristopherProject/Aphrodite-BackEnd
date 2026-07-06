@@ -17,7 +17,7 @@
         });
         initialized = true;
         if (userId) {
-            SecretChatBackup.restoreIfEmpty(userId).catch(() => {});
+            await SecretChatBackup.autoSetup();
         }
         return { privateKey, publicKey };
     }
@@ -63,12 +63,12 @@
         if (global.APHRODITE_SIGNALING && global.APHRODITE_SIGNALING.send(envelope)) {
             record.delivered = true;
             await SecretChatStore.saveMessage(meId, peerId, record);
-            SecretChatBackup.scheduleSync(meId);
+            SecretChatBackup.scheduleSync();
             return record;
         }
 
         await SecretChatStore.queueOutbox(Object.assign({ id: payload.id, to: peerId }, envelope));
-        SecretChatBackup.scheduleSync(meId);
+        SecretChatBackup.scheduleSync();
         return record;
     }
 
@@ -113,7 +113,7 @@
             mine: false
         };
         await SecretChatStore.saveMessage(meId, peerId, record);
-        SecretChatBackup.scheduleSync(meId);
+        SecretChatBackup.scheduleSync();
         return record;
     }
 

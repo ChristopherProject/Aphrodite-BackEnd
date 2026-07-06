@@ -4,7 +4,6 @@
 
     const IDB_NAME = 'aphrodite_secret_keys';
     const IDB_STORE = 'identity';
-    const PBKDF2_ITERATIONS = 310000;
 
     async function openKeyDb() {
         return new Promise((resolve, reject) => {
@@ -97,29 +96,6 @@
         );
     }
 
-    function randomSaltHex() {
-        const buf = crypto.getRandomValues(new Uint8Array(16));
-        return bytesToHex(buf);
-    }
-
-    async function deriveBackupKey(passphrase, userId, saltHex) {
-        const keyMaterial = await crypto.subtle.importKey(
-            'raw', utf8(passphrase), 'PBKDF2', false, ['deriveKey']
-        );
-        return crypto.subtle.deriveKey(
-            {
-                name: 'PBKDF2',
-                salt: utf8(userId + ':' + saltHex),
-                iterations: PBKDF2_ITERATIONS,
-                hash: 'SHA-256'
-            },
-            keyMaterial,
-            { name: 'AES-GCM', length: 256 },
-            false,
-            ['encrypt', 'decrypt']
-        );
-    }
-
     async function encryptMessage(aesKey, plaintext) {
         return encryptBinary(aesKey, utf8(plaintext)).then(r => ({
             iv: r.iv,
@@ -169,10 +145,6 @@
 
     function utf8(s) { return new TextEncoder().encode(s); }
 
-    function bytesToHex(bytes) {
-        return Array.from(bytes).map(b => b.toString(16).padStart(2, '0')).join('');
-    }
-
     function bytesToBase64(bytes) {
         let bin = '';
         bytes.forEach(b => { bin += String.fromCharCode(b); });
@@ -194,8 +166,6 @@
         generateAesKey,
         exportRawKey,
         importRawKey,
-        randomSaltHex,
-        deriveBackupKey,
         encryptMessage,
         decryptMessage,
         encryptBinary,

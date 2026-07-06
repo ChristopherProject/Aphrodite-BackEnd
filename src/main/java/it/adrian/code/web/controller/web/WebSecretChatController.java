@@ -74,18 +74,27 @@ public class WebSecretChatController {
 
     /***
      * @param caller authenticated user
-     * @param body   {@code {salt, iv, ciphertext, version}}
+     * @return server-managed backup key for automatic sync (TLS + session gated).
+     */
+    @GetMapping("/web/secret-chat/backup-key")
+    @ResponseBody
+    public Map<String, Object> backupKey(@AuthUser AuthenticatedUser caller) {
+        return secretChat.backupKeyForUser(caller.userId());
+    }
+
+    /***
+     * @param caller authenticated user
+     * @param body   {@code {iv, ciphertext, version}}
      * @return success ack.
      */
     @PutMapping("/web/secret-chat/backup")
     @ResponseBody
     public Map<String, Object> saveBackup(@AuthUser AuthenticatedUser caller,
                                             @RequestBody Map<String, Object> body) {
-        String salt = stringField(body, "salt");
         String iv = stringField(body, "iv");
         String ciphertext = stringField(body, "ciphertext");
         long version = longField(body, "version");
-        secretChat.saveBackup(caller.userId(), salt, iv, ciphertext, version);
+        secretChat.saveBackup(caller.userId(), iv, ciphertext, version);
         return Map.of("ok", true);
     }
 

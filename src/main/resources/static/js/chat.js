@@ -28,7 +28,7 @@
             await SecretChat.sendSecretMedia(window.APHRODITE.meId, activePeerId, file, secretPrivateKey);
             loadMessages();
         } catch (e) {
-            alert('Secret media failed: ' + e.message);
+            console.error('Secret media failed', e);
         }
     });
 
@@ -54,26 +54,30 @@
         chatHeader.innerHTML = `
             <span>${escapeHtml(activePeerName)}${lock}</span>
             <span class="contact-status" id="activeStatus"></span>
-            <button type="button" id="secretToggle" class="link" title="Secret E2E chat">${secretMode ? '🔒 Secret' : '🔓 Normal'}</button>
-            ${secretMode ? '<button type="button" id="secretBackupBtn" class="link" title="Backup sync">☁️</button><button type="button" id="secretMediaBtn" class="link" title="Encrypted media">📎</button>' : ''}`;
+            <button type="button" id="secretToggle" class="link">${secretMode ? '🔒 Segreta' : '🔓 Normale'}</button>`;
         document.getElementById('secretToggle').addEventListener('click', toggleSecretMode);
-        if (secretMode) {
-            document.getElementById('secretBackupBtn').addEventListener('click', syncSecretBackup);
-            document.getElementById('secretMediaBtn').addEventListener('click', () => secretFileInput.click());
-        }
+        updateComposerForSecretMode();
     }
 
-    async function syncSecretBackup() {
-        const pass = await SecretChatBackup.ensurePassphrase();
-        if (!pass) return;
-        const result = await SecretChatBackup.pushBackup(window.APHRODITE.meId, pass);
-        if (result.ok) alert('Backup synced (' + result.count + ' messages)');
-        else if (result.reason === 'remote_newer') {
-            if (confirm('Cloud backup is newer. Restore from backup?')) {
-                const restored = await SecretChatBackup.pullBackup(window.APHRODITE.meId, pass);
-                if (restored.ok) loadMessages();
+    function updateComposerForSecretMode() {
+        let attach = document.getElementById('secretAttachBtn');
+        if (secretMode) {
+            if (!attach) {
+                attach = document.createElement('button');
+                attach.id = 'secretAttachBtn';
+                attach.type = 'button';
+                attach.className = 'link';
+                attach.textContent = '📎';
+                attach.title = 'Allegato';
+                composer.insertBefore(attach, messageInput);
+                attach.addEventListener('click', () => secretFileInput.click());
             }
-        } else alert('Backup sync failed');
+            attach.hidden = false;
+            if (stickerBtn) stickerBtn.hidden = true;
+        } else {
+            if (attach) attach.hidden = true;
+            if (stickerBtn) stickerBtn.hidden = false;
+        }
     }
 
     async function toggleSecretMode() {
@@ -85,8 +89,6 @@
         pollTimer = setInterval(loadMessages, secretMode ? 5000 : 3000);
         if (secretMode) {
             await SecretChat.flushOutbox(window.APHRODITE.meId, activePeerId, secretPrivateKey);
-            const pass = await SecretChatBackup.ensurePassphrase();
-            if (pass) await SecretChatBackup.pushBackup(window.APHRODITE.meId, pass).catch(() => {});
         }
         loadMessages();
     }
@@ -196,8 +198,8 @@
                 messageInput.value = '';
                 loadMessages();
             } catch (e) {
-                alert('Secret send failed: ' + e.message);
-            }
+            console.error('Secret send failed', e);
+        }
             return;
         }
         const fd = new URLSearchParams({ message: text });
@@ -375,7 +377,7 @@
                             );
                             loadMessages();
                         } catch (e) {
-                            alert('Secret voice failed: ' + e.message);
+                            console.error('Secret voice failed', e);
                         }
                         return;
                     }
