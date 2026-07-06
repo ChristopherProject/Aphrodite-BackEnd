@@ -1,0 +1,125 @@
+<!DOCTYPE html>
+<html lang="it">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Aphrodite — UI Mockup</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=DM+Sans:ital,opsz,wght@0,9..40,400;0,9..40,500;0,9..40,600;0,9..40,700&display=swap" rel="stylesheet">
+    <link rel="stylesheet" href="/css/telegram.css">
+    <style>
+        .mockup-banner {
+            position: fixed;
+            bottom: 16px;
+            left: 50%;
+            transform: translateX(-50%);
+            background: rgba(13, 17, 23, 0.92);
+            color: #c9d1d9;
+            padding: 10px 20px;
+            border-radius: 999px;
+            font-size: 12px;
+            font-weight: 600;
+            letter-spacing: 0.04em;
+            z-index: 99999;
+            border: 1px solid rgba(201, 169, 98, 0.35);
+            box-shadow: 0 8px 32px rgba(0,0,0,0.35);
+        }
+        .mockup-banner strong { color: var(--accent-gold); }
+    </style>
+</head>
+<body class="app">
+<aside class="sidebar">
+    <div class="sidebar-header">
+        <div class="brand-wrap">
+            <span class="brand">Aphrodite</span>
+            <span class="security-badge">🛡 Secure</span>
+        </div>
+        <button type="button" class="logout-btn" title="Logout">⏻</button>
+    </div>
+    <nav class="sidebar-nav">
+        <a href="#" class="nav-link active">💬 Chat</a>
+        <a href="#" class="nav-link">📰 Feed</a>
+        <a href="#" class="nav-link">👥 Gruppi</a>
+        <a href="#" class="nav-link">📢 Canali</a>
+        <a href="#" class="nav-link">👤 Profilo</a>
+        <a href="#" class="nav-link">⚙ Impostazioni</a>
+    </nav>
+    <div class="sidebar-footer">
+        <select class="lang-select"><option>🇮🇹 Italiano</option></select>
+    </div>
+</aside>
+
+<main class="layout-main">
+    <section class="chat-list">
+        <header class="panel-header panel-header--search">
+            <span>Chat</span>
+            <input type="search" class="search-input" placeholder="Cerca contatti…" value="">
+        </header>
+        <ul class="contact-list">
+            <li class="contact active">
+                <img class="avatar" src="/images/default-avatar.svg" alt="">
+                <div class="contact-meta">
+                    <span class="contact-name">Marco Rossi</span>
+                    <span class="contact-status online">online</span>
+                </div>
+                <button class="call-btn" title="Call">📞</button>
+            </li>
+            <li class="contact">
+                <img class="avatar" src="/images/default-avatar.svg" alt="">
+                <div class="contact-meta">
+                    <span class="contact-name">Giulia Bianchi</span>
+                    <span class="contact-status">ultimo accesso 5 min fa</span>
+                </div>
+                <span class="unread-badge">2</span>
+            </li>
+            <li class="contact">
+                <img class="avatar" src="/images/default-avatar.svg" alt="">
+                <div class="contact-meta">
+                    <span class="contact-name">Team Dev</span>
+                    <span class="contact-status">ultimo accesso ieri</span>
+                </div>
+            </li>
+        </ul>
+    </section>
+
+    <section class="chat-pane">
+        <header class="panel-header" id="chatHeader">
+            <span>Marco Rossi</span>
+            <span class="contact-status online">online</span>
+            <button type="button" class="link">🔒 Segreta</button>
+        </header>
+        <div class="messages">
+            <div class="bubble other">
+                Ciao! Hai visto il nuovo sistema di backup automatico?
+                <div class="meta">12:04</div>
+            </div>
+            <div class="bubble me">
+                Sì, tutto gestito dal server — zero passphrase 🎉
+                <div class="meta">12:05</div>
+            </div>
+            <div class="bubble secret other">
+                🔒 Messaggio E2E — solo noi possiamo leggerlo
+                <div class="meta">12:06 🔒</div>
+            </div>
+            <div class="bubble me">
+                <audio class="inline-voice" controls preload="metadata" style="max-width:260px"></audio>
+                <div class="meta">12:08</div>
+            </div>
+            <div class="bubble secret me">
+                Perfetto, chain ratchet attivo su ogni richiesta API ✓
+                <div class="meta">12:09 🔒</div>
+            </div>
+        </div>
+        <footer class="composer">
+            <button type="button" class="link" title="Stickers">😀</button>
+            <input type="text" placeholder="Scrivi un messaggio…" value="">
+            <button type="button" class="link" title="Voce">🎤</button>
+            <button class="primary">Invia</button>
+        </footer>
+    </section>
+</main>
+
+<div class="mockup-banner"><strong>MOCKUP</strong> — Anteprima grafica Aphrodite · Apri <code>/mockup.html</code></div>
+</body>
+</html>

@@ -2,7 +2,10 @@
 <%@ taglib prefix="c" uri="jakarta.tags.core" %>
 <aside class="sidebar">
     <div class="sidebar-header">
-        <span class="brand"><spring:message code="ui.title.app"/></span>
+        <div class="brand-wrap">
+            <span class="brand"><spring:message code="ui.title.app"/></span>
+            <span class="security-badge" title="E2E · Chain Ratchet · SSE">🛡 Secure</span>
+        </div>
         <button type="button" class="logout-btn" data-logout title="<spring:message code='ui.menu.logout'/>">⏻</button>
     </div>
     <nav class="sidebar-nav">

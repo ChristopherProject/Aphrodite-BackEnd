@@ -50,11 +50,11 @@ public class SecurityHeadersFilter extends OncePerRequestFilter {
         directives.add("frame-ancestors 'none'");
         directives.add("object-src 'none'");
         directives.add("script-src 'self' https://cdn.jsdelivr.net");
-        directives.add("style-src 'self' 'unsafe-inline'");
+        directives.add("style-src 'self' 'unsafe-inline' https://fonts.googleapis.com");
         directives.add("img-src 'self' data: blob: https:");
         directives.add("media-src 'self' blob: https:");
         directives.add("connect-src 'self'");
-        directives.add("font-src 'self'");
+        directives.add("font-src 'self' https://fonts.gstatic.com");
         if (props.getSecurity().isCookieSecure()) {
             directives.add("upgrade-insecure-requests");
         }
