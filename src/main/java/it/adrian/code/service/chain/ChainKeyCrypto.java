@@ -20,6 +20,9 @@ public final class ChainKeyCrypto {
     private static final String HMAC_ALG = "HmacSHA256";
     private static final byte[] LABEL_MESSAGE = "message".getBytes(StandardCharsets.UTF_8);
     private static final byte[] LABEL_CHAIN = "chain".getBytes(StandardCharsets.UTF_8);
+    private static final byte[] LABEL_WS_BOOTSTRAP = "ws-bootstrap".getBytes(StandardCharsets.UTF_8);
+    private static final byte[] LABEL_WS_MESSAGE = "ws-message".getBytes(StandardCharsets.UTF_8);
+    private static final byte[] LABEL_WS_CHAIN = "ws-chain".getBytes(StandardCharsets.UTF_8);
 
     private static final SecureRandom RNG = new SecureRandom();
 
@@ -51,6 +54,30 @@ public final class ChainKeyCrypto {
     }
 
     /***
+     * @param rootChainKey freshly minted HTTP {@code chain_key_0}
+     * @return independent WebSocket ratchet seed (domain-separated).
+     */
+    public static byte[] deriveWsBootstrap(byte[] rootChainKey) {
+        return hmac(rootChainKey, LABEL_WS_BOOTSTRAP);
+    }
+
+    /***
+     * @param wsChainKey current WS chain key at index {@code n}
+     * @return single-use signing material for one WS frame.
+     */
+    public static byte[] deriveWsMessageKey(byte[] wsChainKey) {
+        return hmac(wsChainKey, LABEL_WS_MESSAGE);
+    }
+
+    /***
+     * @param wsChainKey current WS chain key at index {@code n}
+     * @return next WS ratchet state.
+     */
+    public static byte[] deriveNextWsChainKey(byte[] wsChainKey) {
+        return hmac(wsChainKey, LABEL_WS_CHAIN);
+    }
+
+    /***
      * @return 16 random bytes encoded as 32-char hex for {@code X-Chain-Nonce}.
      */
     public static String randomNonceHex() {
@@ -72,6 +99,21 @@ public final class ChainKeyCrypto {
                                      long timestamp, String nonce, String body) {
         String payload = method + "\n" + path + "\n" + timestamp + "\n" + nonce + "\n" + body;
         return hmac(messageKey, payload.getBytes(StandardCharsets.UTF_8));
+    }
+
+    /***
+     * @param wsMessageKey derived WS message key for this frame
+     * @param type         envelope {@code type} field
+     * @param to           envelope {@code to} field
+     * @param timestamp    unix seconds in {@code _auth.timestamp}
+     * @param nonce        single-use hex in {@code _auth.nonce}
+     * @param body         canonical JSON of the envelope without {@code _auth}
+     * @return HMAC-SHA256 signature bytes.
+     */
+    public static byte[] signWsFrame(byte[] wsMessageKey, String type, String to,
+                                     long timestamp, String nonce, String body) {
+        String payload = "WS\n" + type + "\n" + to + "\n" + timestamp + "\n" + nonce + "\n" + body;
+        return hmac(wsMessageKey, payload.getBytes(StandardCharsets.UTF_8));
     }
 
     /***

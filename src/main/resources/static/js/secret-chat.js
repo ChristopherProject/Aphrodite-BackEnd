@@ -60,7 +60,7 @@
         };
         await SecretChatStore.saveMessage(meId, peerId, record);
 
-        if (global.APHRODITE_SIGNALING && global.APHRODITE_SIGNALING.send(envelope)) {
+        if (global.APHRODITE_SIGNALING && await global.APHRODITE_SIGNALING.send(envelope)) {
             record.delivered = true;
             await SecretChatStore.saveMessage(meId, peerId, record);
             SecretChatBackup.scheduleSync();
@@ -125,7 +125,7 @@
         if (!global.APHRODITE_SIGNALING) return;
         const pending = await SecretChatStore.listOutbox(peerId);
         for (const item of pending) {
-            if (global.APHRODITE_SIGNALING.send(item)) {
+            if (await global.APHRODITE_SIGNALING.send(item)) {
                 await SecretChatStore.removeOutbox(item.id);
             }
         }

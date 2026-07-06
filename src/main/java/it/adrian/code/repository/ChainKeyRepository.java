@@ -9,6 +9,7 @@ import com.mongodb.client.model.Updates;
 import com.mongodb.client.result.DeleteResult;
 import com.mongodb.client.result.UpdateResult;
 import it.adrian.code.util.TimeUtil;
+import it.adrian.code.service.chain.ChainKeyCrypto;
 import org.bson.Document;
 import org.bson.types.Binary;
 import org.springframework.stereotype.Repository;
@@ -59,6 +60,9 @@ public class ChainKeyRepository {
                 .append("chain_key", encodeKey(chainKey))
                 .append("expected_counter", 0)
                 .append("skip_cache", new Document())
+                .append("ws_chain_key", encodeKey(ChainKeyCrypto.deriveWsBootstrap(chainKey)))
+                .append("ws_expected_counter", 0)
+                .append("ws_skip_cache", new Document())
                 .append("created_at", TimeUtil.nowSeconds())
                 .append("rotate_at", rotateAtEpoch)
                 .append("expires_at", expires);
@@ -90,6 +94,47 @@ public class ChainKeyRepository {
                         Updates.set("expected_counter", newCounter),
                         Updates.set("skip_cache", updatedSkipCache)));
         return result.getModifiedCount() > 0;
+    }
+
+    /***
+     * Atomically advances the WebSocket ratchet when {@code ws_expected_counter}
+     * still matches {@code ifExpected}.
+     */
+    public boolean advanceWsIfExpected(String keyId, int ifExpected, byte[] newWsChainKey,
+                                       int newCounter, Document updatedSkipCache) {
+        UpdateResult result = chains.updateOne(
+                Filters.and(Filters.eq("_id", keyId), Filters.eq("ws_expected_counter", ifExpected)),
+                Updates.combine(
+                        Updates.set("ws_chain_key", encodeKey(newWsChainKey)),
+                        Updates.set("ws_expected_counter", newCounter),
+                        Updates.set("ws_skip_cache", updatedSkipCache)));
+        return result.getModifiedCount() > 0;
+    }
+
+    /***
+     * Atomically consumes a WS skip-cache slot (single-use guarantee).
+     */
+    public boolean consumeWsSkipIfPresent(String keyId, int ifExpected, int skipIndex,
+                                            byte[] wsChainKey, Document updatedSkipCache) {
+        UpdateResult result = chains.updateOne(
+                Filters.and(
+                        Filters.eq("_id", keyId),
+                        Filters.eq("ws_expected_counter", ifExpected),
+                        Filters.exists("ws_skip_cache." + skipIndex, true)),
+                Updates.combine(
+                        Updates.set("ws_chain_key", encodeKey(wsChainKey)),
+                        Updates.set("ws_skip_cache", updatedSkipCache)));
+        return result.getModifiedCount() > 0;
+    }
+
+    /***
+     * @param doc chain document
+     * @return WS chain key bytes (migrates legacy docs on read).
+     */
+    public static byte[] decodeWsChainKey(Document doc) {
+        Object ws = doc.get("ws_chain_key");
+        if (ws != null) return decodeKey(ws);
+        return ChainKeyCrypto.deriveWsBootstrap(decodeKey(doc.get("chain_key")));
     }
 
     /***

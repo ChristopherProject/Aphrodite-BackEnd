@@ -72,6 +72,10 @@ aphrodite:
     path: /ws/signaling
     max-text-message-size: 65536
     max-session-idle-timeout-ms: 600000          # 10m idle before closing the WS
+    allowed-origins: ${APHRODITE_WS_ORIGINS:}      # empty = same-origin only
+    rate-limit-max-frames: 60
+    rate-limit-window-ms: 1000
+    rate-limit-suspension-ms: 20000
   mongo-timeouts:
     connect-ms: 5000
     socket-ms: 15000
@@ -89,6 +93,7 @@ aphrodite:
   security:
     # Set to true behind HTTPS in prod so the auth cookies are flagged Secure.
     cookie-secure: ${APHRODITE_COOKIE_SECURE:false}
+    cookie-same-site: ${APHRODITE_COOKIE_SAME_SITE:Strict}
   chain-ratchet:
     enabled: ${APHRODITE_CHAIN_RATCHET_ENABLED:true}
     ttl-seconds: 604800                    # 7d — matches refresh token lifetime

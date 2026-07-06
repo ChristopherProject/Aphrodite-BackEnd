@@ -3,6 +3,8 @@ package it.adrian.code.web.controller.web;
 import it.adrian.code.config.AphroditeProperties;
 import it.adrian.code.service.AuthService;
 import it.adrian.code.service.AuthTokens;
+import it.adrian.code.service.ChainKeyRatchetService;
+import it.adrian.code.service.JwtService;
 import it.adrian.code.service.QrLoginService;
 import it.adrian.code.service.RefreshTokenService;
 import it.adrian.code.service.RegistrationService;
@@ -39,6 +41,8 @@ public class WebAuthController {
     private final RefreshTokenService refreshTokens;
     private final TwoFactorService twoFactor;
     private final QrLoginService qrLogin;
+    private final ChainKeyRatchetService chainRatchet;
+    private final JwtService jwt;
     private final AphroditeProperties props;
 
     /***
@@ -95,6 +99,7 @@ public class WebAuthController {
             installTokens(response, access, refresh);
             body.put("ok", true);
             body.put("redirect", "/chat");
+            enrichWithChain(access, refresh, body);
         } catch (ApiException ex) {
             body.put("ok", false);
             body.put("error", ex.getMessage());
@@ -120,6 +125,7 @@ public class WebAuthController {
             installTokens(response, tokens.authToken(), tokens.refreshToken());
             body.put("ok", true);
             body.put("redirect", "/chat");
+            enrichWithChain(tokens.authToken(), tokens.refreshToken(), body);
         } catch (ApiException ex) {
             body.put("ok", false);
             body.put("error", ex.getMessage());
@@ -159,6 +165,39 @@ public class WebAuthController {
             installTokens(response, tokens.authToken(), tokens.refreshToken());
             body.put("ok", true);
             body.put("redirect", "/chat");
+            enrichWithChain(tokens.authToken(), tokens.refreshToken(), body);
+        } catch (ApiException ex) {
+            body.put("ok", false);
+            body.put("error", ex.getMessage());
+        }
+        return body;
+    }
+
+    /***
+     * Issues a fresh chain bootstrap for WS frame signing (uses refresh cookie).
+     */
+    @PostMapping("/web/auth/chain")
+    @ResponseBody
+    public Map<String, Object> chainBootstrap(HttpServletRequest request) {
+        Map<String, Object> body = new LinkedHashMap<>();
+        String refresh = readCookie(request, REFRESH_COOKIE_NAME);
+        if (refresh == null) {
+            body.put("ok", false);
+            body.put("error", "no refresh cookie");
+            return body;
+        }
+        if (!props.getChainRatchet().isEnabled()) {
+            body.put("ok", false);
+            body.put("error", "chain ratchet disabled");
+            return body;
+        }
+        try {
+            String userId = jwt.extractSerial(JwtAuthenticationFilter.extractToken(request))
+                    .orElseThrow(() -> ApiException.unauthorized("missing session"));
+            String familyId = refreshTokens.familyIdForRefreshToken(refresh)
+                    .orElseThrow(() -> ApiException.unauthorized("invalid refresh token"));
+            body.put("ok", true);
+            body.putAll(chainRatchet.bootstrapResponse(chainRatchet.rotateChain(userId, familyId)));
         } catch (ApiException ex) {
             body.put("ok", false);
             body.put("error", ex.getMessage());
@@ -186,6 +225,7 @@ public class WebAuthController {
             AuthTokens tokens = refreshTokens.rotate(refresh);
             installTokens(response, tokens.authToken(), tokens.refreshToken());
             body.put("ok", true);
+            enrichWithChain(tokens.authToken(), tokens.refreshToken(), body);
         } catch (ApiException ex) {
             installTokens(response, "", ""); // clear both
             body.put("ok", false);
@@ -237,7 +277,10 @@ public class WebAuthController {
                                         HttpServletResponse response) {
         Map<String, Object> result = qrLogin.status(challengeId);
         if ("approved".equals(result.get("status"))) {
-            installTokens(response, (String) result.get("authToken"), (String) result.get("refreshToken"));
+            String access = (String) result.get("authToken");
+            String refresh = (String) result.get("refreshToken");
+            installTokens(response, access, refresh);
+            enrichWithChain(access, refresh, result);
             // Don't leak the tokens through the JSON; the cookies are enough
             // and the JS only needs to know it can navigate.
             result.remove("authToken");
@@ -245,6 +288,15 @@ public class WebAuthController {
             result.put("redirect", "/chat");
         }
         return result;
+    }
+
+    private void enrichWithChain(String accessToken, String refreshToken, Map<String, Object> target) {
+        if (!props.getChainRatchet().isEnabled()) return;
+        if (accessToken == null || accessToken.isBlank() || refreshToken == null || refreshToken.isBlank()) return;
+        jwt.extractSerial(accessToken).flatMap(userId ->
+                refreshTokens.familyIdForRefreshToken(refreshToken)
+                        .map(familyId -> chainRatchet.rotateChain(userId, familyId)))
+                .ifPresent(bootstrap -> target.putAll(chainRatchet.bootstrapResponse(bootstrap)));
     }
 
     private void installTokens(HttpServletResponse response, String access, String refresh) {
@@ -260,6 +312,10 @@ public class WebAuthController {
         cookie.setPath("/");
         cookie.setMaxAge(ttlSeconds);
         cookie.setSecure(props.getSecurity().isCookieSecure());
+        String sameSite = props.getSecurity().getCookieSameSite();
+        if (sameSite != null && !sameSite.isBlank()) {
+            cookie.setAttribute("SameSite", sameSite);
+        }
         return cookie;
     }
 

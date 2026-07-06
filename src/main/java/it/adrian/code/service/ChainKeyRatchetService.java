@@ -120,6 +120,71 @@ public class ChainKeyRatchetService {
     }
 
     /***
+     * Verifies a signed WebSocket frame and advances the independent WS ratchet.
+     * Uses the same root {@code key_id} but a separate counter/skip cache.
+     */
+    public void verifyAndAdvanceWs(String keyId, String userId, int requestIndex, long timestamp,
+                                   String nonce, String signatureHex, String type, String to, String body) {
+        if (!ChainKeyCrypto.isValidNonce(nonce)) {
+            throw ApiException.unauthorized("invalid ws nonce");
+        }
+
+        AphroditeProperties.ChainRatchet cfg = props.getChainRatchet();
+        validateTimestamp(timestamp, cfg.getMaxClockSkewSeconds());
+
+        byte[] presentedSig = ChainKeyCrypto.fromHex(signatureHex);
+        if (presentedSig == null) {
+            throw ApiException.unauthorized("invalid ws signature encoding");
+        }
+
+        Document doc = chains.findByKeyId(keyId)
+                .orElseThrow(() -> ApiException.unauthorized("unknown chain key"));
+        if (!userId.equals(doc.getString("user_id"))) {
+            throw ApiException.unauthorized("chain key ownership mismatch");
+        }
+
+        int expectedCounter = doc.getInteger("ws_expected_counter", 0);
+        assertRotationNotDue(doc, doc.getInteger("expected_counter", 0), cfg);
+
+        byte[] wsChainKey = ChainKeyRepository.decodeWsChainKey(doc);
+        Document skipCache = doc.get("ws_skip_cache", Document.class);
+
+        if (requestIndex == expectedCounter) {
+            verifyWsAtCurrent(wsChainKey, presentedSig, type, to, timestamp, nonce, body);
+            byte[] nextChain = ChainKeyCrypto.deriveNextWsChainKey(wsChainKey);
+            if (!chains.advanceWsIfExpected(keyId, expectedCounter, nextChain, requestIndex + 1, skipCache)) {
+                throw ApiException.unauthorized("ws replay detected");
+            }
+            return;
+        }
+
+        if (requestIndex > expectedCounter) {
+            int gap = requestIndex - expectedCounter;
+            if (gap > cfg.getMaxSkipAhead()) {
+                throw ApiException.unauthorized("ws index too far ahead — re-bootstrap required");
+            }
+            SkipAdvanceResult result = deriveWsSkipAndVerify(
+                    wsChainKey, expectedCounter, requestIndex, skipCache,
+                    presentedSig, type, to, timestamp, nonce, body, cfg);
+            if (!chains.advanceWsIfExpected(
+                    keyId, expectedCounter, result.nextChainKey(), result.nextCounter(), result.skipCache())) {
+                throw ApiException.unauthorized("ws replay detected");
+            }
+            return;
+        }
+
+        Optional<byte[]> cached = ChainKeyRepository.getSkipEntry(skipCache, requestIndex);
+        if (cached.isEmpty()) {
+            throw ApiException.unauthorized("ws replay or expired skip slot");
+        }
+        verifyWsSignature(cached.get(), presentedSig, type, to, timestamp, nonce, body);
+        Document pruned = ChainKeyRepository.removeSkipEntry(skipCache, requestIndex);
+        if (!chains.consumeWsSkipIfPresent(keyId, expectedCounter, requestIndex, wsChainKey, pruned)) {
+            throw ApiException.unauthorized("ws replay detected");
+        }
+    }
+
+    /***
      * @param keyId chain to invalidate (client lost state / manual reset).
      */
     public void invalidate(String keyId) {
@@ -192,6 +257,40 @@ public class ChainKeyRatchetService {
         byte[] expected = ChainKeyCrypto.signRequest(messageKey, method, path, timestamp, nonce, body);
         if (!ChainKeyCrypto.constantTimeEquals(expected, presentedSig)) {
             throw ApiException.unauthorized("chain signature mismatch");
+        }
+    }
+
+    private void verifyWsAtCurrent(byte[] wsChainKey, byte[] presentedSig,
+                                   String type, String to, long timestamp, String nonce, String body) {
+        byte[] messageKey = ChainKeyCrypto.deriveWsMessageKey(wsChainKey);
+        verifyWsSignature(messageKey, presentedSig, type, to, timestamp, nonce, body);
+    }
+
+    private SkipAdvanceResult deriveWsSkipAndVerify(byte[] wsChainKey, int expectedCounter, int requestIndex,
+                                                    Document skipCache, byte[] presentedSig,
+                                                    String type, String to, long timestamp, String nonce,
+                                                    String body, AphroditeProperties.ChainRatchet cfg) {
+        byte[] currentChain = wsChainKey;
+        Document cache = skipCache == null ? new Document() : new Document(skipCache);
+
+        for (int i = expectedCounter; i <= requestIndex; i++) {
+            byte[] messageKey = ChainKeyCrypto.deriveWsMessageKey(currentChain);
+            if (i == requestIndex) {
+                verifyWsSignature(messageKey, presentedSig, type, to, timestamp, nonce, body);
+            } else {
+                cache = ChainKeyRepository.putSkipEntry(
+                        cache, i, messageKey, cfg.getSkipCacheTtlSeconds(), cfg.getMaxSkipCacheEntries());
+            }
+            currentChain = ChainKeyCrypto.deriveNextWsChainKey(currentChain);
+        }
+        return new SkipAdvanceResult(currentChain, requestIndex + 1, cache);
+    }
+
+    private void verifyWsSignature(byte[] wsMessageKey, byte[] presentedSig,
+                                   String type, String to, long timestamp, String nonce, String body) {
+        byte[] expected = ChainKeyCrypto.signWsFrame(wsMessageKey, type, to, timestamp, nonce, body);
+        if (!ChainKeyCrypto.constantTimeEquals(expected, presentedSig)) {
+            throw ApiException.unauthorized("ws signature mismatch");
         }
     }
 

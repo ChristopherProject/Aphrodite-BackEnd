@@ -3,7 +3,8 @@ package it.adrian.code.ws;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ObjectNode;
-import it.adrian.code.service.SecretChatService;
+import it.adrian.code.service.SignalingSecurityService;
+import it.adrian.code.web.exception.ApiException;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.lang.NonNull;
@@ -19,7 +20,8 @@ import java.util.concurrent.ConcurrentHashMap;
 
 /**
  * WebRTC signaling broker and opaque relay for secret-chat ciphertext.
- * Secret envelopes are never persisted — only forwarded when the peer is online.
+ * Client frames are HMAC-authenticated (chain ratchet), call signaling is bound
+ * to server call state, and secret envelopes are deduplicated against replay.
  */
 @Slf4j
 @Component
@@ -30,7 +32,7 @@ public class CallSignalingHandler extends TextWebSocketHandler {
 
     private final Map<String, WebSocketSession> sessionsByUser = new ConcurrentHashMap<>();
     private final ObjectMapper mapper = new ObjectMapper();
-    private final SecretChatService secretChat;
+    private final SignalingSecurityService security;
 
     @Override
     public void afterConnectionEstablished(@NonNull WebSocketSession session) {
@@ -53,12 +55,21 @@ public class CallSignalingHandler extends TextWebSocketHandler {
             String fromId = userIdOf(session);
             if (fromId == null) return;
 
-            if (TYPE_SECRET_MESSAGE.equals(type) && !validateSecretEnvelope(envelope)) {
-                sendError(session, fromId, to, "invalid secret-message envelope");
+            ObjectNode relayBody;
+            try {
+                relayBody = security.verifyClientFrame(fromId, envelope);
+            } catch (ApiException ex) {
+                sendFrameError(session, fromId, to, ex.getMessage());
                 return;
             }
-            if (TYPE_SECRET_MESSAGE.equals(type) && !secretChat.canRelay(fromId, to)) {
-                sendError(session, fromId, to, "secret relay denied");
+
+            String relayType = relayBody.path("type").asText("");
+            if (TYPE_SECRET_MESSAGE.equals(relayType) && !validateSecretEnvelope(relayBody)) {
+                sendFrameError(session, fromId, to, "invalid secret-message envelope");
+                return;
+            }
+            if (!security.authorizeRelay(fromId, to, relayType, relayBody)) {
+                sendFrameError(session, fromId, to, "relay denied");
                 return;
             }
 
@@ -68,16 +79,14 @@ public class CallSignalingHandler extends TextWebSocketHandler {
                 unreachable.put("type", "peer-unreachable");
                 unreachable.put("to", fromId);
                 unreachable.put("from", to);
-                if (TYPE_SECRET_MESSAGE.equals(type)) {
+                if (TYPE_SECRET_MESSAGE.equals(relayType)) {
                     unreachable.put("secret", true);
                 }
                 session.sendMessage(new TextMessage(unreachable.toString()));
                 return;
             }
-            if (envelope instanceof ObjectNode obj) {
-                obj.put("from", fromId);
-            }
-            peer.sendMessage(new TextMessage(envelope.toString()));
+            relayBody.put("from", fromId);
+            peer.sendMessage(new TextMessage(relayBody.toString()));
         } catch (IOException e) {
             log.warn("signaling: forward failed", e);
         }
@@ -108,9 +117,9 @@ public class CallSignalingHandler extends TextWebSocketHandler {
                 && !payload.path("iv").asText("").isBlank();
     }
 
-    private void sendError(WebSocketSession session, String fromId, String to, String reason) throws IOException {
+    private void sendFrameError(WebSocketSession session, String fromId, String to, String reason) throws IOException {
         ObjectNode err = mapper.createObjectNode();
-        err.put("type", "secret-error");
+        err.put("type", "ws-error");
         err.put("to", fromId);
         err.put("from", to);
         err.put("reason", reason);

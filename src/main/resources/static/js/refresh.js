@@ -11,10 +11,17 @@
             if (json.ok === false) {
                 // Refresh failed (token reuse / expired): force re-login.
                 window.location.href = '/login';
+                return;
+            }
+            if (window.AphroditeRequestAuth && json.chainKeyId) {
+                await AphroditeRequestAuth.initChain(json);
             }
         } catch (e) {
             // network blip — try again next tick
         }
+    }
+    if (window.AphroditeRequestAuth && !AphroditeRequestAuth.hasChain()) {
+        AphroditeRequestAuth.ensureChain().catch(() => {});
     }
     setInterval(rotate, REFRESH_INTERVAL_MS);
 })();

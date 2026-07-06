@@ -35,7 +35,16 @@
     function connectSignaling() {
         const proto = location.protocol === 'https:' ? 'wss:' : 'ws:';
         ws = new WebSocket(`${proto}//${location.host}/ws/signaling`);
-        ws.addEventListener('open', () => console.log('signaling: connected'));
+        ws.addEventListener('open', async () => {
+            console.log('signaling: connected');
+            try {
+                if (global.AphroditeRequestAuth && !AphroditeRequestAuth.hasChain()) {
+                    await AphroditeRequestAuth.ensureChain();
+                }
+            } catch (e) {
+                console.warn('signaling: chain bootstrap failed', e);
+            }
+        });
         ws.addEventListener('close', () => {
             console.log('signaling: disconnected, reconnecting in 3s');
             setTimeout(connectSignaling, 3000);
@@ -45,6 +54,12 @@
 
     async function handleSignalingMessage(msg) {
         switch (msg.type) {
+            case 'ws-error':
+                console.warn('signaling auth error:', msg.reason);
+                if (global.AphroditeRequestAuth) {
+                    try { await AphroditeRequestAuth.rotateChainViaWebRefresh(); } catch (_) {}
+                }
+                break;
             case 'incoming-offer':
                 await onIncomingOffer(msg);
                 break;
@@ -74,12 +89,22 @@
         }
     }
 
-    function send(payload) {
-        if (ws && ws.readyState === WebSocket.OPEN) {
-            ws.send(JSON.stringify(payload));
+    async function send(payload) {
+        if (!ws || ws.readyState !== WebSocket.OPEN) return false;
+        try {
+            let frame = payload;
+            if (global.AphroditeRequestAuth && AphroditeRequestAuth.hasChain()) {
+                frame = await AphroditeRequestAuth.signWsFrame(payload);
+            } else if (global.AphroditeRequestAuth) {
+                await AphroditeRequestAuth.ensureChain();
+                frame = await AphroditeRequestAuth.signWsFrame(payload);
+            }
+            ws.send(JSON.stringify(frame));
             return true;
+        } catch (e) {
+            console.warn('signaling send failed', e);
+            return false;
         }
-        return false;
     }
 
     window.APHRODITE_SIGNALING = { send };
@@ -99,7 +124,7 @@
             localStream.getTracks().forEach(t => pc.addTrack(t, localStream));
             const offer = await pc.createOffer();
             await pc.setLocalDescription(offer);
-            send({ type: 'incoming-offer', to: calleeId, callId: activeCallId, sdp: offer });
+            await send({ type: 'incoming-offer', to: calleeId, callId: activeCallId, sdp: offer });
             showOverlay('outgoing', calleeId);
         } catch (e) {
             console.error(e);
@@ -137,7 +162,7 @@
             await pc.setRemoteDescription(new RTCSessionDescription(pendingOffer.sdp));
             const answer = await pc.createAnswer();
             await pc.setLocalDescription(answer);
-            send({ type: 'answer', to: activePeerId, callId: activeCallId, sdp: answer });
+            await send({ type: 'answer', to: activePeerId, callId: activeCallId, sdp: answer });
             await flushCandidates();
             showOverlay('in-call', activePeerId);
             pendingOffer = null;
@@ -151,7 +176,7 @@
     async function rejectIncomingCall() {
         if (!pendingOffer) return;
         await fetch(`/web/call/${activeCallId}/answer?accept=false`, { method: 'POST' });
-        send({ type: 'hangup', to: activePeerId, callId: activeCallId });
+        await send({ type: 'hangup', to: activePeerId, callId: activeCallId });
         pendingOffer = null;
         cleanup();
     }
@@ -182,7 +207,8 @@
         pc = new RTCPeerConnection({ iceServers: ICE_SERVERS });
         pc.addEventListener('icecandidate', e => {
             if (e.candidate && activePeerId) {
-                send({ type: 'ice-candidate', to: activePeerId, callId: activeCallId, candidate: e.candidate });
+                send({ type: 'ice-candidate', to: activePeerId, callId: activeCallId, candidate: e.candidate })
+                    .catch(err => console.warn('ice send failed', err));
             }
         });
         pc.addEventListener('track', e => {
@@ -209,7 +235,7 @@
 
     async function hangup() {
         if (activeCallId) {
-            send({ type: 'hangup', to: activePeerId, callId: activeCallId });
+            await send({ type: 'hangup', to: activePeerId, callId: activeCallId });
             try { await fetch(`/web/call/${activeCallId}/end`, { method: 'POST' }); } catch (e) {}
         }
         cleanup();

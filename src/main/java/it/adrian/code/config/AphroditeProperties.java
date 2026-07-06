@@ -59,6 +59,12 @@ public class AphroditeProperties {
         private String path;
         private int maxTextMessageSize = 65536;
         private long maxSessionIdleTimeoutMs = 600_000L;
+        /** Empty = same-origin only (derived from Host). Comma-separated list allowed. */
+        private String allowedOrigins = "";
+        /** Signed WS frames allowed per user per window before suspension. */
+        private int rateLimitMaxFrames = 60;
+        private long rateLimitWindowMs = 1000L;
+        private long rateLimitSuspensionMs = 20_000L;
     }
 
     @Getter
@@ -95,6 +101,8 @@ public class AphroditeProperties {
     @Setter
     public static class Security {
         private boolean cookieSecure = false;
+        /** SameSite attribute for auth cookies ({@code Strict}, {@code Lax}, or empty). */
+        private String cookieSameSite = "Strict";
     }
 
     @Getter

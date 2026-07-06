@@ -21,9 +21,15 @@ public class WebSocketConfig implements WebSocketConfigurer {
 
     @Override
     public void registerWebSocketHandlers(WebSocketHandlerRegistry registry) {
-        registry.addHandler(signalingHandler, props.getSignaling().getPath())
-                .addInterceptors(signalingInterceptor)
-                .setAllowedOriginPatterns("*");
+        var registration = registry.addHandler(signalingHandler, props.getSignaling().getPath())
+                .addInterceptors(signalingInterceptor);
+        String origins = props.getSignaling().getAllowedOrigins();
+        if (origins == null || origins.isBlank()) {
+            // Origin enforcement happens in SignalingHandshakeInterceptor.
+            registration.setAllowedOriginPatterns("*");
+        } else {
+            registration.setAllowedOriginPatterns(origins.split(","));
+        }
     }
 
     @Bean
