@@ -10,6 +10,7 @@ import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import lombok.RequiredArgsConstructor;
 import org.bson.Document;
+import org.springframework.core.annotation.Order;
 import org.springframework.lang.NonNull;
 import org.springframework.stereotype.Component;
 import org.springframework.web.filter.OncePerRequestFilter;
@@ -29,10 +30,18 @@ import java.util.Set;
  * 401, while web pages do their own redirect.
  */
 @Component
+@Order(1)
 @RequiredArgsConstructor
 public class JwtAuthenticationFilter extends OncePerRequestFilter {
 
     public static final String SESSION_COOKIE_NAME = "aphrodite_session";
+
+    /** API routes that skip JWT — shared with {@link ChainKeySignatureFilter}. */
+    public static final Set<String> PUBLIC_API_PATHS = Set.of(
+            "/api/login", "/api/login/2fa", "/api/register", "/api/register/confirm",
+            "/api/requestOTP", "/api/resetPassword",
+            "/api/auth/refresh", "/api/auth/qr/start", "/api/auth/qr/status"
+    );
 
     private static final Set<String> PUBLIC_PATHS = Set.of(
             "/", "/login", "/register", "/login/qr",

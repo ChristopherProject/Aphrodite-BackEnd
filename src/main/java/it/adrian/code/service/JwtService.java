@@ -113,4 +113,25 @@ public class JwtService {
             return Optional.empty();
         }
     }
+
+    /***
+     * Lightweight parse of the user serial embedded in a freshly issued token.
+     * Used to attach chain bootstrap material without a DB round-trip.
+     *
+     * @param token encoded auth token from {@link #issue}
+     * @return user id (serial) when structurally parseable.
+     */
+    public Optional<String> extractSerial(String token) {
+        try {
+            String envelopeJson = new String(Base64.getDecoder().decode(token), StandardCharsets.UTF_8);
+            JsonNode envelope = mapper.readTree(envelopeJson);
+            String accessToken = envelope.path("accessToken").asText();
+            String sessionEncrypted = new String(Base64.getDecoder().decode(accessToken), StandardCharsets.UTF_8);
+            JsonNode session = mapper.readTree(crypto.read(sessionEncrypted));
+            String serial = session.path("serial").asText();
+            return serial.isEmpty() ? Optional.empty() : Optional.of(serial);
+        } catch (Exception e) {
+            return Optional.empty();
+        }
+    }
 }

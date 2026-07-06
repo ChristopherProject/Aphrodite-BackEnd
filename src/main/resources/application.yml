@@ -89,6 +89,13 @@ aphrodite:
   security:
     # Set to true behind HTTPS in prod so the auth cookies are flagged Secure.
     cookie-secure: ${APHRODITE_COOKIE_SECURE:false}
+  chain-ratchet:
+    enabled: ${APHRODITE_CHAIN_RATCHET_ENABLED:false}
+    ttl-seconds: 604800                    # 7d — matches refresh token lifetime
+    max-clock-skew-seconds: 30
+    max-skip-cache-entries: 50
+    skip-cache-ttl-seconds: 300            # 5m per out-of-order slot
+    max-skip-ahead: 50                     # max indices derivable in one request
   rate-limit:
     login-max-attempts: 5
     login-window-ms: 900000          # 15 min — failed logins per username

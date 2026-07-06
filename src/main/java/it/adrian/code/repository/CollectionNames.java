@@ -13,6 +13,7 @@ public final class CollectionNames {
     public static final String REFRESH_TOKENS = "refresh_tokens";
     public static final String PENDING_LOGINS = "pending_logins";
     public static final String QR_CHALLENGES = "qr_challenges";
+    public static final String CHAIN_KEYS = "chain_keys";
 
     private CollectionNames() {}
 }

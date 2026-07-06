@@ -1,11 +1,14 @@
 package it.adrian.code.web.controller.api;
 
+import it.adrian.code.config.AphroditeProperties;
 import it.adrian.code.service.AuthService;
 import it.adrian.code.service.AuthTokens;
+import it.adrian.code.service.ChainKeyRatchetService;
 import it.adrian.code.service.OtpChannel;
 import it.adrian.code.service.QrLoginService;
 import it.adrian.code.service.RefreshTokenService;
 import it.adrian.code.service.RegistrationService;
+import it.adrian.code.service.JwtService;
 import it.adrian.code.service.TwoFactorService;
 import it.adrian.code.web.dto.LoginRequest;
 import it.adrian.code.web.dto.RegisterConfirmRequest;
@@ -42,6 +45,9 @@ public class AuthController {
     private final RefreshTokenService refreshTokens;
     private final TwoFactorService twoFactor;
     private final QrLoginService qrLogin;
+    private final ChainKeyRatchetService chainRatchet;
+    private final AphroditeProperties props;
+    private final JwtService jwt;
 
     /***
      *
@@ -51,7 +57,9 @@ public class AuthController {
      */
     @PostMapping("/login")
     public ResponseEntity<Map<String, Object>> login(@Valid @RequestBody LoginRequest body) {
-        return ResponseEntity.ok(auth.login(body.username(), body.password()));
+        Map<String, Object> result = auth.login(body.username(), body.password());
+        enrichWithChainIfOk(result);
+        return ResponseEntity.ok(result);
     }
 
     /***
@@ -65,7 +73,7 @@ public class AuthController {
         String otp = body.get("otp_code");
         if (challengeId == null || otp == null) throw ApiException.badRequest("challenge_id and otp_code required");
         AuthTokens tokens = twoFactor.redeemChallenge(challengeId, otp);
-        return ResponseEntity.ok(tokenResponse(tokens));
+        return ResponseEntity.ok(tokenResponseWithChain(tokens));
     }
 
     /***
@@ -95,8 +103,7 @@ public class AuthController {
         AuthTokens tokens = registration.confirm(body.challenge_id(), body.otp_code());
         Map<String, Object> response = new LinkedHashMap<>();
         response.put("state", "success");
-        response.put("authToken", tokens.authToken());
-        response.put("refreshToken", tokens.refreshToken());
+        response.putAll(tokenResponseWithChain(tokens));
         return ResponseEntity.ok(response);
     }
 
@@ -109,7 +116,39 @@ public class AuthController {
     public ResponseEntity<Map<String, Object>> refresh(@RequestBody Map<String, String> body) {
         String refresh = body.get("refreshToken");
         if (refresh == null || refresh.isBlank()) throw ApiException.badRequest("refreshToken required");
-        return ResponseEntity.ok(tokenResponse(refreshTokens.rotate(refresh)));
+        return ResponseEntity.ok(tokenResponseWithChain(refreshTokens.rotate(refresh)));
+    }
+
+    /***
+     *
+     * @param caller authenticated user (JWT already verified)
+     * @return one-time {@code chainKeyId + chainKey + chainIndex} bootstrap.
+     */
+    @PostMapping("/auth/chain/bootstrap")
+    public ResponseEntity<Map<String, Object>> chainBootstrap(@AuthUser AuthenticatedUser caller) {
+        if (!props.getChainRatchet().isEnabled()) {
+            throw ApiException.badRequest("chain ratchet is disabled");
+        }
+        return ResponseEntity.ok(chainRatchet.bootstrapResponse(chainRatchet.bootstrap(caller.userId())));
+    }
+
+    /***
+     *
+     * @param caller authenticated user
+     * @param body   optional {@code {chainKeyId}} to invalidate one chain;
+     *               omit to invalidate every chain for this user
+     * @return success ack.
+     */
+    @PostMapping("/auth/chain/invalidate")
+    public ResponseEntity<Map<String, Object>> chainInvalidate(@AuthUser AuthenticatedUser caller,
+                                                                 @RequestBody(required = false) Map<String, String> body) {
+        String keyId = body == null ? null : body.get("chainKeyId");
+        if (keyId != null && !keyId.isBlank()) {
+            chainRatchet.invalidate(keyId);
+        } else {
+            chainRatchet.invalidateAllForUser(caller.userId());
+        }
+        return ResponseEntity.ok(Map.of("success", true));
     }
 
     /***
@@ -157,5 +196,22 @@ public class AuthController {
         response.put("authToken", tokens.authToken());
         response.put("refreshToken", tokens.refreshToken());
         return response;
+    }
+
+    private Map<String, Object> tokenResponseWithChain(AuthTokens tokens) {
+        Map<String, Object> response = tokenResponse(tokens);
+        if (!props.getChainRatchet().isEnabled()) return response;
+        jwt.extractSerial(tokens.authToken())
+                .ifPresent(userId -> response.putAll(chainRatchet.bootstrapResponse(chainRatchet.bootstrap(userId))));
+        return response;
+    }
+
+    private void enrichWithChainIfOk(Map<String, Object> loginResult) {
+        if (!props.getChainRatchet().isEnabled()) return;
+        if (!"ok".equals(loginResult.get("state"))) return;
+        Object token = loginResult.get("authToken");
+        if (!(token instanceof String authToken)) return;
+        jwt.extractSerial(authToken)
+                .ifPresent(userId -> loginResult.putAll(chainRatchet.bootstrapResponse(chainRatchet.bootstrap(userId))));
     }
 }

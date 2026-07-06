@@ -24,6 +24,7 @@ public class AphroditeProperties {
     private Sms sms = new Sms();
     private Security security = new Security();
     private RateLimit rateLimit = new RateLimit();
+    private ChainRatchet chainRatchet = new ChainRatchet();
 
     @Getter
     @Setter
@@ -94,6 +95,23 @@ public class AphroditeProperties {
     @Setter
     public static class Security {
         private boolean cookieSecure = false;
+    }
+
+    @Getter
+    @Setter
+    public static class ChainRatchet {
+        /** When false the signature filter is a no-op (legacy clients keep working). */
+        private boolean enabled = false;
+        /** Chain document TTL — after expiry the client must re-bootstrap. */
+        private long ttlSeconds = 7 * 24 * 3600L;
+        /** Max clock skew accepted on {@code X-Chain-Timestamp}. */
+        private long maxClockSkewSeconds = 30L;
+        /** Max skip-cache entries per chain (DoS bound). */
+        private int maxSkipCacheEntries = 50;
+        /** TTL for individual skip-cache slots. */
+        private long skipCacheTtlSeconds = 300L;
+        /** Max indices a single request may jump ahead (DoS bound). */
+        private int maxSkipAhead = 50;
     }
 
     @Getter

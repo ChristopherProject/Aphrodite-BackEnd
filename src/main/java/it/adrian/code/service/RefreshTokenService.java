@@ -26,6 +26,7 @@ public class RefreshTokenService {
     private final RefreshTokenRepository tokens;
     private final UserRepository users;
     private final JwtService jwt;
+    private final ChainKeyRatchetService chainRatchet;
     private final AphroditeProperties props;
 
     /***
@@ -96,5 +97,6 @@ public class RefreshTokenService {
      */
     public void revokeAllForUser(String userId) {
         tokens.deleteAllForUser(userId);
+        chainRatchet.invalidateAllForUser(userId);
     }
 }
