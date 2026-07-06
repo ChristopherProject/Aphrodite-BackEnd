@@ -69,6 +69,14 @@ public class RefreshTokenRepository {
     }
 
     /***
+     * @param token opaque refresh token
+     * @return rotation family id when the token exists.
+     */
+    public Optional<String> familyIdFor(String token) {
+        return findByToken(token).map(d -> d.getString("family_id"));
+    }
+
+    /***
      *
      * @param token opaque token to mark as consumed
      */

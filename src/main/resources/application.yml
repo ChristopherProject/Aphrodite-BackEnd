@@ -96,6 +96,8 @@ aphrodite:
     max-skip-cache-entries: 50
     skip-cache-ttl-seconds: 300            # 5m per out-of-order slot
     max-skip-ahead: 50                     # max indices derivable in one request
+    rotate-after-seconds: 900              # 15m — rotate root key with JWT refresh
+    rotate-after-requests: 500             # mandatory rotation after N signed requests
   rate-limit:
     login-max-attempts: 5
     login-window-ms: 900000          # 15 min — failed logins per username

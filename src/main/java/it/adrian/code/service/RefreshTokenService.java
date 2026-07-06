@@ -10,6 +10,7 @@ import lombok.extern.slf4j.Slf4j;
 import org.bson.Document;
 import org.springframework.stereotype.Service;
 
+import java.util.Optional;
 import java.util.UUID;
 
 /**
@@ -88,7 +89,19 @@ public class RefreshTokenService {
      * @param presentedRefresh refresh token to revoke (used on logout)
      */
     public void revoke(String presentedRefresh) {
-        tokens.findByToken(presentedRefresh).ifPresent(d -> tokens.revoke(presentedRefresh));
+        tokens.findByToken(presentedRefresh).ifPresent(d -> {
+            chainRatchet.invalidateByFamilyId(d.getString("family_id"));
+            tokens.revoke(presentedRefresh);
+        });
+    }
+
+    /***
+     *
+     * @param refreshToken opaque refresh token
+     * @return rotation family id when known.
+     */
+    public Optional<String> familyIdForRefreshToken(String refreshToken) {
+        return tokens.familyIdFor(refreshToken);
     }
 
     /***

@@ -1,6 +1,5 @@
 // request-auth.js — symmetric chain ratchet signing for /api/* clients.
-// Every request gets a fresh nonce + a new HMAC key (ratchet index advances).
-// Replaying a captured request fails even with a valid JWT.
+// Root chain keys rotate on JWT refresh, every 15m, and after 500 requests.
 (function (global) {
     'use strict';
 
@@ -9,6 +8,8 @@
     const HEADER_TIMESTAMP = 'X-Chain-Timestamp';
     const HEADER_NONCE = 'X-Chain-Nonce';
     const HEADER_SIGNATURE = 'X-Chain-Signature';
+    const ROTATION_REQUIRED = 'chain rotation required';
+    const REFRESH_TOKEN_KEY = 'aphrodite_refresh_token';
 
     let state = loadState();
 
@@ -44,7 +45,12 @@
         return btoa(bin);
     }
 
-    /** Store bootstrap material returned by the server (base64 chain key). */
+    /** Store bootstrap + refresh token from login / register / refresh responses. */
+    function initSession(authResponse) {
+        if (!authResponse) return;
+        if (authResponse.refreshToken) setRefreshToken(authResponse.refreshToken);
+        initChain(authResponse);
+    }
     function initChain(bootstrap) {
         if (!bootstrap || !bootstrap.chainKeyId || !bootstrap.chainKey) return;
         state = {
@@ -53,6 +59,14 @@
             index: bootstrap.chainIndex != null ? bootstrap.chainIndex : 0
         };
         persistState();
+    }
+
+    function setRefreshToken(token) {
+        if (token) sessionStorage.setItem(REFRESH_TOKEN_KEY, token);
+    }
+
+    function getRefreshToken() {
+        return sessionStorage.getItem(REFRESH_TOKEN_KEY);
     }
 
     function clearChain() {
@@ -126,12 +140,26 @@
         return headers;
     }
 
+    /** Rotate root chain key via refresh token (same flow as JWT refresh). */
+    async function rotateChainViaRefresh() {
+        const refreshToken = getRefreshToken();
+        if (!refreshToken) throw new Error('no refresh token for chain rotation');
+        const res = await fetch('/api/auth/refresh', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ refreshToken })
+        });
+        if (!res.ok) throw new Error('chain rotation via refresh failed');
+        const json = await res.json();
+        if (json.refreshToken) setRefreshToken(json.refreshToken);
+        initChain(json);
+        return json;
+    }
+
     /**
-     * Drop-in fetch wrapper: signs each request with a unique nonce + ratchet key.
-     * @param {string} url absolute or relative URL
-     * @param {RequestInit} options standard fetch options
+     * Drop-in fetch wrapper with automatic chain rotation on expiry.
      */
-    async function signedFetch(url, options) {
+    async function signedFetch(url, options, _retried) {
         options = options || {};
         const method = options.method || 'GET';
         let body = options.body;
@@ -142,13 +170,26 @@
         }
         const chainHeaders = await signRequest(method, url, body || '');
         options.headers = Object.assign({}, options.headers || {}, chainHeaders);
-        return fetch(url, options);
+        const res = await fetch(url, options);
+
+        if (!_retried && res.status === 401) {
+            try {
+                const err = await res.clone().json();
+                if (err.message === ROTATION_REQUIRED && getRefreshToken()) {
+                    await rotateChainViaRefresh();
+                    return signedFetch(url, options, true);
+                }
+            } catch (_) { /* not a rotation error */ }
+        }
+        return res;
     }
 
     global.AphroditeRequestAuth = {
         initChain,
+        setRefreshToken,
         clearChain,
         signedFetch,
+        rotateChainViaRefresh,
         hasChain: () => !!state
     };
 })(typeof window !== 'undefined' ? window : globalThis);

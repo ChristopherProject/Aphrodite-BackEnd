@@ -37,25 +37,30 @@ public class ChainKeyRepository {
             chains.createIndex(Indexes.ascending("expires_at"),
                     new IndexOptions().expireAfter(0L, TimeUnit.SECONDS));
             chains.createIndex(Indexes.ascending("user_id"));
+            chains.createIndex(Indexes.ascending("family_id"));
         } catch (Exception ignored) {}
     }
 
     /***
-     * @param userId     owner of the chain
-     * @param chainKey   {@code chain_key_0} (32 bytes)
-     * @param ttlSeconds document TTL
+     * @param userId       owner of the chain
+     * @param familyId     refresh-token family — chains rotate together on refresh
+     * @param chainKey     {@code chain_key_0} (32 bytes)
+     * @param ttlSeconds   document TTL
+     * @param rotateAtEpoch when the client must re-bootstrap (unix seconds)
      * @return newly minted {@code key_id}.
      */
-    public String create(String userId, byte[] chainKey, long ttlSeconds) {
+    public String create(String userId, String familyId, byte[] chainKey, long ttlSeconds, long rotateAtEpoch) {
         String keyId = UUID.randomUUID().toString();
         Date expires = new Date((TimeUtil.nowSeconds() + ttlSeconds) * 1000);
         Document doc = new Document()
                 .append("_id", keyId)
                 .append("user_id", userId)
+                .append("family_id", familyId)
                 .append("chain_key", encodeKey(chainKey))
                 .append("expected_counter", 0)
                 .append("skip_cache", new Document())
                 .append("created_at", TimeUtil.nowSeconds())
+                .append("rotate_at", rotateAtEpoch)
                 .append("expires_at", expires);
         chains.insertOne(doc);
         return keyId;
@@ -104,6 +109,16 @@ public class ChainKeyRepository {
                         Updates.set("chain_key", encodeKey(chainKey)),
                         Updates.set("skip_cache", updatedSkipCache)));
         return result.getModifiedCount() > 0;
+    }
+
+    /***
+     * @param familyId refresh-token family whose chains should be discarded
+     * @return number of chains removed.
+     */
+    public long invalidateByFamilyId(String familyId) {
+        if (familyId == null || familyId.isBlank()) return 0;
+        DeleteResult res = chains.deleteMany(Filters.eq("family_id", familyId));
+        return res.getDeletedCount();
     }
 
     /***

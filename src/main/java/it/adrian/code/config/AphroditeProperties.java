@@ -112,6 +112,10 @@ public class AphroditeProperties {
         private long skipCacheTtlSeconds = 300L;
         /** Max indices a single request may jump ahead (DoS bound). */
         private int maxSkipAhead = 50;
+        /** Root chain key TTL — forces full re-bootstrap (aligned with JWT refresh). */
+        private long rotateAfterSeconds = 900L;
+        /** Max signed requests per root key before mandatory rotation (0 = time-only). */
+        private int rotateAfterRequests = 500;
     }
 
     @Getter

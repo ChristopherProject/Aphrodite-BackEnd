@@ -41,7 +41,8 @@ public class ChainKeySignatureFilter extends OncePerRequestFilter {
 
     private static final Set<String> EXCLUDED_PATHS = Set.of(
             "/api/auth/chain/bootstrap",
-            "/api/auth/chain/invalidate"
+            "/api/auth/chain/invalidate",
+            "/api/auth/chain/rotate"
     );
 
     private final ChainKeyRatchetService ratchet;
