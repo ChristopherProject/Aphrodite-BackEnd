@@ -34,6 +34,9 @@
 <script>
     window.APHRODITE = { meId: '${me.user_id}', meUsername: '${me.user_id != null ? me.user_id : ""}' };
 </script>
+<script src="/js/secret-chat-crypto.js"></script>
+<script src="/js/secret-chat-store.js"></script>
+<script src="/js/secret-chat.js"></script>
 <script src="/js/i18n.js"></script>
 <script src="/js/chat.js"></script>
 <script src="/js/call.js"></script>

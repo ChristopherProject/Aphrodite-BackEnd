@@ -58,7 +58,9 @@
                 onRemoteHangup();
                 break;
             case 'peer-unreachable':
-                if (activeCallId) {
+                if (msg.secret) {
+                    document.dispatchEvent(new CustomEvent('aphrodite-secret-unreachable', { detail: msg }));
+                } else if (activeCallId) {
                     alert('Peer non raggiungibile (offline)');
                     cleanup();
                 }
@@ -66,12 +68,21 @@
             case 'new-message':
                 document.dispatchEvent(new CustomEvent('aphrodite-new-message', { detail: msg }));
                 break;
+            case 'secret-message':
+                document.dispatchEvent(new CustomEvent('aphrodite-secret-message', { detail: msg }));
+                break;
         }
     }
 
     function send(payload) {
-        if (ws && ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify(payload));
+        if (ws && ws.readyState === WebSocket.OPEN) {
+            ws.send(JSON.stringify(payload));
+            return true;
+        }
+        return false;
     }
+
+    window.APHRODITE_SIGNALING = { send };
 
     // ---- Outgoing call ----
 

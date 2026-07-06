@@ -10,6 +10,10 @@
     let activePeerId = null;
     let activePeerName = null;
     let pollTimer = null;
+    let secretMode = false;
+    let secretPrivateKey = null;
+
+    SecretChat.init().then(({ privateKey }) => { secretPrivateKey = privateKey; }).catch(console.error);
 
     chatList.addEventListener('click', e => {
         const li = e.target.closest('.contact');
@@ -18,23 +22,62 @@
         li.classList.add('active');
         activePeerId = li.dataset.userId;
         activePeerName = li.dataset.username;
-        chatHeader.innerHTML = `<span>${escapeHtml(activePeerName)}</span><span class="contact-status" id="activeStatus"></span>`;
+        secretMode = false;
+        updateChatHeader();
         composer.hidden = false;
         loadMessages();
         refreshActiveStatus();
         if (pollTimer) clearInterval(pollTimer);
-        pollTimer = setInterval(loadMessages, 3000);
+        pollTimer = setInterval(loadMessages, secretMode ? 5000 : 3000);
     });
+
+    function updateChatHeader() {
+        if (!activePeerId) return;
+        const lock = secretMode ? ' 🔒' : '';
+        chatHeader.innerHTML = `
+            <span>${escapeHtml(activePeerName)}${lock}</span>
+            <span class="contact-status" id="activeStatus"></span>
+            <button type="button" id="secretToggle" class="link" title="Secret E2E chat">${secretMode ? '🔒 Secret' : '🔓 Normal'}</button>`;
+        document.getElementById('secretToggle').addEventListener('click', toggleSecretMode);
+    }
+
+    async function toggleSecretMode() {
+        if (!activePeerId || !secretPrivateKey) return;
+        secretMode = !secretMode;
+        updateChatHeader();
+        refreshActiveStatus();
+        if (pollTimer) clearInterval(pollTimer);
+        pollTimer = setInterval(loadMessages, secretMode ? 5000 : 3000);
+        if (secretMode) {
+            await SecretChat.flushOutbox(window.APHRODITE.meId, activePeerId, secretPrivateKey);
+        }
+        loadMessages();
+    }
 
     sendBtn.addEventListener('click', sendMessage);
     messageInput.addEventListener('keydown', e => { if (e.key === 'Enter') sendMessage(); });
 
     async function loadMessages() {
         if (!activePeerId) return;
+        if (secretMode && secretPrivateKey) {
+            const data = await SecretChat.loadConversation(window.APHRODITE.meId, activePeerId);
+            renderSecretMessages(data);
+            return;
+        }
         const res = await fetch(`/web/chat/${activePeerId}/messages`);
         if (!res.ok) return;
         const data = await res.json();
         renderMessages(data);
+    }
+
+    function renderSecretMessages(list) {
+        const meId = window.APHRODITE.meId;
+        messages.innerHTML = list.map(m => {
+            const mine = m.mine === true || String(m.from) === String(meId);
+            const pending = mine && m.delivered === false ? ' <em>(pending)</em>' : '';
+            return `<div class="bubble secret ${mine ? 'me' : 'other'}">${renderBody(m.plaintext || '')}${pending}<div class="meta">${escapeHtml(m.timestamp || '')} 🔒</div></div>`;
+        }).join('');
+        messages.scrollTop = messages.scrollHeight;
     }
 
     function renderMessages(list) {
@@ -85,6 +128,16 @@
     async function sendMessage() {
         const text = messageInput.value.trim();
         if (!text || !activePeerId) return;
+        if (secretMode && secretPrivateKey) {
+            try {
+                await SecretChat.sendSecretMessage(window.APHRODITE.meId, activePeerId, text, secretPrivateKey);
+                messageInput.value = '';
+                loadMessages();
+            } catch (e) {
+                alert('Secret send failed: ' + e.message);
+            }
+            return;
+        }
         const fd = new URLSearchParams({ message: text });
         const res = await fetch(`/web/chat/${activePeerId}/send`, { method: 'POST', body: fd });
         if (res.ok) {
@@ -231,6 +284,10 @@
     if (voiceBtn) {
         voiceBtn.addEventListener('click', async () => {
             if (!activePeerId) return;
+            if (secretMode) {
+                alert('Voice notes are not available in secret chat mode');
+                return;
+            }
             if (recorder && recorder.state === 'recording') {
                 recorder.stop();
                 return;
@@ -282,7 +339,7 @@
         const msg = e.detail || {};
         const fromId = msg.from;
         if (!fromId) return;
-        if (fromId === activePeerId) {
+        if (fromId === activePeerId && !secretMode) {
             loadMessages();
             return;
         }
@@ -291,6 +348,31 @@
         beep();
         if (Notification && Notification.permission === 'granted') {
             new Notification(window.t('ui.notify.new_message'), { body: msg.preview || '' });
+        }
+    });
+
+    document.addEventListener('aphrodite-secret-message', async e => {
+        const msg = e.detail || {};
+        const fromId = msg.from;
+        const payload = msg.payload;
+        if (!fromId || !payload || !secretPrivateKey) return;
+        try {
+            await SecretChat.decryptIncoming(window.APHRODITE.meId, fromId, payload, secretPrivateKey);
+            if (fromId === activePeerId && secretMode) loadMessages();
+            else {
+                bumpUnread(fromId);
+                showToast(fromId, '🔒 ' + (window.t ? window.t('ui.notify.new_message') : 'new secret message'));
+                beep();
+            }
+        } catch (err) {
+            console.error('secret decrypt failed', err);
+        }
+    });
+
+    document.addEventListener('aphrodite-secret-unreachable', e => {
+        const msg = e.detail || {};
+        if (msg.from === activePeerId && secretMode) {
+            showToast(activePeerId, 'Peer offline — message queued locally');
         }
     });
 

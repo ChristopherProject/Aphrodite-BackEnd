@@ -14,6 +14,7 @@ public final class CollectionNames {
     public static final String PENDING_LOGINS = "pending_logins";
     public static final String QR_CHALLENGES = "qr_challenges";
     public static final String CHAIN_KEYS = "chain_keys";
+    public static final String E2E_PUBLIC_KEYS = "e2e_public_keys";
 
     private CollectionNames() {}
 }
