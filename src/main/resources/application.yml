@@ -69,9 +69,8 @@ aphrodite:
     bucket-name: ${R2_BUCKET_NAME:aphrodite-media}
     public-domain: ${R2_PUBLIC_DOMAIN:}
   signaling:
-    path: /ws/signaling
     max-text-message-size: 65536
-    max-session-idle-timeout-ms: 600000          # 10m idle before closing the WS
+    max-session-idle-timeout-ms: 600000          # 10m idle before closing SSE
     allowed-origins: ${APHRODITE_WS_ORIGINS:}      # empty = same-origin only
     rate-limit-max-frames: 60
     rate-limit-window-ms: 1000

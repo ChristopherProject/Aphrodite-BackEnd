@@ -19,7 +19,7 @@ import java.util.Map;
 
 /**
  * Browser endpoints for secret-chat key exchange. No message content is ever
- * accepted here — ciphertext travels only over the WebSocket relay.
+ * accepted here — ciphertext travels only over the signaling relay.
  */
 @RestController
 @RequiredArgsConstructor

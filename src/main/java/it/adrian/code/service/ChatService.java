@@ -32,7 +32,7 @@ public class ChatService {
     private final SocialService social;
     private final RestrictionService restrictions;
     private final org.springframework.beans.factory.ObjectProvider<PrivacyService> privacyProvider;
-    private final org.springframework.beans.factory.ObjectProvider<it.adrian.code.ws.RealtimeNotifier> notifierProvider;
+    private final org.springframework.beans.factory.ObjectProvider<it.adrian.code.signaling.RealtimeNotifier> notifierProvider;
     private final ObjectMapper mapper = new ObjectMapper();
 
     private static String enforceLimit(String body, String fieldName) {
@@ -64,7 +64,7 @@ public class ChatService {
         if (!allowed) return Optional.empty();
         String content = enforceLimit(body, "message");
         String messageId = messages.insertMessage(fromId, toId, content, TimeUtil.nowFormatted());
-        it.adrian.code.ws.RealtimeNotifier notifier = notifierProvider.getIfAvailable();
+        it.adrian.code.signaling.RealtimeNotifier notifier = notifierProvider.getIfAvailable();
         if (notifier != null) {
             notifier.notifyNewMessage(toId, fromId, messageId, content);
         }

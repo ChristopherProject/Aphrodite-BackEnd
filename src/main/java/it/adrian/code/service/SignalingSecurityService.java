@@ -6,7 +6,7 @@ import it.adrian.code.config.AphroditeProperties;
 import it.adrian.code.repository.CallRepository;
 import it.adrian.code.repository.WsSecretReplayRepository;
 import it.adrian.code.web.exception.ApiException;
-import it.adrian.code.ws.CallSignalingHandler;
+import it.adrian.code.signaling.SignalingTypes;
 import lombok.RequiredArgsConstructor;
 import org.bson.Document;
 import org.springframework.stereotype.Service;
@@ -14,9 +14,8 @@ import org.springframework.stereotype.Service;
 import java.util.Set;
 
 /**
- * WebSocket frame authentication, rate limiting, call-state gates, and
- * secret-message replay protection. Keeps {@link CallSignalingHandler}
- * focused on relay logic.
+ * Signed envelope authentication, rate limiting, call-state gates, and
+ * secret-message replay protection for the SSE/HTTP signaling relay.
  */
 @Service
 @RequiredArgsConstructor
@@ -85,7 +84,7 @@ public class SignalingSecurityService {
      * @return true when the envelope may be relayed for its type.
      */
     public boolean authorizeRelay(String fromId, String toId, String type, JsonNode envelope) {
-        if (CallSignalingHandler.TYPE_SECRET_MESSAGE.equals(type)) {
+        if (SignalingTypes.SECRET_MESSAGE.equals(type)) {
             return authorizeSecretRelay(fromId, toId, envelope);
         }
         if (CALL_TYPES.contains(type)) {

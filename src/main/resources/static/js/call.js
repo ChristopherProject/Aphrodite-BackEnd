@@ -1,12 +1,10 @@
-// call.js — WebRTC peer-to-peer audio/video for the chat UI.
-// Connects to /ws/signaling with the JWT cookie, exchanges offer/answer/ICE
-// with the remote peer, and renders local + remote streams in an overlay.
+// call.js — WebRTC peer-to-peer audio/video + SSE/HTTP signaling (no WebSocket).
 (function () {
     if (!window.APHRODITE || !window.APHRODITE.meId) return;
 
     const ICE_SERVERS = [{ urls: 'stun:stun.l.google.com:19302' }];
 
-    let ws = null;
+    let eventSource = null;
     let pc = null;
     let localStream = null;
     let activeCallId = null;
@@ -30,33 +28,41 @@
     rejectBtn.addEventListener('click', rejectIncomingCall);
     hangupBtn.addEventListener('click', hangup);
 
-    // ---- Signaling ----
+    // ---- Signaling (SSE in, signed HTTP POST out) ----
 
     function connectSignaling() {
-        const proto = location.protocol === 'https:' ? 'wss:' : 'ws:';
-        ws = new WebSocket(`${proto}//${location.host}/ws/signaling`);
-        ws.addEventListener('open', async () => {
-            console.log('signaling: connected');
+        if (eventSource) {
+            try { eventSource.close(); } catch (_) {}
+        }
+        eventSource = new EventSource('/web/events');
+        eventSource.addEventListener('signal', e => {
+            try { handleSignalingMessage(JSON.parse(e.data)); } catch (err) { console.warn('bad signal', err); }
+        });
+        eventSource.onopen = async () => {
+            console.log('signaling: SSE connected');
             try {
-                if (global.AphroditeRequestAuth && !AphroditeRequestAuth.hasChain()) {
+                if (window.AphroditeRequestAuth && !AphroditeRequestAuth.hasChain()) {
                     await AphroditeRequestAuth.ensureChain();
                 }
-            } catch (e) {
-                console.warn('signaling: chain bootstrap failed', e);
+            } catch (err) {
+                console.warn('signaling: chain bootstrap failed', err);
             }
-        });
-        ws.addEventListener('close', () => {
-            console.log('signaling: disconnected, reconnecting in 3s');
+        };
+        eventSource.onerror = () => {
+            console.log('signaling: SSE disconnected, reconnecting in 3s');
+            try { eventSource.close(); } catch (_) {}
+            eventSource = null;
             setTimeout(connectSignaling, 3000);
-        });
-        ws.addEventListener('message', e => handleSignalingMessage(JSON.parse(e.data)));
+        };
     }
 
     async function handleSignalingMessage(msg) {
+        if (msg.type === 'connected') return;
         switch (msg.type) {
+            case 'signal-error':
             case 'ws-error':
                 console.warn('signaling auth error:', msg.reason);
-                if (global.AphroditeRequestAuth) {
+                if (window.AphroditeRequestAuth) {
                     try { await AphroditeRequestAuth.rotateChainViaWebRefresh(); } catch (_) {}
                 }
                 break;
@@ -90,17 +96,30 @@
     }
 
     async function send(payload) {
-        if (!ws || ws.readyState !== WebSocket.OPEN) return false;
         try {
             let frame = payload;
-            if (global.AphroditeRequestAuth && AphroditeRequestAuth.hasChain()) {
-                frame = await AphroditeRequestAuth.signWsFrame(payload);
-            } else if (global.AphroditeRequestAuth) {
-                await AphroditeRequestAuth.ensureChain();
-                frame = await AphroditeRequestAuth.signWsFrame(payload);
+            if (window.AphroditeRequestAuth) {
+                if (!AphroditeRequestAuth.hasChain()) await AphroditeRequestAuth.ensureChain();
+                frame = await AphroditeRequestAuth.signSignalingEnvelope(payload);
             }
-            ws.send(JSON.stringify(frame));
-            return true;
+            const res = await fetch('/web/signaling/send', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify(frame)
+            });
+            const json = await res.json();
+            if (!json.ok) {
+                console.warn('signaling send rejected:', json.error);
+                if (window.AphroditeRequestAuth) {
+                    try { await AphroditeRequestAuth.rotateChainViaWebRefresh(); } catch (_) {}
+                }
+                return false;
+            }
+            if (!json.delivered && json.event) {
+                await handleSignalingMessage(json.event);
+                return false;
+            }
+            return !!json.delivered;
         } catch (e) {
             console.warn('signaling send failed', e);
             return false;

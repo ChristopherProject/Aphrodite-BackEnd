@@ -16,7 +16,7 @@ import java.util.Map;
 
 /**
  * Browser-facing call lifecycle endpoints. Bridges the JS WebRTC client to the
- * persistent call state — the actual media flows over the {@code /ws/signaling}
+ * persistent call state — WebRTC media flows over SSE/HTTP signaling
  * peer-to-peer channel once both peers are connected.
  */
 @Controller

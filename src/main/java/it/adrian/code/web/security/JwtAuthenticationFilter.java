@@ -56,7 +56,7 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
 
     private static final Set<String> PUBLIC_PREFIXES = Set.of(
             "/static/", "/css/", "/js/", "/images/", "/favicon",
-            "/ws/", "/web/i18n/"
+            "/web/i18n/"
     );
 
     private final JwtService jwtService;

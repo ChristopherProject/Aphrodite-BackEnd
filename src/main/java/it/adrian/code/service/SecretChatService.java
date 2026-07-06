@@ -14,7 +14,7 @@ import java.util.Optional;
 
 /**
  * Secret (E2E) chat: the server stores only public keys and relays opaque
- * ciphertext envelopes over WebSocket. Message bodies are never written to
+ * ciphertext envelopes over SSE/HTTP relay. Message bodies are never written to
  * MongoDB — history lives exclusively in the client's IndexedDB.
  */
 @Service

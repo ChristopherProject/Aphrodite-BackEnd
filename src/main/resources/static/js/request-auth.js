@@ -1,4 +1,4 @@
-// request-auth.js — chain ratchet for /api/* and signed WebSocket frames.
+// request-auth.js — chain ratchet for /api/* and signed signaling envelopes (SSE/HTTP).
 // Root chain keys rotate on JWT refresh, every 15m, and after 500 requests.
 (function (global) {
     'use strict';
@@ -170,8 +170,8 @@
         return headers;
     }
 
-    /** Signs a WebSocket envelope with the independent WS ratchet counter. */
-    async function signWsFrame(payload) {
+    /** Signs a signaling envelope with the independent WS ratchet counter (SSE/HTTP transport). */
+    async function signSignalingEnvelope(payload) {
         if (!state) throw new Error('chain not bootstrapped');
         const body = JSON.stringify(payload);
         const type = payload.type;
@@ -259,7 +259,8 @@
         setRefreshToken,
         clearChain,
         signedFetch,
-        signWsFrame,
+        signSignalingEnvelope,
+        signWsFrame: signSignalingEnvelope,
         ensureChain,
         rotateChainViaRefresh,
         rotateChainViaWebRefresh,

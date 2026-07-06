@@ -17,7 +17,7 @@ import java.util.Map;
 
 /**
  * REST surface for the call lifecycle. The actual WebRTC media is brokered
- * by the {@code /ws/signaling} WebSocket; this controller only manages the
+ * by SSE/HTTP signaling; this controller only manages the
  * persistent call state.
  */
 @RestController
