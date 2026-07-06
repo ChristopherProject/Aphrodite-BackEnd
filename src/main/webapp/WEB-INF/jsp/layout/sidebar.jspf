@@ -2,44 +2,41 @@
 <%@ taglib prefix="c" uri="jakarta.tags.core" %>
 <aside class="sidebar">
     <div class="sidebar-header">
-        <div class="brand-wrap">
-            <span class="brand"><spring:message code="ui.title.app"/></span>
-            <span class="security-badge" title="E2E · Chain Ratchet · SSE">🛡 Secure</span>
-        </div>
+        <span class="brand"><spring:message code="ui.title.app"/></span>
         <button type="button" class="logout-btn" data-logout title="<spring:message code='ui.menu.logout'/>">⏻</button>
     </div>
     <nav class="sidebar-nav">
         <a href="/chat" class="nav-link">
-            <c:choose><c:when test="${not empty icons['chat']}"><img src="${icons['chat']}" class="nav-icon"></c:when><c:otherwise>💬</c:otherwise></c:choose>
+            <c:choose><c:when test="${not empty icons['chat']}"><img src="${icons['chat']}" class="nav-icon" alt=""></c:when><c:otherwise>💬</c:otherwise></c:choose>
             <spring:message code="ui.menu.chat"/>
         </a>
         <a href="/feed" class="nav-link">
-            <c:choose><c:when test="${not empty icons['feed']}"><img src="${icons['feed']}" class="nav-icon"></c:when><c:otherwise>📰</c:otherwise></c:choose>
+            <c:choose><c:when test="${not empty icons['feed']}"><img src="${icons['feed']}" class="nav-icon" alt=""></c:when><c:otherwise>📰</c:otherwise></c:choose>
             <spring:message code="ui.menu.feed"/>
         </a>
         <a href="/groups" class="nav-link">
-            <c:choose><c:when test="${not empty icons['groups']}"><img src="${icons['groups']}" class="nav-icon"></c:when><c:otherwise>👥</c:otherwise></c:choose>
+            <c:choose><c:when test="${not empty icons['groups']}"><img src="${icons['groups']}" class="nav-icon" alt=""></c:when><c:otherwise>👥</c:otherwise></c:choose>
             <spring:message code="ui.menu.groups"/>
         </a>
         <a href="/channels" class="nav-link">
-            <c:choose><c:when test="${not empty icons['channels']}"><img src="${icons['channels']}" class="nav-icon"></c:when><c:otherwise>📢</c:otherwise></c:choose>
+            <c:choose><c:when test="${not empty icons['channels']}"><img src="${icons['channels']}" class="nav-icon" alt=""></c:when><c:otherwise>📢</c:otherwise></c:choose>
             <spring:message code="ui.menu.channels"/>
         </a>
         <a href="/profile" class="nav-link">
-            <c:choose><c:when test="${not empty icons['profile']}"><img src="${icons['profile']}" class="nav-icon"></c:when><c:otherwise>👤</c:otherwise></c:choose>
+            <c:choose><c:when test="${not empty icons['profile']}"><img src="${icons['profile']}" class="nav-icon" alt=""></c:when><c:otherwise>👤</c:otherwise></c:choose>
             <spring:message code="ui.menu.profile"/>
         </a>
         <a href="/enemies" class="nav-link">
-            <c:choose><c:when test="${not empty icons['blocked']}"><img src="${icons['blocked']}" class="nav-icon"></c:when><c:otherwise>🚫</c:otherwise></c:choose>
+            <c:choose><c:when test="${not empty icons['blocked']}"><img src="${icons['blocked']}" class="nav-icon" alt=""></c:when><c:otherwise>🚫</c:otherwise></c:choose>
             <spring:message code="ui.menu.blocked"/>
         </a>
         <a href="/settings" class="nav-link">
-            <c:choose><c:when test="${not empty icons['settings']}"><img src="${icons['settings']}" class="nav-icon"></c:when><c:otherwise>⚙</c:otherwise></c:choose>
+            <c:choose><c:when test="${not empty icons['settings']}"><img src="${icons['settings']}" class="nav-icon" alt=""></c:when><c:otherwise>⚙</c:otherwise></c:choose>
             <spring:message code="ui.menu.settings"/>
         </a>
         <c:if test="${currentUser != null && currentUser.role() == 'admin'}">
             <a href="/admin" class="nav-link">
-                <c:choose><c:when test="${not empty icons['admin']}"><img src="${icons['admin']}" class="nav-icon"></c:when><c:otherwise>🛡</c:otherwise></c:choose>
+                <c:choose><c:when test="${not empty icons['admin']}"><img src="${icons['admin']}" class="nav-icon" alt=""></c:when><c:otherwise>🛡</c:otherwise></c:choose>
                 <spring:message code="ui.menu.admin"/>
             </a>
             <a href="/admin/assets" class="nav-link">🎨 <spring:message code="ui.admin.assets.title"/></a>
@@ -47,9 +44,9 @@
     </nav>
     <div class="sidebar-footer">
         <select class="lang-select" onchange="window.location='?lang='+this.value">
-            <option value="it">🇮🇹</option>
-            <option value="en">🇬🇧</option>
-            <option value="ru">🇷🇺</option>
+            <option value="it">🇮🇹 Italiano</option>
+            <option value="en">🇬🇧 English</option>
+            <option value="ru">🇷🇺 Русский</option>
         </select>
     </div>
 </aside>

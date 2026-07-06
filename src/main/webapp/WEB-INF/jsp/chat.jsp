@@ -3,10 +3,7 @@
 <%@ include file="layout/sidebar.jspf" %>
 <main class="layout-main">
     <section class="chat-list" id="chatList">
-        <header class="panel-header panel-header--search">
-            <span><spring:message code="ui.menu.chat"/></span>
-            <input type="search" class="search-input" placeholder="Cerca contatti…" aria-label="Search contacts">
-        </header>
+        <header class="panel-header"><spring:message code="ui.menu.chat"/></header>
         <ul class="contact-list">
             <c:forEach var="friend" items="${friends}">
                 <li class="contact" data-user-id="${friend.user_id}" data-username="${friend.username}">
