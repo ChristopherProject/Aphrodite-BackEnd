@@ -13,9 +13,10 @@ on this branch is current and getting iterated on.
 ## Stack
 
 - **Runtime**: Spring Boot 3.2.12, Java 17, WAR (embedded Tomcat + Jasper)
-- **Persistence**: MongoDB
+- **Persistence**: MongoDB 4.4+ (computed projections for feed and comment pages)
 - **Media**: Cloudflare R2 (S3-compatible)
-- **Realtime**: HTTP POST and SSE for WebRTC offer/answer/ICE relay
+- **Realtime**: SSE updates for direct chats, HTTP POST and SSE for WebRTC signaling.
+  [Optional Redis Pub/Sub](BACKEND.md#direct-chat-across-instances) distributes direct chat updates across instances.
 - **Auth**: custom JWT + rotating refresh tokens with reuse detection,
   opt-in 2FA (email/SMS), QR passwordless login, BCrypt password storage
   (legacy SHA-256 verified and lazily migrated)
@@ -34,7 +35,10 @@ mvn clean verify
 java -jar target/aphrodite-backend-2.0.0.war
 ```
 
-Prereqs: JDK 17, Maven 3.9+, a reachable MongoDB, Cloudflare R2 credentials,
+Run the browser logic tests with Node.js 20+ using `node --test src/test/js/*.test.js`.
+They use simulated HTTP responses and DOM elements and need no npm packages.
+
+Prereqs: JDK 17, Maven 3.9+, a reachable MongoDB 4.4+, Cloudflare R2 credentials,
 SMTP for OTP delivery (and optionally Twilio for SMS). Full env-var list in
 [BACKEND.md → Configuration](BACKEND.md#configuration-applicationyml--env-override).
 

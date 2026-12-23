@@ -49,7 +49,8 @@ src/main/resources/static/
     ├── login.js                        # password + 2FA flow
     ├── register.js                     # OTP-gated 2-step signup
     ├── qr-login.js                     # QR passwordless polling
-    ├── chat.js                         # chat polling, send, edit, forward, voice, stickers, music card, toast push
+    ├── chat.js                         # composer, edits, forwards, voice, stickers and notifications
+    ├── chat-history.js                 # direct chat paging and incremental updates
     ├── call.js                         # WebRTC client + SSE/HTTP signaling + new-message dispatcher
     ├── feed.js                         # IntersectionObserver lazy load, like, comment, repost
     ├── profile.js                      # bio + photo upload, friend / enemy buttons
@@ -118,10 +119,20 @@ With 2FA on:
 
 ## Chat (`chat.js`)
 
-Single most complex module — handles polling, send, edit, delete, forward, stickers, voice notes, music cards, and toast notifications.
+Each peer and chat mode has a separate in-memory draft. The composer clears
+only after confirmed success and only when its text still matches the submitted draft.
 
-### Conversation polling
-On contact click → `setInterval(loadMessages, 3000)` against `GET /web/chat/{peerId}/messages`. Renders into `#messages` via `renderMessages(list)`.
+### Direct chat history
+
+Opening a chat loads the latest 50 messages via `GET /web/chat/{peerId}/history`.
+The older messages button requests the preceding page using `before` and
+`beforeId`, keeping the previous first bubble anchored. SSE notifications
+trigger a single-message read. Unchanged bubbles keep their DOM nodes and
+readers scrolled up stay in place. Switching conversations aborts old reads.
+
+The client reconciles loaded pages after reconnection or when the tab becomes
+visible. When SSE is unavailable it retries every 15 seconds while visible.
+Secret chat history continues to come from IndexedDB.
 
 ### Message rendering (`renderBody(raw)`)
 Routing logic for the message body:
@@ -141,7 +152,7 @@ Bootstrap fetches `GET /web/stickers` once and caches the catalog. Composer has 
 1. `getUserMedia({audio:true})`
 2. `new MediaRecorder(stream, { mimeType: 'audio/webm;codecs=opus' })` (fallback `audio/mp4`)
 3. On stop → blob assembled, posted to `POST /web/chat/{peerId}/voice` as multipart `audio`
-4. `loadMessages()` re-renders the conversation; the new URL ends in `.webm` so `renderBody` shows it as a voice bubble
+4. The sender and recipient receive an update for the voice bubble via SSE.
 
 ### Music cards (Telegram-style)
 For uploaded `.mp3` / `.m4a` files (e.g. via `/api/sendAudio`) `renderMusicCard(url)` produces:
@@ -162,7 +173,7 @@ Delegated handlers on `#messages` wire:
 
 ### Telegram-style new-message toast
 `call.js` opens `/web/events` and dispatches `aphrodite-new-message` CustomEvents. `chat.js` subscribes:
-- If the message is from the **active peer** → just `loadMessages()`
+- For the active peer, fetch only the indicated message and update its bubble.
 - Otherwise → bumps unread badge on the contact, slides in a `.toast` (top-right, 5s), beeps via `AudioContext`, and triggers a native `Notification` if the user granted permission
 
 ### Other actions
@@ -210,7 +221,7 @@ Cursor-based infinite scroll:
 - Header: avatar + author username + `created_at` formatted via `Date.toLocaleString()`
 - Body: text, then media (inline `<img>` or `<video controls>`)
 - Repost banner (when `post.reposted_from`): `🔁 <author> ${ui.label.reposted}` + the original embedded
-- Actions: ♥ like (toggles `.liked`, optimistic counter), 💬 comment (prompt), 🔁 repost
+- Like counters change on confirmation. The comment button opens an inline thread with an older-comments button and a reply form. Failed submissions retain the draft.
 
 ### Compose
 `<dialog id="composeDialog">` with textarea + file picker (image/video). Submit → `POST /web/feed/post` (multipart) → on success the feed is **wiped and reloaded from the top**.

@@ -43,6 +43,7 @@
         });
         eventSource.onopen = async () => {
             console.log('signaling: SSE connected');
+            document.dispatchEvent(new Event('aphrodite-connected'));
             try {
                 if (window.AphroditeRequestAuth && !AphroditeRequestAuth.hasChain()) {
                     await AphroditeRequestAuth.ensureChain();
@@ -53,6 +54,7 @@
         };
         eventSource.onerror = () => {
             console.log('signaling: SSE disconnected, reconnecting in 3s');
+            document.dispatchEvent(new Event('aphrodite-disconnected'));
             try { eventSource.close(); } catch (_) {}
             eventSource = null;
             setTimeout(connectSignaling, 3000);
@@ -85,6 +87,9 @@
                 if (msg.secret) {
                     document.dispatchEvent(new CustomEvent('aphrodite-secret-unreachable', { detail: msg }));
                 }
+                break;
+            case 'message-changed':
+                document.dispatchEvent(new CustomEvent('aphrodite-message-changed', { detail: msg }));
                 break;
             case 'new-message':
                 document.dispatchEvent(new CustomEvent('aphrodite-new-message', { detail: msg }));

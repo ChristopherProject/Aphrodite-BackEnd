@@ -21,7 +21,9 @@
         <header class="panel-header" id="chatHeader">
             <span class="muted"><spring:message code="ui.label.no_chat_selected"/></span>
         </header>
+        <button id="olderMessages" type="button" class="link" hidden><spring:message code="ui.chat.older"/></button>
         <div class="messages" id="messages"></div>
+        <div id="chatStatus" role="status" hidden></div>
         <footer class="composer" id="composer" hidden style="position:relative;">
             <button id="stickerBtn" type="button" class="link" title="Stickers">😀</button>
             <input type="text" id="messageInput" placeholder="<spring:message code='ui.label.compose_placeholder'/>" autocomplete="off">
@@ -39,6 +41,7 @@
 <script src="/js/secret-chat-backup.js"></script>
 <script src="/js/secret-chat.js"></script>
 <script src="/js/i18n.js"></script>
+<script src="/js/chat-history.js"></script>
 <script src="/js/chat.js"></script>
 <script src="/js/call.js"></script>
 </body>
