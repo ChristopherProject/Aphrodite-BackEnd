@@ -1,0 +1,134 @@
+# Local development only. Only loopback ports are published.
+services:
+  mongo:
+    image: mongo:7.0.16
+    volumes:
+      - mongo-data:/data/db
+    healthcheck:
+      test: ["CMD", "mongosh", "--quiet", "--eval", "quit(db.adminCommand({ping: 1}).ok === 1 ? 0 : 1)"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+
+  redis:
+    image: redis:7.4.2-alpine
+    command: ["redis-server", "--save", "", "--appendonly", "no"]
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  s3:
+    image: adobe/s3mock:5.2.3
+    environment:
+      COM_ADOBE_TESTING_S3MOCK_STORE_INITIAL_BUCKETS: aphrodite-media
+      COM_ADOBE_TESTING_S3MOCK_STORE_ROOT: /s3mockroot
+      COM_ADOBE_TESTING_S3MOCK_STORE_RETAIN_FILES_ON_EXIT: "true"
+    volumes:
+      - s3-data:/s3mockroot
+
+  mailpit:
+    image: axllent/mailpit:v1.27.4
+    ports:
+      - "127.0.0.1:8025:8025"
+
+  app:
+    build: .
+    depends_on:
+      mongo:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      mailpit:
+        condition: service_started
+      s3:
+        condition: service_started
+    stop_grace_period: 40s
+    environment:
+      APHRODITE_PORT: "8080"
+      MANAGEMENT_SERVER_ADDRESS: 0.0.0.0
+      MANAGEMENT_SERVER_PORT: "9091"
+      APHRODITE_OPENAPI_ENABLED: "true"
+      MONGO_URI: mongodb://mongo:27017
+      MONGO_DATABASE: aphrodite
+      SPRING_DATA_REDIS_HOST: redis
+      APHRODITE_CHAT_REDIS_ENABLED: "true"
+      APHRODITE_CALLS_REDIS_ENABLED: "true"
+      R2_ENDPOINT: http://s3:9090
+      R2_ACCESS_KEY_ID: local-s3mock
+      R2_SECRET_ACCESS_KEY: local-placeholder-only
+      R2_BUCKET_NAME: aphrodite-media
+      R2_PUBLIC_DOMAIN: http://127.0.0.1:8080/media/
+      SMTP_HOST: mailpit
+      SMTP_PORT: "1025"
+      SMTP_EMAIL: aphrodite@example.test
+      SPRING_MAIL_PROPERTIES_MAIL_SMTP_AUTH: "false"
+      SPRING_MAIL_PROPERTIES_MAIL_SMTP_STARTTLS_ENABLE: "false"
+      SMS_PROVIDER: noop
+    volumes:
+      - local-config:/app/local
+    # Keep the generated development key across container replacements with the data it protects.
+    entrypoint:
+      - /bin/sh
+      - -ec
+      - |
+        umask 077
+        if [ ! -s /app/local/key ]; then
+          od -An -N16 -tx1 /dev/urandom | tr -d '[:space:]' > /app/local/key.tmp
+          mv /app/local/key.tmp /app/local/key
+        fi
+        export APHRODITE_JWT_SECRET="$$(cat /app/local/key)"
+        test "$${#APHRODITE_JWT_SECRET}" -eq 32
+        exec java -jar /app/aphrodite.war
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "--max-time", "4", "http://127.0.0.1:9091/internal/health"]
+      interval: 5s
+      timeout: 5s
+      start_period: 30s
+      retries: 20
+
+  web:
+    image: nginx:1.28.0-alpine
+    depends_on:
+      app:
+        condition: service_healthy
+    volumes:
+      - ./ops/nginx.conf:/etc/nginx/nginx.conf:ro
+    ports:
+      - "127.0.0.1:8080:8080"
+
+  prometheus:
+    image: prom/prometheus:v2.55.1
+    volumes:
+      - ./ops/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+    ports:
+      - "127.0.0.1:9090:9090"
+
+  grafana:
+    image: grafana/grafana:11.6.1
+    depends_on:
+      - prometheus
+    environment:
+      GF_AUTH_ANONYMOUS_ENABLED: "true"
+      GF_AUTH_ANONYMOUS_ORG_ROLE: Viewer
+      GF_AUTH_DISABLE_LOGIN_FORM: "true"
+      GF_AUTH_BASIC_ENABLED: "false"
+      GF_ANALYTICS_REPORTING_ENABLED: "false"
+      GF_DASHBOARDS_DEFAULT_HOME_DASHBOARD_PATH: /var/lib/grafana/dashboards/overview.json
+    entrypoint:
+      - /bin/sh
+      - -ec
+      - |
+        export GF_SECURITY_ADMIN_PASSWORD="$$(head -c 32 /dev/urandom | base64)"
+        exec /run.sh
+    volumes:
+      - ./ops/grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./ops/grafana/dashboards:/var/lib/grafana/dashboards:ro
+    ports:
+      - "127.0.0.1:3000:3000"
+
+volumes:
+  mongo-data:
+  local-config:
+  s3-data:
