@@ -945,3 +945,26 @@ dialog input, dialog textarea, dialog select {
     .toast-stack { left: var(--s-3); right: var(--s-3); max-width: none; }
     .auth-card { padding: var(--s-5); }
 }
+
+/* Keep the end marker and the cards in the same scrolling feed. */
+.feed > #feed { display: contents; }
+.feed .post-card { flex-shrink: 0; min-width: 0; overflow-wrap: anywhere; }
+.post-comments { margin-top: var(--s-3); font-size: var(--fs-sm); }
+.post-comments form { display: flex; gap: var(--s-2); }
+.post-comments input {
+    flex: 1;
+    min-width: 0;
+    padding: var(--s-2) var(--s-3);
+    border: 1px solid var(--border);
+    border-radius: var(--r-md);
+    background: var(--surface-2);
+}
+.post-comments ol { margin: 0; padding: 0; list-style: none; }
+.post-comments li, .post-comments .link, .post-comments [role="status"]:not(:empty) { margin-top: var(--s-3); }
+.post-comments time { margin-left: var(--s-2); font-size: var(--fs-xs); }
+.post-comments p { margin: var(--s-1) 0 0; white-space: pre-wrap; line-height: 1.5; }
+
+.chat-pane { min-height: 0; }
+#olderMessages { padding: var(--s-2); }
+#chatStatus { padding: var(--s-2) var(--s-4); color: var(--danger); font-size: var(--fs-sm); }
+#composer[hidden] { display: none; }

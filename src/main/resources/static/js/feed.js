@@ -1,46 +1,60 @@
 // feed.js — Instagram/Twitter-style timeline with cursor-based lazy loading.
 (function () {
     const feed = document.getElementById('feed');
+    const viewport = document.getElementById('feedViewport');
     const sentinel = document.getElementById('feedSentinel');
+    const commentThread = document.getElementById('commentThread');
     const composeBtn = document.getElementById('composeBtn');
     const composeDialog = document.getElementById('composeDialog');
     const composeForm = document.getElementById('composeForm');
     const composeCancel = document.getElementById('composeCancel');
 
     let cursor = null;
-    let exhausted = false;
-    let loading = false;
+    let activePage;
 
-    const observer = new IntersectionObserver(async entries => {
-        for (const e of entries) {
-            if (e.isIntersecting && !exhausted && !loading) {
-                await loadPage();
-            }
-        }
-    }, { rootMargin: '120px' });
+    const observer = new IntersectionObserver(entries => {
+        if (entries.some(e => e.isIntersecting)) loadPage();
+    }, { root: viewport, rootMargin: '120px' });
     observer.observe(sentinel);
 
+    function reloadFeed() {
+        activePage?.abort();
+        activePage = null;
+        cursor = null;
+        feed.replaceChildren();
+        viewport.scrollTop = 0;
+        loadPage();
+    }
+
     async function loadPage() {
-        loading = true;
-        const url = cursor ? `/web/feed/page?${cursor}` : '/web/feed/page';
-        const res = await fetch(url);
-        if (!res.ok) { loading = false; return; }
-        const data = await res.json();
-        if (!data.items || data.items.length === 0) {
-            if (feed.children.length === 0) feed.innerHTML = `<div class="muted">${window.t('ui.feed.empty')}</div>`;
-            sentinel.textContent = window.t('ui.feed.end');
-            exhausted = true;
-        } else {
+        if (activePage) return;
+        observer.unobserve(sentinel);
+        const request = activePage = new AbortController();
+        sentinel.textContent = window.t('ui.feed.loading');
+        try {
+            const url = cursor ? `/web/feed/page?${cursor}` : '/web/feed/page';
+            const res = await fetch(url, { signal: request.signal });
+            if (!res.ok) throw new Error();
+            const data = await res.json();
+            if (request.signal.aborted) return;
             for (const post of data.items) feed.appendChild(renderCard(post));
-            if (data.nextCursor == null) {
-                sentinel.textContent = window.t('ui.feed.end');
-                exhausted = true;
+            if (!data.items.length || data.nextCursor == null) {
+                sentinel.textContent = window.t(feed.children.length ? 'ui.feed.end' : 'ui.feed.empty');
             } else {
                 cursor = new URLSearchParams({ cursor: data.nextCursor });
                 if (data.nextCursorId != null) cursor.set('cursorId', data.nextCursorId);
+                observer.observe(sentinel);
             }
+        } catch (error) {
+            if (request.signal.aborted) return;
+            const retry = document.createElement('button');
+            retry.className = 'link';
+            retry.textContent = window.t('ui.feed.retry');
+            retry.addEventListener('click', loadPage);
+            sentinel.replaceChildren(window.t('ui.error.generic'), ' ', retry);
+        } finally {
+            if (activePage === request) activePage = null;
         }
-        loading = false;
     }
 
     function renderCard(post) {
@@ -66,11 +80,85 @@
             ${mediaHtml}
             <div class="post-actions">
                 <button data-action="like" class="${post.liked_by_me ? 'liked' : ''}">♥ <span data-like-count>${post.like_count}</span></button>
-                <button data-action="comment">💬 <span data-comment-count>${post.comment_count}</span></button>
+                <button data-action="comment" aria-expanded="false" title="${window.t('ui.feed.comments')}">💬 <span data-comment-count>${post.comment_count}</span></button>
                 <button data-action="repost" title="${window.t('ui.action.repost')}">🔁</button>
             </div>
         `;
         return card;
+    }
+
+    function renderComment(comment) {
+        const row = document.createElement('li');
+        const author = document.createElement('strong');
+        author.textContent = comment.author_username || comment.author_id;
+        const date = document.createElement('time');
+        date.className = 'muted';
+        date.textContent = formatTs(comment.created_at);
+        const body = document.createElement('p');
+        body.textContent = comment.content;
+        row.append(author, date, body);
+        return row;
+    }
+
+    function toggleComments(card, button) {
+        const panel = card.querySelector('.post-comments');
+        if (panel) {
+            panel.hidden = !panel.hidden;
+            button.setAttribute('aria-expanded', String(!panel.hidden));
+            return;
+        }
+        card.append(commentThread.content.cloneNode(true));
+        button.setAttribute('aria-expanded', 'true');
+        const thread = card.querySelector('.post-comments');
+        const form = thread.querySelector('form');
+        const counter = button.querySelector('[data-comment-count]');
+        const list = thread.querySelector('ol');
+        const status = thread.querySelector('[role="status"]');
+        const more = thread.querySelector('.link');
+        const input = form.elements.text;
+        const send = form.querySelector('button');
+        const url = `/web/feed/${encodeURIComponent(card.dataset.postId)}`;
+        let before = null;
+
+        async function update(text) {
+            if (send.disabled) return;
+            more.disabled = send.disabled = true;
+            input.readOnly = Boolean(text);
+            status.textContent = window.t('ui.feed.loading');
+            try {
+                if (text) {
+                    const posted = await fetch(url + '/comment', { method: 'POST', body: new URLSearchParams({ text }) });
+                    if (!posted.ok || !(await posted.json()).comment_id) throw new Error();
+                    input.value = '';
+                    counter.textContent = Number(counter.textContent) + 1;
+                    before = null;
+                }
+                const res = await fetch(url + '/comments' + (before == null ? '' : `?before=${before}`));
+                if (!res.ok) throw new Error();
+                const data = await res.json();
+                if (before == null) list.replaceChildren();
+                list.append(...data.items.map(renderComment));
+                counter.textContent = data.total;
+                before = data.nextBefore;
+                more.hidden = before == null;
+                more.textContent = window.t('ui.feed.older_comments');
+                status.textContent = data.total ? '' : window.t('ui.feed.no_comments');
+            } catch {
+                status.textContent = window.t('ui.error.generic');
+                if (!input.readOnly || !input.value) {
+                    more.hidden = false;
+                    more.textContent = window.t('ui.feed.retry');
+                }
+            } finally {
+                input.readOnly = more.disabled = send.disabled = false;
+            }
+        }
+        form.addEventListener('submit', event => {
+            event.preventDefault();
+            if (input.value.trim()) update(input.value.trim());
+        });
+        more.addEventListener('click', () => update());
+        update();
     }
 
     feed.addEventListener('click', async e => {
@@ -93,23 +181,10 @@
                 btn.disabled = false;
             }
         } else if (btn.dataset.action === 'comment') {
-            const text = prompt(window.t('ui.action.comment'));
-            if (text) {
-                const fd = new URLSearchParams({ text });
-                const res = await fetch(`/web/feed/${postId}/comment`, { method: 'POST', body: fd });
-                if (res.ok && (await res.json()).comment_id) {
-                    const counter = btn.querySelector('[data-comment-count]');
-                    counter.textContent = Number(counter.textContent) + 1;
-                }
-            }
+            toggleComments(card, btn);
         } else if (btn.dataset.action === 'repost') {
             const res = await fetch(`/web/feed/${postId}/repost`, { method: 'POST' });
-            if (res.ok && (await res.json()).ok) {
-                feed.innerHTML = '';
-                cursor = null;
-                exhausted = false;
-                loadPage();
-            }
+            if (res.ok && (await res.json()).ok) reloadFeed();
         }
     });
 
@@ -122,10 +197,7 @@
         if (res.ok) {
             composeForm.reset();
             composeDialog.close();
-            feed.innerHTML = '';
-            cursor = null;
-            exhausted = false;
-            loadPage();
+            reloadFeed();
         }
     });
 

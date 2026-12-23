@@ -111,7 +111,32 @@ public class PostRepository {
         return posts.find(filter)
                 .sort(Sorts.descending("created_at", "_id"))
                 .limit(limit)
+                .projection(new Document("author_id", 1).append("created_at", 1)
+                        .append("content", 1).append("media_url", 1).append("media_type", 1)
+                        .append("reposted_from", 1).append("likes", 1)
+                        .append("comment_count", new Document("$size", commentsOrEmpty())))
                 .into(new ArrayList<>());
+    }
+
+    private static Document commentsOrEmpty() {
+        return new Document("$ifNull", List.of("$comments", List.of()));
+    }
+
+    public record CommentSlice(List<Document> items, int total) {}
+
+    /**
+     * Comments are appended in insertion order. Use the exclusive array position
+     * as the cursor so new comments cannot shift an older page. Return just
+     * the requested slice and its total in the same read.
+     */
+    public Optional<CommentSlice> comments(String postId, Integer before, int limit) {
+        Document comments = commentsOrEmpty();
+        Document prefix = before == null ? comments : new Document("$slice", List.of(comments, before));
+        Document latest = new Document("$slice", List.of(prefix, -limit));
+        Document projection = new Document("total", new Document("$size", comments))
+                .append("items", new Document("$reverseArray", latest));
+        return Optional.ofNullable(posts.find(Filters.eq("_id", postId)).projection(projection).first())
+                .map(row -> new CommentSlice(row.getList("items", Document.class), row.getInteger("total")));
     }
 
     /***

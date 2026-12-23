@@ -1,13 +1,17 @@
 package it.adrian.code.repository;
 
+import com.mongodb.MongoException;
 import com.mongodb.client.MongoCollection;
 import com.mongodb.client.MongoDatabase;
 import com.mongodb.client.model.Filters;
+import com.mongodb.client.model.Indexes;
+import com.mongodb.client.model.Sorts;
 import com.mongodb.client.model.Updates;
 import com.mongodb.client.result.DeleteResult;
 import it.adrian.code.service.MessageCryptoService;
 import it.adrian.code.util.IdGenerator;
 import it.adrian.code.util.TimeUtil;
+import lombok.extern.slf4j.Slf4j;
 import org.bson.Document;
 import org.bson.conversions.Bson;
 import org.springframework.beans.factory.ObjectProvider;
@@ -26,6 +30,7 @@ import java.util.Optional;
  * an {@code enc:} marker), decrypted transparently on read. Legacy plaintext
  * rows without the marker are returned as-is for backward compatibility.
  */
+@Slf4j
 @Repository
 public class MessageRepository {
 
@@ -38,6 +43,12 @@ public class MessageRepository {
         this.messages = database.getCollection(CollectionNames.MESSAGES);
         this.cryptoProvider = cryptoProvider;
         this.groups = groups;
+        try {
+            messages.createIndex(Indexes.compoundIndex(Indexes.ascending("from", "to", "group_id"),
+                    Indexes.descending("timestamp", "_id")));
+        } catch (MongoException e) {
+            log.warn("Could not ensure the direct chat history index", e);
+        }
     }
 
     /***
@@ -104,10 +115,38 @@ public class MessageRepository {
      * @return messages exchanged between the two users, or self-notes for A = B.
      */
     public List<Document> conversation(String userA, String userB) {
-        return directMessages(Filters.or(
-                Filters.and(Filters.eq("from", userA), Filters.eq("to", userB)),
-                Filters.and(Filters.eq("from", userB), Filters.eq("to", userA))
-        ));
+        return directMessages(pair(userA, userB));
+    }
+
+    private static Bson pair(String userA, String userB) {
+        return Filters.or(Filters.and(Filters.eq("from", userA), Filters.eq("to", userB)),
+                Filters.and(Filters.eq("from", userB), Filters.eq("to", userA)));
+    }
+
+    public Optional<Document> findDirectMessage(String userA, String userB, String messageId) {
+        return directMessages(Filters.and(Filters.eq("_id", messageId), pair(userA, userB)))
+                .stream().findFirst();
+    }
+
+    /** Newest first. Resolve ambiguous legacy recipients before Mongo applies the limit. */
+    public List<Document> directPage(String userA, String userB, String before, String beforeId, int limit) {
+        if (limit <= 0) throw new IllegalArgumentException("Expected a positive history limit");
+        Bson query = Filters.and(pair(userA, userB), Filters.eq("group_id", null));
+        List<String> ambiguous = new ArrayList<>(2);
+        if (groups.findById(userA).isPresent()) ambiguous.add(userA);
+        if (!userA.equals(userB) && groups.findById(userB).isPresent()) ambiguous.add(userB);
+        if (!ambiguous.isEmpty()) {
+            query = Filters.and(query, Filters.or(Filters.exists("group_id"), Filters.nin("to", ambiguous)));
+        }
+        if (before != null) {
+            query = Filters.and(query, Filters.or(Filters.lt("timestamp", before),
+                    Filters.and(Filters.eq("timestamp", before), Filters.lt("_id", beforeId))));
+        }
+        List<Document> out = new ArrayList<>();
+        for (Document row : messages.find(query).sort(Sorts.descending("timestamp", "_id")).limit(limit)) {
+            out.add(conversationEntry(row));
+        }
+        return out;
     }
 
     public Optional<Document> findDirectForParticipant(String messageId, String userId) {
@@ -158,7 +197,7 @@ public class MessageRepository {
                 Filters.eq("_id", messageId),
                 Updates.combine(
                         Updates.set("message", encryptIfPossible(newContent)),
-                        Updates.set("timestamp", TimeUtil.nowFormatted())
+                        Updates.set("edited_at", TimeUtil.nowFormatted())
                 )
         ).getMatchedCount() > 0;
     }

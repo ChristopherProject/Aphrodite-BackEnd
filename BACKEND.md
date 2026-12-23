@@ -292,6 +292,21 @@ Database: `aphrodite`. All collections.
 | GET | `/api/replyMessage?message_id=&content=` |
 | POST | `/api/forwardMessage?message_id=&chat_id=` |
 
+The web client uses two additional direct chat reads. Existing full-history
+routes remain available for older clients.
+
+- `GET /web/chat/{peerId}/history` returns `{items, hasMore}` with the latest
+  50 messages in chronological order. For an older page pass the first
+  item's `timestamp` and `_id` as `before` and `beforeId` together.
+  IDs are strings, so ties within one second use lexical ID order.
+  Edits preserve the timestamp and set `edited_at`.
+- `GET /web/chat/{peerId}/messages/{messageId}` returns a single direct
+  message or 404 when absent or outside this conversation.
+
+At startup the repository requests the index
+`{from: 1, to: 1, group_id: 1, timestamp: -1, _id: -1}` on `messages`.
+For large deployments provision it ahead of rollout.
+
 ### Media (raw binary body)
 | Method | Path | Content-Type |
 |---|---|---|
@@ -334,6 +349,7 @@ Database: `aphrodite`. All collections.
 | GET | `/api/feed/by/{authorId}?cursor=&cursorId=&limit=` |
 | POST | `/api/feed/{postId}/like` / DELETE same |
 | POST | `/api/feed/{postId}/comment?text=` |
+| GET | `/api/feed/{postId}/comments?before=&limit=` |
 | POST | `/api/feed/{postId}/repost` |
 | DELETE | `/api/feed/{postId}` |
 
@@ -343,6 +359,14 @@ ID string). Posts are ordered by descending creation time, then descending ID.
 Both fields are null on the last page. Legacy requests with only `cursor`
 continue to return posts strictly older than that second and can skip ties.
 The same contract applies to `/web/feed/page`.
+
+Feed pages load author names and pictures in one batch. MongoDB 4.4+ is
+required for computed projections that return counts and comment slices.
+The web and API comment routes (`/web/feed/{postId}/comments` and
+`/api/feed/{postId}/comments`) return `{items, total, nextBefore}`, newest
+first. Omit `before` initially, then use `nextBefore` until null. The cursor
+is an exclusive array position so new appends do not shift older pages.
+The default limit is 20, clamped to 1–50. Missing posts return 404.
 
 ### Groups & broadcast channels (one schema, two URLs)
 
@@ -419,9 +443,25 @@ The server stamps `from` server-side from the authenticated session — peers ca
 Server → client (push):
 - `incoming-offer` / `answer` / `ice-candidate` — peer-to-peer relay
 - `hangup` — the server notifies the other participant after rejection or termination
-- `new-message` `{from, message_id, preview}` — pushed by `RealtimeNotifier` from `ChatService.send`
+- `new-message` carries `from`, `to`, `message_id` and an optional local text preview for the recipient.
+- `message-changed` carries the same IDs for sender sync, edits, replies and deletions. Read the indicated message again and remove it on 404.
 
-`RealtimeNotifier.notifyNewMessage(toUserId, fromUserId, messageId, preview)` is called at the end of `ChatService.send` on every successful insert.
+Direct chat updates reach all registered tabs on an instance. Call signaling
+and secret chat still target one stream, preferring the most recent connection.
+
+### Direct chat across instances
+
+The default configuration needs no Redis server. To relay persisted direct
+chat notifications, set `APHRODITE_CHAT_REDIS_ENABLED=true` on all nodes and
+configure the same Redis service using Spring Boot's `SPRING_DATA_REDIS_*`
+settings. `APHRODITE_CHAT_REDIS_CHANNEL` defaults to
+`aphrodite:<Mongo database>:direct-chat`. Use a separate channel per deployment.
+
+Pub/Sub forwards IDs and event types only. Message bodies, previews, calls
+and secret chat frames stay off this channel. WebRTC and secret chat peers
+still need to reach the same instance. Delivery is best effort. A Redis
+outage or a full queue may drop remote events. The client reconciles its
+loaded window against MongoDB on SSE reconnection and when the tab regains visibility.
 
 ---
 

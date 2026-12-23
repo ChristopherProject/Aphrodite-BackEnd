@@ -87,6 +87,13 @@ public class FeedController {
         return ResponseEntity.ok(feed.page(caller.userId(), authorId, cursor, cursorId, limit));
     }
 
+    @GetMapping("/{postId}/comments")
+    public ResponseEntity<FeedService.CommentsPage> comments(@AuthUser AuthenticatedUser caller,
+            @PathVariable String postId, @RequestParam(required = false) Integer before,
+            @RequestParam(required = false) Integer limit) {
+        return ResponseEntity.ok(feed.comments(postId, before, limit));
+    }
+
     /***
      *
      * @param caller authenticated user

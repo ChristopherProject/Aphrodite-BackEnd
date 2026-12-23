@@ -1,4 +1,4 @@
-// chat.js — Telegram-style chat with polling, send, edit, delete, forward.
+// chat.js — Telegram-style chat with paginated history, send, edit, delete, forward.
 (function () {
     const chatList = document.getElementById('chatList');
     const chatHeader = document.getElementById('chatHeader');
@@ -9,7 +9,14 @@
 
     let activePeerId = null;
     let activePeerName = null;
-    let pollTimer = null;
+    const chatStatus = document.getElementById('chatStatus');
+    const older = document.getElementById('olderMessages');
+    const drafts = new Map();
+    const pending = new Set();
+    let direct = null;
+    let connected = false;
+    let fallback = null;
+    let secretRead = 0;
     let secretMode = false;
     let secretPrivateKey = null;
 
@@ -37,15 +44,14 @@
         if (!li) return;
         document.querySelectorAll('.contact.active').forEach(n => n.classList.remove('active'));
         li.classList.add('active');
+        saveDraft();
         activePeerId = li.dataset.userId;
         activePeerName = li.dataset.username;
         secretMode = false;
         updateChatHeader();
         composer.hidden = false;
-        loadMessages();
+        openConversation();
         refreshActiveStatus();
-        if (pollTimer) clearInterval(pollTimer);
-        pollTimer = setInterval(loadMessages, secretMode ? 5000 : 3000);
     });
 
     function updateChatHeader() {
@@ -81,34 +87,91 @@
 
     async function toggleSecretMode() {
         if (!activePeerId || !secretPrivateKey) return;
+        saveDraft();
         secretMode = !secretMode;
         updateChatHeader();
         refreshActiveStatus();
-        if (pollTimer) clearInterval(pollTimer);
-        pollTimer = setInterval(loadMessages, secretMode ? 5000 : 3000);
+        openConversation();
         if (secretMode) {
             await SecretChat.flushOutbox(window.APHRODITE.meId, activePeerId, secretPrivateKey);
         }
-        loadMessages();
     }
 
     sendBtn.addEventListener('click', sendMessage);
     messageInput.addEventListener('keydown', e => { if (e.key === 'Enter') sendMessage(); });
 
+    function key() {
+        return (secretMode ? 'secret:' : 'direct:') + activePeerId;
+    }
+
+    function saveDraft() {
+        if (!activePeerId) return;
+        if (messageInput.value) drafts.set(key(), messageInput.value);
+        else drafts.delete(key());
+    }
+
+    function showError(code = 'ui.error.generic') {
+        chatStatus.textContent = window.t(code);
+        chatStatus.hidden = false;
+    }
+
+    function openConversation() {
+        direct?.close();
+        direct = null;
+        secretRead++;
+        messages.replaceChildren();
+        chatStatus.hidden = true;
+        messageInput.value = drafts.get(key()) || '';
+        sendBtn.disabled = pending.has(key());
+        if (!secretMode) {
+            direct = new window.DirectHistory(activePeerId, messages, older, renderBubble, () => {
+                showError();
+                scheduleRecovery();
+            });
+        }
+        loadMessages();
+        if (!connected) scheduleRecovery();
+    }
+
+    // Only poll while the transport is down or a read failed.
+    function scheduleRecovery() {
+        if (fallback || !direct) return;
+        fallback = setTimeout(() => {
+            fallback = null;
+            if (!document.hidden) direct?.refresh();
+            if (!connected) scheduleRecovery();
+        }, 15000);
+    }
+
+    document.addEventListener('aphrodite-connected', () => {
+        connected = true;
+        clearTimeout(fallback);
+        fallback = null;
+        direct?.refresh();
+    });
+    document.addEventListener('aphrodite-disconnected', () => {
+        connected = false;
+        scheduleRecovery();
+    });
+    document.addEventListener('visibilitychange', () => {
+        if (!document.hidden) loadMessages();
+    });
+    document.addEventListener('aphrodite-message-changed', e => {
+        const msg = e.detail;
+        const peer = msg.from === window.APHRODITE.meId ? msg.to : msg.from;
+        if (peer === activePeerId && msg.message_id) direct?.update(msg.message_id);
+    });
+
     async function loadMessages() {
         if (!activePeerId) return;
-        if (secretMode && secretPrivateKey) {
-            const data = await SecretChat.loadConversation(window.APHRODITE.meId, activePeerId);
-            renderSecretMessages(data);
-            return;
-        }
-        const res = await fetch(`/web/chat/${activePeerId}/messages`);
-        if (!res.ok) return;
-        const data = await res.json();
-        renderMessages(data);
+        if (direct) return direct.refresh();
+        const read = ++secretRead;
+        const data = await SecretChat.loadConversation(window.APHRODITE.meId, activePeerId);
+        if (read === secretRead) renderSecretMessages(data);
     }
 
     async function renderSecretMessages(list) {
+        const follow = messages.scrollHeight - messages.clientHeight - messages.scrollTop < 48;
         const meId = window.APHRODITE.meId;
         messages.innerHTML = list.map(m => {
             const mine = m.mine === true || String(m.from) === String(meId);
@@ -119,7 +182,7 @@
                 : escapeHtml(parsed.text || '');
             return `<div class="bubble secret ${mine ? 'me' : 'other'}">${body}${pending}<div class="meta">${escapeHtml(m.timestamp || '')} 🔒</div></div>`;
         }).join('');
-        messages.scrollTop = messages.scrollHeight;
+        if (follow) messages.scrollTop = messages.scrollHeight;
 
         for (const m of list) {
             const parsed = SecretChat.parsePayload(m.plaintext || '');
@@ -148,69 +211,85 @@
         }
     }
 
-    function renderMessages(list) {
+    function renderBubble(m) {
         const meId = window.APHRODITE.meId;
-        messages.innerHTML = list.map(m => {
-            const fromValue = (m.from && m.from.$oid) || m.from;
-            const mine = String(fromValue) === String(meId);
-            const fwd = m.forwarded_from
-                ? `<div class="forwarded">${window.t('ui.label.forwarded_from')} ${escapeHtml(m.forwarded_from.username || m.forwarded_from.user_id)}</div>`
-                : '';
-            const actions = mine ? `
-                <div class="actions">
-                    <button data-action="edit" data-id="${m._id}">${window.t('ui.action.edit')}</button>
-                    <button data-action="delete" data-id="${m._id}">${window.t('ui.action.delete')}</button>
-                    <button data-action="forward" data-id="${m._id}">${window.t('ui.action.forward')}</button>
-                </div>` : `
-                <div class="actions">
-                    <button data-action="forward" data-id="${m._id}">${window.t('ui.action.forward')}</button>
-                </div>`;
-            return `<div class="bubble ${mine ? 'me' : 'other'}">${fwd}${renderBody(m.message || '')}<div class="meta">${escapeHtml(m.timestamp || '')}</div>${actions}</div>`;
-        }).join('');
-        messages.scrollTop = messages.scrollHeight;
+        const fromValue = (m.from && m.from.$oid) || m.from;
+        const mine = String(fromValue) === String(meId);
+        const fwd = m.forwarded_from
+            ? `<div class="forwarded">${window.t('ui.label.forwarded_from')} ${escapeHtml(m.forwarded_from.username || m.forwarded_from.user_id)}</div>`
+            : '';
+        const actions = mine ? `
+            <div class="actions">
+                <button data-action="edit" data-id="${escapeHtml(m._id)}">${window.t('ui.action.edit')}</button>
+                <button data-action="delete" data-id="${escapeHtml(m._id)}">${window.t('ui.action.delete')}</button>
+                <button data-action="forward" data-id="${escapeHtml(m._id)}">${window.t('ui.action.forward')}</button>
+            </div>` : `
+            <div class="actions">
+                <button data-action="forward" data-id="${escapeHtml(m._id)}">${window.t('ui.action.forward')}</button>
+            </div>`;
+        return `<div class="bubble ${mine ? 'me' : 'other'}">${fwd}${renderBody(m.message || '')}<div class="meta">${escapeHtml(m.timestamp || '')}</div>${actions}</div>`;
+    }
+
+    async function submit(url, options) {
+        const res = await fetch(url, options);
+        if (!res.ok) throw new Error('Chat HTTP ' + res.status);
+        const result = await res.json();
+        if (result.ok !== true) throw new Error('Chat operation rejected');
+        return result;
     }
 
     messages.addEventListener('click', async e => {
         const btn = e.target.closest('button[data-action]');
-        if (!btn) return;
+        if (!btn || !direct) return;
+        const history = direct;
         const id = btn.dataset.id;
-        if (btn.dataset.action === 'delete') {
-            await fetch(`/web/chat/message/${id}`, { method: 'DELETE' });
-            loadMessages();
-        } else if (btn.dataset.action === 'edit') {
-            const next = prompt(window.t('ui.action.edit'));
-            if (next) {
-                const fd = new URLSearchParams({ content: next });
-                await fetch(`/web/chat/message/${id}/edit`, { method: 'POST', body: fd });
-                loadMessages();
+        const url = '/web/chat/message/' + encodeURIComponent(id);
+        try {
+            if (btn.dataset.action === 'delete') {
+                await submit(url, { method: 'DELETE' });
+                history.update(id);
+            } else if (btn.dataset.action === 'edit') {
+                const content = prompt(window.t('ui.action.edit'));
+                if (!content) return;
+                await submit(url + '/edit', { method: 'POST', body: new URLSearchParams({ content }) });
+                history.update(id);
+            } else if (btn.dataset.action === 'forward') {
+                const to = prompt(window.t('ui.action.forward') + ' → user_id');
+                if (!to) return;
+                const result = await submit(url + '/forward', { method: 'POST', body: new URLSearchParams({ to }) });
+                if (to === activePeerId) direct?.update(result.message_id);
             }
-        } else if (btn.dataset.action === 'forward') {
-            const target = prompt(window.t('ui.action.forward') + ' → user_id');
-            if (target) {
-                const fd = new URLSearchParams({ to: target });
-                await fetch(`/web/chat/message/${id}/forward`, { method: 'POST', body: fd });
-            }
+        } catch {
+            if (history === direct) showError();
         }
     });
 
     async function sendMessage() {
-        const text = messageInput.value.trim();
-        if (!text || !activePeerId) return;
-        if (secretMode && secretPrivateKey) {
-            try {
+        const draft = messageInput.value;
+        const text = draft.trim();
+        const target = key();
+        if (!text || !activePeerId || pending.has(target)) return;
+        pending.add(target);
+        sendBtn.disabled = true;
+        chatStatus.hidden = true;
+        try {
+            if (secretMode) {
                 await SecretChat.sendSecretMessage(window.APHRODITE.meId, activePeerId, text, secretPrivateKey);
-                messageInput.value = '';
-                loadMessages();
-            } catch (e) {
-            console.error('Secret send failed', e);
-        }
-            return;
-        }
-        const fd = new URLSearchParams({ message: text });
-        const res = await fetch(`/web/chat/${activePeerId}/send`, { method: 'POST', body: fd });
-        if (res.ok) {
-            messageInput.value = '';
-            loadMessages();
+                if (target === key()) loadMessages();
+            } else {
+                const result = await submit('/web/chat/' + activePeerId + '/send', {
+                    method: 'POST', body: new URLSearchParams({ message: text })
+                });
+                if (!result.message_id) throw new Error('Missing message id');
+                if (target === key()) direct.update(result.message_id, true);
+            }
+            if (drafts.get(target) === draft) drafts.delete(target);
+            if (target === key() && messageInput.value === draft) messageInput.value = '';
+        } catch {
+            if (target === key()) showError('ui.chat.send_failed');
+        } finally {
+            pending.delete(target);
+            if (target === key()) sendBtn.disabled = false;
         }
     }
 
@@ -369,6 +448,7 @@
                 alert('MediaRecorder not supported in this browser');
                 return;
             }
+            const recordingTarget = key();
             try {
                 const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
                 const mime = MediaRecorder.isTypeSupported('audio/webm;codecs=opus')
@@ -380,7 +460,7 @@
                 recorder.addEventListener('stop', async () => {
                     voiceBtn.classList.remove('recording');
                     stream.getTracks().forEach(t => t.stop());
-                    if (recorderChunks.length === 0) return;
+                    if (recorderChunks.length === 0 || recordingTarget !== key()) return;
                     const blob = new Blob(recorderChunks, { type: recorder.mimeType || 'audio/webm' });
                     if (secretMode && secretPrivateKey) {
                         try {
@@ -396,8 +476,12 @@
                     }
                     const fd = new FormData();
                     fd.append('audio', blob, 'voice.' + (recorder.mimeType.includes('mp4') ? 'm4a' : 'webm'));
-                    const res = await fetch(`/web/chat/${activePeerId}/voice`, { method: 'POST', body: fd });
-                    if (res.ok) loadMessages();
+                    try {
+                        await submit('/web/chat/' + activePeerId + '/voice', { method: 'POST', body: fd });
+                        if (!connected && recordingTarget === key()) direct?.refresh();
+                    } catch {
+                        if (recordingTarget === key()) showError('ui.chat.send_failed');
+                    }
                 });
                 recorder.start();
                 voiceBtn.classList.add('recording');
@@ -412,7 +496,7 @@
         setInterval(refreshAllStatuses, 30000);
     });
 
-    // ---- Telegram-style toast for incoming messages (pushed via WS) ----
+    // ---- Telegram-style toast for incoming messages (pushed via SSE) ----
 
     const toastContainer = document.createElement('div');
     toastContainer.className = 'toast-stack';
@@ -425,13 +509,13 @@
         const fromId = msg.from;
         if (!fromId) return;
         if (fromId === activePeerId && !secretMode) {
-            loadMessages();
+            direct?.update(msg.message_id);
             return;
         }
         bumpUnread(fromId);
         showToast(fromId, msg.preview || '');
         beep();
-        if (Notification && Notification.permission === 'granted') {
+        if (typeof Notification !== "undefined" && Notification.permission === 'granted') {
             new Notification(window.t('ui.notify.new_message'), { body: msg.preview || '' });
         }
     });

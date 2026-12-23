@@ -1,0 +1,171 @@
+const { test } = require('node:test');
+const assert = require('node:assert/strict');
+const { readFileSync } = require('node:fs');
+const { join } = require('node:path');
+const vm = require('node:vm');
+
+const source = name => readFileSync(join(__dirname, '../../main/resources/static/js', name), 'utf8');
+const settle = () => new Promise(resolve => setImmediate(resolve));
+const row = id => ({ _id: String(id), from: 'bob', message: 'text ' + id, timestamp: '2026-12-23 09:00:00' });
+
+// Keep the DOM stub small. Each bubble has a fixed height and an identity so
+// these tests catch full re-renders, duplicated rows and scroll jumps.
+function client(respond) {
+    const elements = {};
+    const events = {};
+    const requests = [];
+    const timers = new Set();
+    function element(id) {
+        return {
+            value: '', dataset: {}, hidden: true, classList: { add() {}, remove() {} },
+            addEventListener(type, fn) { (events[id + ':' + type] ??= []).push(fn); },
+            appendChild() {}, querySelector() { return null; },
+            children: [], scrollTop: 0, clientHeight: 100,
+            get scrollHeight() { return this.children.length * 20; },
+            get firstElementChild() { return this.children[0]; },
+            replaceChildren() { this.children = []; this.scrollTop = 0; },
+            insertBefore(node, next) {
+                node.remove();
+                this.children.splice(next ? this.children.indexOf(next) : this.children.length, 0, node);
+                node.parentNode = this;
+            },
+            set innerHTML(html) {
+                if (id !== 'template') return;
+                const node = {
+                    html,
+                    get nextSibling() {
+                        const siblings = this.parentNode.children;
+                        return siblings[siblings.indexOf(this) + 1] || null;
+                    },
+                    getBoundingClientRect() {
+                        return { top: this.parentNode.children.indexOf(this) * 20 - this.parentNode.scrollTop };
+                    },
+                    remove() {
+                        if (!this.parentNode) return;
+                        const siblings = this.parentNode.children;
+                        siblings.splice(siblings.indexOf(this), 1);
+                        this.parentNode = null;
+                    },
+                    replaceWith(next) { this.parentNode.insertBefore(next, this); this.remove(); }
+                };
+                this.content = { firstElementChild: node };
+            }
+        };
+    }
+    const document = Object.assign(element('document'), {
+        hidden: false, body: element('body'), createElement: element, querySelectorAll: () => [],
+        getElementById: id => elements[id] ??= element(id)
+    });
+    const window = { APHRODITE: { meId: 'alice' }, t: key => key, formatLastSeen: () => 'now' };
+    const ctx = vm.createContext({
+        document, window, AbortController, URLSearchParams, console,
+        SecretChat: { init: async () => ({}) },
+        setTimeout: fn => { timers.add(fn); return fn; }, clearTimeout: fn => timers.delete(fn),
+        setInterval() { throw new Error('Unexpected recurring chat poll'); },
+        async fetch(url, opts) {
+            if (url === '/web/stickers') return Response.json([]);
+            if (url.endsWith('/status')) return Response.json({});
+            requests.push(url);
+            return respond(url, opts);
+        }
+    });
+    for (const file of ['chat-history.js', 'chat.js']) vm.runInContext(source(file), ctx);
+    function fire(name, event) { return Promise.all(events[name].map(fn => fn(event))); }
+    function select(userId) {
+        const contact = Object.assign(element('contact'), { dataset: { userId, username: userId } });
+        return fire('chatList:click', { target: { closest: () => contact } });
+    }
+    fire('document:aphrodite-connected');
+    return { ...elements, requests, timers, select, fire, send: () => fire('sendBtn:click') };
+}
+
+test('SSE reads one changed row, preserves scroll and handles edits and deletes', async () => {
+    const items = Array.from({ length: 50 }, (_, i) => row(100 + i));
+    let change = row(150);
+    const ui = client(url => url.endsWith('/history') ? Response.json({ items, hasMore: true })
+        : change ? Response.json(change) : new Response(null, { status: 404 }));
+    await ui.select('bob');
+    await settle();
+    const box = ui.messages;
+    assert.equal(box.children.length, 50);
+    box.scrollTop = 100;
+    const original = box.firstElementChild;
+    const detail = { from: 'bob', to: 'alice', message_id: '150' };
+    await ui.fire('document:aphrodite-new-message', { detail });
+    await settle();
+    assert.deepEqual(ui.requests, ['/web/chat/bob/history', '/web/chat/bob/messages/150']);
+    assert.equal(box.children.length, 51);
+    assert.equal(box.scrollTop, 100);
+    change.message = 'edited';
+    await ui.fire('document:aphrodite-message-changed', { detail });
+    await settle();
+    assert.match(box.children.at(-1).html, /edited/);
+    change = null;
+    await ui.fire('document:aphrodite-message-changed', { detail });
+    await settle();
+    assert.equal(box.children.length, 50);
+    assert.equal(box.firstElementChild, original);
+    assert.equal(ui.timers.size, 0);
+});
+
+test('older page uses both cursor fields and keeps its anchor, reconnect reconciles a deletion', async () => {
+    let first = [row(3), row(4)];
+    const ui = client(url => Response.json(url.includes('?')
+        ? { items: [row(1), row(2)], hasMore: false } : { items: first, hasMore: true }));
+    await ui.select('bob');
+    await settle();
+    ui.messages.scrollTop = 0;
+    await ui.olderMessages.onclick();
+    const query = new URL(ui.requests[1], 'https://example.test').searchParams;
+    assert.equal(query.get('before'), row(3).timestamp);
+    assert.equal(query.get('beforeId'), '3');
+    assert.equal(ui.messages.scrollTop, 40);
+    assert.equal(ui.messages.children.length, 4);
+    assert.equal(ui.olderMessages.hidden, true);
+    await ui.fire('document:aphrodite-disconnected');
+    assert.equal(ui.timers.size, 1);
+    first = [row(4)];
+    await ui.fire('document:aphrodite-connected');
+    await settle();
+    assert.equal(ui.timers.size, 0);
+    assert.equal(ui.messages.children.length, 3);
+    assert.match(ui.messages.children.at(-1).html, /text 4/);
+});
+
+test('failed sends preserve drafts and late success never clears a new draft', async () => {
+    let resolveSend;
+    const ui = client(url => url.endsWith('/send') ? new Promise(resolve => { resolveSend = resolve; })
+        : url.endsWith('/history') ? Response.json({ items: [], hasMore: false }) : Response.json(row(1)));
+    await ui.select('bob');
+    await settle();
+    ui.messageInput.value = 'draft';
+    const failed = ui.send();
+    resolveSend(Response.json({ ok: false }));
+    await failed;
+    assert.equal(ui.messageInput.value, 'draft');
+    assert.equal(ui.chatStatus.hidden, false);
+    const success = ui.send();
+    await ui.send();
+    ui.messageInput.value = 'next';
+    resolveSend(Response.json({ ok: true, message_id: '1' }));
+    await success;
+    assert.equal(ui.requests.filter(url => url.endsWith('/send')).length, 2);
+    assert.equal(ui.messageInput.value, 'next');
+    await ui.select('other');
+    assert.equal(ui.messageInput.value, '');
+    await ui.select('bob');
+    assert.equal(ui.messageInput.value, 'next');
+});
+
+test('a late response from the previous peer cannot overwrite the active chat', async () => {
+    let release;
+    const ui = client(url => url.includes('/bob/') ? new Promise(resolve => { release = resolve; })
+        : Response.json({ items: [row(2)], hasMore: false }));
+    await ui.select('bob');
+    await ui.select('other');
+    await settle();
+    release(Response.json({ items: [row(1)], hasMore: false }));
+    await settle();
+    assert.equal(ui.messages.children.length, 1);
+    assert.match(ui.messages.firstElementChild.html, /text 2/);
+});
