@@ -36,9 +36,11 @@ specification() {
 }
 
 documentation_ui() {
+    # Springdoc 2.5 serializes this list as a string. Require an explicit
+    # empty list in either representation and reject an absent setting.
     curl -fsS --max-time 5 "$web/swagger-ui/index.html" -o /dev/null &&
         curl -fsS --max-time 5 "$web/v3/api-docs/swagger-config" |
-            jq -e '.supportedSubmitMethods == []' >/dev/null
+            jq -e '.supportedSubmitMethods | . == [] or . == "[]"' >/dev/null
 }
 
 dashboard() {
