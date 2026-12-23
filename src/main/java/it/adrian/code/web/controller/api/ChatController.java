@@ -98,6 +98,7 @@ public class ChatController {
      * @param chatId other-side user id of the conversation (query param)
      * @return the conversation as an array of message JSON nodes.
      */
+    @io.swagger.v3.oas.annotations.Operation(summary = "Read the full direct conversation with one peer")
     @GetMapping("/getUpdate")
     public ResponseEntity<List<JsonNode>> getUpdate(@AuthUser AuthenticatedUser caller,
                                                     @RequestParam("chat_id") String chatId) {

@@ -48,6 +48,7 @@ public class AphroditeProperties {
     @Getter
     @Setter
     public static class R2 {
+        private String endpoint;
         private String accountId;
         private String accessKeyId;
         private String secretAccessKey;

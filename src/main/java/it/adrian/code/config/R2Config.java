@@ -19,7 +19,10 @@ public class R2Config {
     public S3Client r2Client(AphroditeProperties props) {
         AphroditeProperties.R2 r2 = props.getR2();
         AphroditeProperties.R2Timeouts t = props.getR2Timeouts();
-        String endpoint = "https://" + r2.getAccountId() + ".r2.cloudflarestorage.com";
+        String endpoint = r2.getEndpoint();
+        if (endpoint == null || endpoint.isBlank()) {
+            endpoint = "https://" + r2.getAccountId() + ".r2.cloudflarestorage.com";
+        }
         return S3Client.builder()
                 .endpointOverride(URI.create(endpoint))
                 .region(Region.of("auto"))

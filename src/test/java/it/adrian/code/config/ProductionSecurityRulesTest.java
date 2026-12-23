@@ -3,14 +3,33 @@ package it.adrian.code.config;
 import it.adrian.code.config.AphroditeProperties.Jwt;
 import it.adrian.code.config.AphroditeProperties.Security;
 import org.junit.jupiter.api.Test;
+import org.springframework.boot.test.context.runner.ApplicationContextRunner;
 
 import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 
 class ProductionSecurityRulesTest {
+
+    @Test
+    void productionValidationRunsDuringContextInitialization() {
+        var runner = new ApplicationContextRunner()
+                .withInitializer(context -> context.getEnvironment().setActiveProfiles("prod"))
+                .withUserConfiguration(SecurityStartupValidator.class);
+        runner.withBean(AphroditeProperties.class, ProductionSecurityRulesTest::defaults)
+                .run(context -> {
+                    Throwable cause = context.getStartupFailure();
+                    assertNotNull(cause);
+                    while (cause.getCause() != null) cause = cause.getCause();
+                    assertTrue(cause.getMessage().contains("Production security"));
+                });
+        runner.withBean(AphroditeProperties.class, ProductionSecurityRulesTest::strongProd)
+                .run(context -> assertNull(context.getStartupFailure()));
+    }
 
     @Test
     void devProfileAllowsWeakDefaults() {

@@ -61,6 +61,8 @@ public class FeedController {
      * @param limit page size (clamped server-side)
      * @return {@code {items, nextCursor, nextCursorId}} ordered by most recent first.
      */
+    @io.swagger.v3.oas.annotations.Operation(summary = "Read the feed",
+            description = "Pass nextCursor and nextCursorId together as cursor and cursorId. Both are null on the last page.")
     @GetMapping
     public ResponseEntity<Map<String, Object>> page(@AuthUser AuthenticatedUser caller,
                                                     @RequestParam(value = "cursor", required = false) Long cursor,
@@ -87,6 +89,8 @@ public class FeedController {
         return ResponseEntity.ok(feed.page(caller.userId(), authorId, cursor, cursorId, limit));
     }
 
+    @io.swagger.v3.oas.annotations.Operation(summary = "Read comments newest first",
+            description = "Pass nextBefore as before for the next page. The default limit is 20 and the maximum is 50.")
     @GetMapping("/{postId}/comments")
     public ResponseEntity<FeedService.CommentsPage> comments(@AuthUser AuthenticatedUser caller,
             @PathVariable String postId, @RequestParam(required = false) Integer before,
