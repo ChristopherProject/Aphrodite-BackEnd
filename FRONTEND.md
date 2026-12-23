@@ -89,8 +89,14 @@ The session lives on **two HTTP-only cookies** set by the backend; the JS never 
 
 | Cookie | Lifetime | Use |
 |---|---|---|
-| `aphrodite_session` | 15 min | Short JWT, auto-sent on every same-origin fetch |
-| `aphrodite_refresh` | 7 days | Refresh token, sent only to `/web/auth/refresh` and `/web/logout` |
+| `aphrodite_session` | 15 min | Compact browser transport for the access token |
+| `aphrodite_refresh` | 7 days | HTTP-only refresh cookie with path `/` |
+
+The server encodes the existing envelope as a bounded `gz1.` cookie to keep
+browser headers small. Older cookies remain readable. REST bearer tokens
+and server-side validation are unchanged. During a rolling upgrade, route
+browser requests to replicas that understand this format. Older releases
+cannot read newly issued cookies.
 
 ### `refresh.js` (loaded by `sidebar.jspf`)
 Runs `setInterval(rotate, 14*60*1000)`. Calls `POST /web/auth/refresh`; on `ok:false` redirects to `/login`. Backend rotates both cookies in the same response.
