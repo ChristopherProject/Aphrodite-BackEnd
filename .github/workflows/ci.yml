@@ -118,7 +118,12 @@ jobs:
           echo 'FAILOVER_OK 10/10 login reads' | tee -a "$GITHUB_STEP_SUMMARY"
       - name: Report container state
         if: failure()
-        run: docker compose ps -a
+        run: |
+          docker compose ps -a
+          # Only show the category of proxy errors, never request data.
+          docker compose logs --no-log-prefix web 2>&1 |
+            grep -Eo 'upstream sent too big header|upstream prematurely closed connection|no live upstreams|connect\(\) failed|could not be resolved|upstream timed out|invalid header|connection reset by peer' |
+            sort | uniq -c || true
       - name: Stop disposable stack
         if: always()
         run: docker compose down --volumes --remove-orphans

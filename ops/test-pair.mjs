@@ -61,13 +61,18 @@ async function account(browser, origin) {
     await form.locator('select').selectOption('email');
     const started = page.waitForResponse(r => r.url().endsWith('/web/register/start'));
     await form.locator('button').click();
-    assert.equal((await (await started).json()).ok, true, 'Start synthetic registration');
+    const initiation = await started;
+    assert.equal(initiation.status(), 200, 'Registration start status');
+    assert.equal((await initiation.json()).ok, true, 'Start synthetic registration');
     const confirm = page.locator('#registerConfirmForm');
     await confirm.waitFor();
     await confirm.locator('[name="otp_code"]').fill(await registrationCode(email));
     const completed = page.waitForResponse(r => r.url().endsWith('/web/register/confirm'));
     await confirm.locator('button').click();
-    assert.equal((await (await completed).json()).ok, true, 'Confirm synthetic registration');
+    const confirmation = await completed;
+    assert.equal(confirmation.status(), 200, 'Registration confirmation status');
+    // React to the actual redirect. The document may already have navigated
+    // by the time Playwright tries to read the response body.
     await page.waitForURL(origin + '/chat', { waitUntil: 'domcontentloaded' });
     await ready(page);
     const id = await page.evaluate(() => window.APHRODITE.meId);
