@@ -65,6 +65,7 @@ class MessageRepositoryTest {
     void pageFiltersLegacyGroupRowsAndBreaksTimestampTiesBeforeApplyingTheLimit() {
         when(collection.find(any(Bson.class))).thenReturn(results);
         when(results.iterator()).thenReturn(cursor);
+        when(groups.findById("a")).thenReturn(Optional.empty());
         when(groups.findById("b")).thenReturn(Optional.of(new Document()));
         when(cursor.hasNext()).thenReturn(true, false);
         when(cursor.next()).thenReturn(new Document("_id", "18").append("group_id", null));
