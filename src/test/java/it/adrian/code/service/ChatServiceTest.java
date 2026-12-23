@@ -24,12 +24,27 @@ class ChatServiceTest {
     @Mock RestrictionService restrictions;
     @Mock SocialService social;
     @Mock ObjectProvider<PrivacyService> privacyProvider;
-    @Mock ObjectProvider<RealtimeNotifier> notifierProvider;
+    @Mock RealtimeNotifier notifier;
     private ChatService chat;
 
     @BeforeEach
     void setUp() {
-        chat = new ChatService(messages, users, social, restrictions, privacyProvider, notifierProvider);
+        chat = new ChatService(messages, users, social, restrictions, privacyProvider, notifier);
+    }
+
+    @Test
+    void onlySuccessfulDirectMutationsNotifyThePair() {
+        Document dm = new Document("from", "a").append("to", "b").append("group_id", null);
+        when(messages.findById("m")).thenReturn(Optional.of(dm));
+        when(messages.updateContent("m", "ok")).thenReturn(true);
+        assertTrue(chat.edit("m", "a", "ok"));
+        verify(notifier).notifyChange("a", "b", "m");
+        chat.delete("m", "a"); // No matching row at write time.
+
+        when(messages.findById("g")).thenReturn(Optional.of(new Document(dm).append("group_id", "b")));
+        when(messages.delete("g")).thenReturn(true);
+        assertTrue(chat.delete("g", "a"));
+        verifyNoMoreInteractions(notifier);
     }
 
     @Test

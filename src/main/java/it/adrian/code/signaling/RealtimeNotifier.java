@@ -1,25 +1,22 @@
 package it.adrian.code.signaling;
 
-import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.node.JsonNodeFactory;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import lombok.RequiredArgsConstructor;
-import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Component;
 
-/**
- * Server-side push to a connected user's SSE stream. Used by services
- * (e.g. {@code ChatService.send}) to surface real-time events without polling.
- */
-@Slf4j
+import java.util.Optional;
+
+/** Single-device call control and multi-device direct chat notifications. */
 @Component
 @RequiredArgsConstructor
 public class RealtimeNotifier {
 
     private final SseSignalingHub hub;
-    private final ObjectMapper mapper = new ObjectMapper();
+    private final Optional<RedisChatRelay> relay;
 
     public void notifyHangup(String toUserId, String fromUserId, String callId) {
-        ObjectNode env = mapper.createObjectNode();
+        ObjectNode env = JsonNodeFactory.instance.objectNode();
         env.put("type", "hangup");
         env.put("to", toUserId);
         env.put("from", fromUserId);
@@ -27,20 +24,32 @@ public class RealtimeNotifier {
         hub.pushToUser(toUserId, env);
     }
 
-    /***
-     * @param toUserId recipient user id (push is no-op when offline)
-     * @param fromUserId sender user id
-     * @param messageId id of the freshly inserted message
-     * @param preview short message body, truncated to 80 chars for the toast
-     */
-    public void notifyNewMessage(String toUserId, String fromUserId, String messageId, String preview) {
-        ObjectNode env = mapper.createObjectNode();
-        env.put("type", "new-message");
-        env.put("from", fromUserId);
-        env.put("message_id", messageId);
-        env.put("preview", preview == null ? "" : preview.length() > 80 ? preview.substring(0, 77) + "..." : preview);
-        if (!hub.pushToUser(toUserId, env)) {
-            log.debug("notify push skipped — user {} offline", toUserId);
+    public void notifyNewMessage(String to, String from, String messageId, String preview) {
+        ObjectNode event = chatEvent(from, to, messageId);
+        if (!to.equals(from)) {
+            ObjectNode incoming = event.deepCopy().put("type", "new-message");
+            if (preview != null) {
+                incoming.put("preview", preview.length() > 80 ? preview.substring(0, 77) + "..." : preview);
+            }
+            deliver(to, incoming);
         }
+        // Synchronize the sender's other tabs without an incoming-message toast.
+        deliver(from, event);
+    }
+
+    public void notifyChange(String from, String to, String messageId) {
+        ObjectNode event = chatEvent(from, to, messageId);
+        deliver(from, event);
+        if (!from.equals(to)) deliver(to, event);
+    }
+
+    private ObjectNode chatEvent(String from, String to, String messageId) {
+        return JsonNodeFactory.instance.objectNode().put("type", "message-changed")
+                .put("from", from).put("to", to).put("message_id", messageId);
+    }
+
+    private void deliver(String userId, ObjectNode event) {
+        hub.pushToAll(userId, event);
+        relay.ifPresent(bus -> bus.publish(userId, event));
     }
 }

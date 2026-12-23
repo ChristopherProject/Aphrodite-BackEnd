@@ -10,18 +10,19 @@ import org.springframework.stereotype.Component;
 import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
 
 import java.io.IOException;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentMap;
 
-/**
- * Live SSE connections per user. Replaces the WebSocket session map — same
- * semantics: one active stream per user (new tab replaces the previous one).
- */
+/** Live SSE connections on this node, newest first for single-device signaling. */
 @Slf4j
 @Component
 public class SseSignalingHub {
 
-    private final ConcurrentMap<String, SseEmitter> emitters = new ConcurrentHashMap<>();
+    // Membership changes publish immutable snapshots. No registry lock is held during I/O.
+    private final ConcurrentMap<String, List<SseEmitter>> emitters = new ConcurrentHashMap<>();
+    private boolean closed;
     private final ObjectMapper mapper;
     private final long timeoutMs;
 
@@ -30,12 +31,35 @@ public class SseSignalingHub {
         this.timeoutMs = props.getSignaling().getMaxSessionIdleTimeoutMs();
     }
 
+    private synchronized boolean register(String userId, SseEmitter emitter) {
+        if (closed) return false;
+        List<SseEmitter> streams = new ArrayList<>();
+        streams.add(emitter);
+        streams.addAll(emitters.getOrDefault(userId, List.of()));
+        emitters.put(userId, List.copyOf(streams));
+        return true;
+    }
+
+    private synchronized void detach(String userId, SseEmitter emitter) {
+        List<SseEmitter> current = emitters.get(userId);
+        if (current == null || !current.contains(emitter)) return;
+        if (current.size() == 1) {
+            emitters.remove(userId);
+        } else {
+            emitters.put(userId, current.stream().filter(stream -> stream != emitter).toList());
+        }
+    }
+
     // Complete long-lived requests before Tomcat starts waiting for them to drain.
     @EventListener(ContextClosedEvent.class)
     public void closeStreams() {
-        emitters.forEach((userId, emitter) -> {
-            if (emitters.remove(userId, emitter)) complete(emitter);
-        });
+        List<List<SseEmitter>> pending;
+        synchronized (this) {
+            closed = true;
+            pending = List.copyOf(emitters.values());
+            emitters.clear();
+        }
+        pending.forEach(streams -> streams.forEach(SseSignalingHub::complete));
     }
 
     private static void complete(SseEmitter emitter) {
@@ -46,52 +70,54 @@ public class SseSignalingHub {
         }
     }
 
-    /***
-     * @param userId authenticated subscriber
-     * @return emitter registered for push delivery
-     */
     public SseEmitter connect(String userId) {
         SseEmitter emitter = new SseEmitter(timeoutMs);
-        SseEmitter previous = emitters.put(userId, emitter);
-        if (previous != null) complete(previous);
-        Runnable detach = () -> emitters.remove(userId, emitter);
+        Runnable detach = () -> detach(userId, emitter);
         emitter.onCompletion(detach);
         emitter.onTimeout(detach);
         emitter.onError(e -> detach.run());
+        if (!register(userId, emitter)) {
+            complete(emitter);
+            return emitter;
+        }
         try {
-            ObjectNode hello = mapper.createObjectNode();
-            hello.put("type", "connected");
-            sendRaw(emitter, hello);
-        } catch (IOException e) {
+            sendRaw(emitter, mapper.createObjectNode().put("type", "connected"));
+        } catch (IOException | IllegalStateException e) {
             detach.run();
             emitter.completeWithError(e);
         }
-        log.debug("signaling SSE: user {} connected", userId);
         return emitter;
     }
 
-    /***
-     * @param userId target user
-     * @return true when the event was written to an open SSE stream
-     */
+    /** WebRTC and secret messages target a single live connection. */
     public boolean pushToUser(String userId, ObjectNode event) {
-        SseEmitter emitter = emitters.get(userId);
-        if (emitter == null) return false;
+        for (SseEmitter emitter : emitters.getOrDefault(userId, List.of())) {
+            if (push(userId, emitter, event)) return true;
+        }
+        return false;
+    }
+
+    /** Deliver normal chat updates to every open tab and report any successful write. */
+    public boolean pushToAll(String userId, ObjectNode event) {
+        boolean delivered = false;
+        for (SseEmitter emitter : emitters.getOrDefault(userId, List.of())) {
+            if (push(userId, emitter, event)) delivered = true;
+        }
+        return delivered;
+    }
+
+    private boolean push(String userId, SseEmitter emitter, ObjectNode event) {
         try {
             sendRaw(emitter, event);
             return true;
         } catch (IOException | IllegalStateException e) {
             log.debug("signaling SSE push failed for {}", userId, e);
-            emitters.remove(userId, emitter);
+            detach(userId, emitter);
             complete(emitter);
             return false;
         }
     }
 
-    /***
-     * @param userId user to check
-     * @return true when an SSE stream is registered
-     */
     public boolean isOnline(String userId) {
         return emitters.containsKey(userId);
     }

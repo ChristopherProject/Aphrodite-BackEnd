@@ -1,6 +1,7 @@
 package it.adrian.code.service;
 
 import it.adrian.code.repository.MessageRepository;
+import it.adrian.code.signaling.RealtimeNotifier;
 import it.adrian.code.util.MediaMagicValidator;
 import it.adrian.code.util.TimeUtil;
 import it.adrian.code.web.exception.ApiException;
@@ -20,6 +21,7 @@ public class MediaService {
 
     private final StorageService storage;
     private final MessageRepository messages;
+    private final RealtimeNotifier notifier;
     private final SocialService social;
     private final RestrictionService restrictions;
 
@@ -41,7 +43,7 @@ public class MediaService {
         MediaMagicValidator.assertMatches(bytes, contentType);
         String ext = contentType.contains("png") ? "png" : "jpg";
         String url = storage.upload(bytes, fromId, ext, contentType, "photo");
-        messages.insertMessage(fromId, chatId, url, TimeUtil.nowFormatted());
+        sendMediaMessage(fromId, chatId, url);
         return url;
     }
 
@@ -61,7 +63,7 @@ public class MediaService {
         byte[] bytes = readBytes(input);
         MediaMagicValidator.assertMatches(bytes, contentType);
         String url = storage.upload(bytes, fromId, "mp4", contentType, "video");
-        messages.insertMessage(fromId, chatId, url, TimeUtil.nowFormatted());
+        sendMediaMessage(fromId, chatId, url);
         return url;
     }
 
@@ -85,8 +87,13 @@ public class MediaService {
         MediaMagicValidator.assertMatches(bytes, contentType);
         String ext = audioExtension(contentType);
         String url = storage.upload(bytes, fromId, ext, contentType, "audio");
-        messages.insertMessage(fromId, chatId, url, TimeUtil.nowFormatted());
+        sendMediaMessage(fromId, chatId, url);
         return url;
+    }
+
+    private void sendMediaMessage(String from, String to, String url) {
+        String id = messages.insertMessage(from, to, url, TimeUtil.nowFormatted());
+        notifier.notifyNewMessage(to, from, id, null);
     }
 
     private boolean isSupportedAudio(String contentType) {

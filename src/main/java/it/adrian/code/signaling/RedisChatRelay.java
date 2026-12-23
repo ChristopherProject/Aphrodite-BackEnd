@@ -1,0 +1,110 @@
+package it.adrian.code.signaling;
+
+import com.fasterxml.jackson.core.JsonProcessingException;
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.node.ObjectNode;
+import jakarta.annotation.PostConstruct;
+import jakarta.annotation.PreDestroy;
+import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
+import org.springframework.data.redis.core.ReactiveStringRedisTemplate;
+import org.springframework.stereotype.Component;
+import reactor.core.Disposable;
+import reactor.core.Disposables;
+import reactor.core.publisher.Flux;
+import reactor.core.publisher.Mono;
+import reactor.core.publisher.Sinks;
+import reactor.core.scheduler.Schedulers;
+import reactor.util.retry.Retry;
+
+import java.time.Duration;
+import java.util.UUID;
+import java.util.concurrent.ArrayBlockingQueue;
+
+/** Best-effort cross-node invalidations for persisted direct messages. */
+@Component
+@ConditionalOnProperty(name = "aphrodite.chat.redis.enabled", havingValue = "true")
+@Slf4j
+public class RedisChatRelay {
+    private final String nodeId = UUID.randomUUID().toString();
+    private final ReactiveStringRedisTemplate redis;
+    private final SseSignalingHub hub;
+    private final ObjectMapper mapper;
+    private final String channel;
+    private final Disposable.Composite subscriptions = Disposables.composite();
+    private final Sinks.Many<String> outbound = Sinks.many().unicast()
+            .onBackpressureBuffer(new ArrayBlockingQueue<>(256));
+
+    public RedisChatRelay(ReactiveStringRedisTemplate redis, SseSignalingHub hub, ObjectMapper mapper,
+                          @Value("${aphrodite.chat.redis.channel:aphrodite:${aphrodite.mongo.database:aphrodite}:direct-chat}")
+                          String channel) {
+        this.redis = redis;
+        this.hub = hub;
+        this.mapper = mapper;
+        this.channel = channel;
+    }
+
+    @PostConstruct
+    void start() {
+        // Keep Redis latency and outages out of the HTTP request that already saved the message.
+        subscriptions.add(outbound.asFlux()
+                .publishOn(Schedulers.boundedElastic(), 1)
+                .concatMap(body -> Mono.defer(() -> redis.convertAndSend(channel, body))
+                        .timeout(Duration.ofSeconds(2))
+                        .onErrorResume(error -> {
+                            log.warn("Redis chat publish failed; local delivery unaffected");
+                            return Mono.empty();
+                        }), 1)
+                .subscribe());
+
+        // Recreate the subscription after an outage. SSE writes must stay off Lettuce's I/O threads.
+        subscriptions.add(Flux.defer(() -> redis.listenToChannel(channel).map(message -> message.getMessage()))
+                .subscribeOn(Schedulers.boundedElastic())
+                .publishOn(Schedulers.boundedElastic(), 256)
+                .retryWhen(Retry.backoff(Long.MAX_VALUE, Duration.ofSeconds(1))
+                        .maxBackoff(Duration.ofSeconds(30))
+                        .doBeforeRetry(retry -> log.warn("Redis chat subscription failed; reconnecting")))
+                .subscribe(this::receive));
+    }
+
+    @PreDestroy
+    void stop() {
+        subscriptions.dispose();
+    }
+
+    public synchronized void publish(String userId, ObjectNode event) {
+        ObjectNode envelope = project(userId, event);
+        if (envelope == null) return;
+        envelope.put("source", nodeId).put("target", userId);
+        if (outbound.tryEmitNext(envelope.toString()).isFailure()) {
+            log.debug("Redis chat queue unavailable; dropping notification");
+        }
+    }
+
+    private void receive(String payload) {
+        try {
+            JsonNode envelope = mapper.readTree(payload);
+            String source = envelope.path("source").asText("");
+            if (source.isBlank() || nodeId.equals(source)) return;
+            String target = envelope.path("target").textValue();
+            ObjectNode event = project(target, envelope);
+            if (event != null) hub.pushToAll(target, event);
+        } catch (JsonProcessingException | RuntimeException e) {
+            log.debug("Ignoring invalid or undeliverable Redis chat notification");
+        }
+    }
+
+    // Rebuild on both boundaries so previews, bodies and unrelated signal types cannot cross.
+    private ObjectNode project(String target, JsonNode event) {
+        String type = event.path("type").textValue();
+        if (!"new-message".equals(type) && !"message-changed".equals(type)) return null;
+        String from = event.path("from").textValue();
+        String to = event.path("to").textValue();
+        String id = event.path("message_id").textValue();
+        if (from == null || from.isBlank() || to == null || to.isBlank() || id == null || id.isBlank()
+                || (!from.equals(target) && !to.equals(target))) return null;
+        return mapper.createObjectNode().put("type", type).put("from", from).put("to", to).put("message_id", id);
+    }
+}

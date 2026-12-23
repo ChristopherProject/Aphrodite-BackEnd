@@ -4,6 +4,7 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import it.adrian.code.repository.MessageRepository;
 import it.adrian.code.repository.UserRepository;
+import it.adrian.code.signaling.RealtimeNotifier;
 import it.adrian.code.util.TimeUtil;
 import it.adrian.code.web.exception.ApiException;
 import lombok.RequiredArgsConstructor;
@@ -32,7 +33,7 @@ public class ChatService {
     private final SocialService social;
     private final RestrictionService restrictions;
     private final org.springframework.beans.factory.ObjectProvider<PrivacyService> privacyProvider;
-    private final org.springframework.beans.factory.ObjectProvider<it.adrian.code.signaling.RealtimeNotifier> notifierProvider;
+    private final RealtimeNotifier notifier;
     private final ObjectMapper mapper = new ObjectMapper();
 
     private static String enforceLimit(String body, String fieldName) {
@@ -57,10 +58,7 @@ public class ChatService {
         if (!canSend(fromId, toId)) return Optional.empty();
         String content = enforceLimit(body, "message");
         String messageId = messages.insertMessage(fromId, toId, content, TimeUtil.nowFormatted());
-        it.adrian.code.signaling.RealtimeNotifier notifier = notifierProvider.getIfAvailable();
-        if (notifier != null) {
-            notifier.notifyNewMessage(toId, fromId, messageId, content);
-        }
+        notifier.notifyNewMessage(toId, fromId, messageId, content);
         return Optional.of(messageId);
     }
 
@@ -101,7 +99,10 @@ public class ChatService {
         Optional<Document> msg = messages.findById(messageId);
         if (msg.isEmpty()) return false;
         if (!callerUserId.equals(msg.get().getString("from"))) return false;
-        return messages.updateContent(messageId, enforceLimit(newContent, "message_content"));
+        boolean direct = isDirect(msg.get(), messageId, callerUserId);
+        if (!messages.updateContent(messageId, enforceLimit(newContent, "message_content"))) return false;
+        if (direct) notifyChange(msg.get(), messageId);
+        return true;
     }
 
     /***
@@ -114,7 +115,20 @@ public class ChatService {
         Optional<Document> msg = messages.findById(messageId);
         if (msg.isEmpty()) return false;
         if (!callerUserId.equals(msg.get().getString("from"))) return false;
-        return messages.delete(messageId);
+        boolean direct = isDirect(msg.get(), messageId, callerUserId);
+        if (!messages.delete(messageId)) return false;
+        if (direct) notifyChange(msg.get(), messageId);
+        return true;
+    }
+
+    private boolean isDirect(Document doc, String id, String caller) {
+        // A legacy recipient can also identify a group. Resolve before deleting.
+        return doc.containsKey("group_id") ? doc.get("group_id") == null
+                : messages.findDirectForParticipant(id, caller).isPresent();
+    }
+
+    private void notifyChange(Document doc, String id) {
+        notifier.notifyChange(doc.getString("from"), doc.getString("to"), id);
     }
 
     /***
@@ -130,7 +144,9 @@ public class ChatService {
         String peer = callerUserId.equals(parent.getString("from")) ? parent.getString("to") : parent.getString("from");
         if (!canSend(callerUserId, peer)) return Optional.empty();
         String text = enforceLimit(content, "content");
-        return messages.appendReply(messageId, callerUserId, text, TimeUtil.nowFormatted());
+        var result = messages.appendReply(messageId, callerUserId, text, TimeUtil.nowFormatted());
+        if (result.isPresent()) notifyChange(parent, messageId);
+        return result;
     }
 
     /***
@@ -156,6 +172,8 @@ public class ChatService {
         attribution.put("message_id", messageId);
         Document origin = new Document(attribution);
         String content = doc.getString("message");
-        return Optional.of(messages.insertForwarded(callerUserId, targetUserId, content, TimeUtil.nowFormatted(), origin));
+        String id = messages.insertForwarded(callerUserId, targetUserId, content, TimeUtil.nowFormatted(), origin);
+        notifier.notifyNewMessage(targetUserId, callerUserId, id, null);
+        return Optional.of(id);
     }
 }

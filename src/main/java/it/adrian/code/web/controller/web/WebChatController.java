@@ -1,6 +1,7 @@
 package it.adrian.code.web.controller.web;
 
 import com.fasterxml.jackson.databind.JsonNode;
+import it.adrian.code.service.ChatHistoryService;
 import it.adrian.code.service.ChatService;
 import it.adrian.code.service.MediaService;
 import it.adrian.code.service.SocialService;
@@ -9,6 +10,7 @@ import it.adrian.code.web.exception.ApiException;
 import it.adrian.code.web.security.AuthUser;
 import it.adrian.code.web.security.AuthenticatedUser;
 import lombok.RequiredArgsConstructor;
+import org.bson.Document;
 import org.springframework.stereotype.Controller;
 import org.springframework.ui.Model;
 import org.springframework.web.bind.annotation.DeleteMapping;
@@ -34,6 +36,7 @@ import java.util.Map;
 public class WebChatController {
 
     private final ChatService chat;
+    private final ChatHistoryService history;
     private final SocialService social;
     private final UserService users;
     private final MediaService media;
@@ -62,6 +65,23 @@ public class WebChatController {
     public List<JsonNode> messages(@AuthUser AuthenticatedUser caller,
                                    @PathVariable String peerId) {
         return chat.conversation(caller.userId(), peerId);
+    }
+
+    /** Use the timestamp and _id of the oldest visible item for the next page. */
+    @GetMapping("/web/chat/{peerId}/history")
+    @ResponseBody
+    public ChatHistoryService.Page history(@AuthUser AuthenticatedUser caller,
+                                           @PathVariable String peerId,
+                                           @RequestParam(required = false) String before,
+                                           @RequestParam(required = false) String beforeId) {
+        return history.page(caller.userId(), peerId, before, beforeId);
+    }
+
+    @GetMapping("/web/chat/{peerId}/messages/{messageId}")
+    @ResponseBody
+    public Document message(@AuthUser AuthenticatedUser caller, @PathVariable String peerId,
+                            @PathVariable String messageId) {
+        return history.message(caller.userId(), peerId, messageId);
     }
 
     /***
