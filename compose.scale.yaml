@@ -1,0 +1,26 @@
+# Use together with compose.yaml. All three entry points are local test listeners.
+services:
+  app:
+    environment:
+      R2_PUBLIC_DOMAIN: /media/
+
+  app2:
+    extends:
+      file: compose.yaml
+      service: app
+    environment:
+      R2_PUBLIC_DOMAIN: /media/
+
+  web:
+    depends_on:
+      app2:
+        condition: service_healthy
+    volumes:
+      - ./ops/scale/nginx:/etc/nginx/aphrodite:ro
+    ports:
+      - "127.0.0.1:8081:8081"
+      - "127.0.0.1:8082:8082"
+
+  prometheus:
+    volumes:
+      - ./ops/scale/prometheus.yml:/etc/prometheus/prometheus.yml:ro

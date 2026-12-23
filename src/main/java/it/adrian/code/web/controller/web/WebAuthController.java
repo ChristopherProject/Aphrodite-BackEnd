@@ -11,6 +11,7 @@ import it.adrian.code.service.RegistrationService;
 import it.adrian.code.service.TwoFactorService;
 import it.adrian.code.web.exception.ApiException;
 import it.adrian.code.web.security.JwtAuthenticationFilter;
+import it.adrian.code.web.security.SessionCookieCodec;
 import jakarta.servlet.http.Cookie;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
@@ -302,7 +303,8 @@ public class WebAuthController {
     private void installTokens(HttpServletResponse response, String access, String refresh) {
         long accessTtl = access == null || access.isEmpty() ? 0 : props.getJwt().getExpirationSeconds();
         long refreshTtl = refresh == null || refresh.isEmpty() ? 0 : props.getJwt().getRefreshExpirationSeconds();
-        response.addCookie(buildCookie(JwtAuthenticationFilter.SESSION_COOKIE_NAME, access, (int) accessTtl));
+        response.addCookie(buildCookie(JwtAuthenticationFilter.SESSION_COOKIE_NAME,
+                SessionCookieCodec.encode(access), (int) accessTtl));
         response.addCookie(buildCookie(REFRESH_COOKIE_NAME, refresh, (int) refreshTtl));
     }
 

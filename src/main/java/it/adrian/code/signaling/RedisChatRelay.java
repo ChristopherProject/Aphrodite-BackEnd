@@ -4,6 +4,9 @@ import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ObjectNode;
+import io.micrometer.core.instrument.FunctionCounter;
+import io.micrometer.core.instrument.MeterRegistry;
+import io.micrometer.core.instrument.binder.MeterBinder;
 import jakarta.annotation.PostConstruct;
 import jakarta.annotation.PreDestroy;
 import lombok.extern.slf4j.Slf4j;
@@ -22,12 +25,30 @@ import reactor.util.retry.Retry;
 import java.time.Duration;
 import java.util.UUID;
 import java.util.concurrent.ArrayBlockingQueue;
+import java.util.concurrent.atomic.LongAdder;
 
 /** Best-effort cross-node invalidations for persisted direct messages. */
 @Component
 @ConditionalOnProperty(name = "aphrodite.chat.redis.enabled", havingValue = "true")
 @Slf4j
-public class RedisChatRelay {
+public class RedisChatRelay implements MeterBinder {
+    private final LongAdder published = new LongAdder();
+    private final LongAdder failed = new LongAdder();
+    private final LongAdder dropped = new LongAdder();
+    private final LongAdder retries = new LongAdder();
+
+    @Override
+    public void bindTo(MeterRegistry registry) {
+        FunctionCounter.builder("aphrodite.chat.notifications", published, LongAdder::doubleValue)
+                .tag("result", "published").register(registry);
+        FunctionCounter.builder("aphrodite.chat.notifications", failed, LongAdder::doubleValue)
+                .tag("result", "failed").register(registry);
+        FunctionCounter.builder("aphrodite.chat.notifications", dropped, LongAdder::doubleValue)
+                .tag("result", "dropped").register(registry);
+        FunctionCounter.builder("aphrodite.chat.subscription.retries", retries, LongAdder::doubleValue)
+                .register(registry);
+    }
+
     private final String nodeId = UUID.randomUUID().toString();
     private final ReactiveStringRedisTemplate redis;
     private final SseSignalingHub hub;
@@ -53,8 +74,10 @@ public class RedisChatRelay {
                 .publishOn(Schedulers.boundedElastic(), 1)
                 .concatMap(body -> Mono.defer(() -> redis.convertAndSend(channel, body))
                         .timeout(Duration.ofSeconds(2))
+                        .doOnNext(count -> published.increment())
                         .onErrorResume(error -> {
-                            log.warn("Redis chat publish failed; local delivery unaffected");
+                            failed.increment();
+                            log.debug("Redis chat publish failed, local delivery unaffected");
                             return Mono.empty();
                         }), 1)
                 .subscribe());
@@ -65,7 +88,10 @@ public class RedisChatRelay {
                 .publishOn(Schedulers.boundedElastic(), 256)
                 .retryWhen(Retry.backoff(Long.MAX_VALUE, Duration.ofSeconds(1))
                         .maxBackoff(Duration.ofSeconds(30))
-                        .doBeforeRetry(retry -> log.warn("Redis chat subscription failed; reconnecting")))
+                        .doBeforeRetry(retry -> {
+                            retries.increment();
+                            log.warn("Redis chat subscription failed, reconnecting");
+                        }))
                 .subscribe(this::receive));
     }
 
@@ -79,7 +105,8 @@ public class RedisChatRelay {
         if (envelope == null) return;
         envelope.put("source", nodeId).put("target", userId);
         if (outbound.tryEmitNext(envelope.toString()).isFailure()) {
-            log.debug("Redis chat queue unavailable; dropping notification");
+            dropped.increment();
+            log.debug("Redis chat queue unavailable, dropping notification");
         }
     }
 

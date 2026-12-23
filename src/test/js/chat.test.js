@@ -76,7 +76,13 @@ function client(respond) {
         return fire('chatList:click', { target: { closest: () => contact } });
     }
     fire('document:aphrodite-connected');
-    return { ...elements, requests, timers, select, fire, send: () => fire('sendBtn:click') };
+    function tick() {
+        assert.equal(timers.size, 1);
+        const [run] = timers;
+        timers.delete(run);
+        return run();
+    }
+    return { ...elements, document, requests, timers, tick, select, fire, send: () => fire('sendBtn:click') };
 }
 
 test('SSE reads one changed row, preserves scroll and handles edits and deletes', async () => {
@@ -105,7 +111,7 @@ test('SSE reads one changed row, preserves scroll and handles edits and deletes'
     await settle();
     assert.equal(box.children.length, 50);
     assert.equal(box.firstElementChild, original);
-    assert.equal(ui.timers.size, 0);
+    assert.equal(ui.timers.size, 1, 'a single revision check stays armed while connected');
 });
 
 test('older page uses both cursor fields and keeps its anchor, reconnect reconciles a deletion', async () => {
@@ -127,7 +133,7 @@ test('older page uses both cursor fields and keeps its anchor, reconnect reconci
     first = [row(4)];
     await ui.fire('document:aphrodite-connected');
     await settle();
-    assert.equal(ui.timers.size, 0);
+    assert.equal(ui.timers.size, 1, 'reconnection replaces the fallback timer');
     assert.equal(ui.messages.children.length, 3);
     assert.match(ui.messages.children.at(-1).html, /text 4/);
 });
@@ -168,4 +174,107 @@ test('a late response from the previous peer cannot overwrite the active chat', 
     await settle();
     assert.equal(ui.messages.children.length, 1);
     assert.match(ui.messages.firstElementChild.html, /text 2/);
+});
+
+test('a live SSE stream can miss inserts, edits and deletes without requiring a reconnect', async () => {
+    let items = [row(1)];
+    const ui = client(url => {
+        if (url.endsWith('/revisions')) {
+            return Response.json({ items: items.map(({ _id, revision, timestamp }) => ({ _id, revision, timestamp })), hasMore: false });
+        }
+        return Response.json({ items, hasMore: false });
+    });
+    await ui.select('bob');
+    await settle();
+    await ui.tick();
+    assert.deepEqual(ui.requests, ['/web/chat/bob/history', '/web/chat/bob/revisions']);
+    items.push(row(2));
+    await ui.tick();
+    assert.equal(ui.messages.children.length, 2);
+    items[0] = { ...row(1), revision: 1, message: 'corrected' };
+    await ui.tick();
+    assert.match(ui.messages.firstElementChild.html, /corrected/);
+    items[0].revision = 2; // E.g. a reply which leaves the rendered bubble identical.
+    await ui.tick();
+    items = [items[0]];
+    await ui.tick();
+    assert.equal(ui.messages.children.length, 1);
+    await ui.tick();
+    assert.equal(ui.requests.at(-1), '/web/chat/bob/revisions');
+    assert.equal(ui.requests.filter(url => url.endsWith('/history')).length, 5);
+    items = [];
+    await ui.tick();
+    assert.equal(ui.messages.children.length, 0);
+});
+
+test('only a divergent older page reloads, preserving the newest bubble', async () => {
+    const head = Array.from({ length: 50 }, (_, i) => row(150 + i));
+    let previous = [row(149)];
+    const ui = client(url => {
+        const cursor = new URL(url, 'https://example.test').searchParams.get('beforeId');
+        return Response.json(cursor ? { items: previous, hasMore: false } : { items: head, hasMore: true });
+    });
+    await ui.select('bob');
+    await settle();
+    await ui.olderMessages.onclick();
+    const latest = ui.messages.children.at(-1);
+    previous = [{ ...row(149), revision: 2, message: 'older edit' }];
+    await ui.tick();
+    assert.match(ui.messages.firstElementChild.html, /older edit/);
+    assert.equal(ui.messages.children.at(-1), latest);
+    assert.equal(ui.requests.filter(url => url.endsWith('/history')).length, 1);
+    assert.match(ui.requests.at(-1), /history\?.*beforeId=150/);
+    previous = [];
+    await ui.tick();
+    assert.equal(ui.messages.children.length, 50);
+});
+
+test('revision checks await completion, pause in background and cancel on conversation change', async () => {
+    let release, signal;
+    const ui = client((url, opts) => {
+        if (url.includes('/bob/revisions')) {
+            signal = opts.signal;
+            return new Promise(resolve => { release = resolve; });
+        }
+        return Response.json({ items: [], hasMore: false });
+    });
+    await ui.select('bob');
+    await settle();
+    const pending = ui.tick();
+    await settle();
+    assert.equal(ui.timers.size, 0);
+    await ui.select('other');
+    assert.equal(signal.aborted, true);
+    release(Response.json({ items: [row(1)], hasMore: false }));
+    await pending;
+    assert.equal(ui.timers.size, 1);
+    assert.equal(ui.requests.filter(url => url === '/web/chat/bob/history').length, 1);
+    ui.document.hidden = true;
+    await ui.fire('document:visibilitychange');
+    assert.equal(ui.timers.size, 0);
+    ui.document.hidden = false;
+    await ui.fire('document:visibilitychange');
+    await settle();
+    await ui.tick();
+    assert.equal(ui.requests.at(-1), '/web/chat/other/revisions');
+});
+
+test('a long disconnect does not eagerly read the whole backlog', async () => {
+    let last = 149;
+    const ui = client(url => {
+        const before = new URL(url, 'https://example.test').searchParams.get('beforeId');
+        const end = before ? Number(before) - 1 : last;
+        const items = Array.from({ length: 50 }, (_, i) => row(end - 49 + i));
+        return Response.json({ items, hasMore: end > 149 });
+    });
+    await ui.select('bob');
+    await settle();
+    last = 999;
+    await ui.fire('document:aphrodite-connected');
+    await settle();
+    assert.equal(ui.requests.length, 3, 'initial page and two recovery pages');
+    assert.equal(ui.messages.children.length, 100);
+    assert.equal(ui.olderMessages.hidden, false);
+    await ui.olderMessages.onclick();
+    assert.match(ui.messages.firstElementChild.html, /text 850/);
 });

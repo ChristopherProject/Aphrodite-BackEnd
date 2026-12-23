@@ -26,7 +26,6 @@ public class SocialService {
      * @return true on insertion, false if already friends or caller missing.
      */
     public boolean addFriend(String userId, String friendId) {
-        if (users.findById(userId).isEmpty()) return false;
         return users.addFriend(userId, friendId);
     }
 

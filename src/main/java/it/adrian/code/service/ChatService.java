@@ -20,7 +20,7 @@ import java.util.Optional;
 /**
  * Messaging operations: send, edit, delete, reply and load conversation
  * history. Sending is gated by mutual friendship and the recipient's blocked
- * list (handled by {@link SocialService}).
+ * list. The recipient may also allow messages from everyone.
  */
 @Service
 @RequiredArgsConstructor
@@ -30,9 +30,8 @@ public class ChatService {
 
     private final MessageRepository messages;
     private final UserRepository users;
-    private final SocialService social;
     private final RestrictionService restrictions;
-    private final org.springframework.beans.factory.ObjectProvider<PrivacyService> privacyProvider;
+    private final PrivacyService privacy;
     private final RealtimeNotifier notifier;
     private final ObjectMapper mapper = new ObjectMapper();
 
@@ -55,20 +54,16 @@ public class ChatService {
      *         the sender is blocked or the two users are not mutual friends.
      */
     public Optional<String> send(String fromId, String toId, String body) {
-        if (!canSend(fromId, toId)) return Optional.empty();
+        if (!canSend(fromId, toId, false)) return Optional.empty();
         String content = enforceLimit(body, "message");
         String messageId = messages.insertMessage(fromId, toId, content, TimeUtil.nowFormatted());
         notifier.notifyNewMessage(toId, fromId, messageId, content);
         return Optional.of(messageId);
     }
 
-    private boolean canSend(String fromId, String toId) {
+    private boolean canSend(String fromId, String toId, boolean forwarding) {
         restrictions.assertAllowed(fromId, RestrictionService.RESTRICT_MESSAGE);
-        if (users.findById(toId).isEmpty() || social.eitherBlocked(fromId, toId)) return false;
-        PrivacyService privacy = privacyProvider.getIfAvailable();
-        return privacy == null
-                ? social.areFriends(fromId, toId)
-                : privacy.canSee(toId, fromId, PrivacyService.FIELD_MESSAGES);
+        return privacy.canMessage(fromId, toId, forwarding);
     }
 
     /***
@@ -142,7 +137,7 @@ public class ChatService {
         Document parent = messages.findDirectForParticipant(messageId, callerUserId).orElse(null);
         if (parent == null) return Optional.empty();
         String peer = callerUserId.equals(parent.getString("from")) ? parent.getString("to") : parent.getString("from");
-        if (!canSend(callerUserId, peer)) return Optional.empty();
+        if (!canSend(callerUserId, peer, false)) return Optional.empty();
         String text = enforceLimit(content, "content");
         var result = messages.appendReply(messageId, callerUserId, text, TimeUtil.nowFormatted());
         if (result.isPresent()) notifyChange(parent, messageId);
@@ -163,7 +158,7 @@ public class ChatService {
         if (orig.isEmpty()) return Optional.empty();
         Document doc = orig.get();
         String origFrom = doc.getString("from");
-        if (!canSend(callerUserId, targetUserId) || !social.areFriends(callerUserId, targetUserId)) {
+        if (!canSend(callerUserId, targetUserId, true)) {
             return Optional.empty();
         }
         Map<String, Object> attribution = new LinkedHashMap<>();

@@ -62,6 +62,30 @@ public class UserRepository {
                 .into(new ArrayList<>());
     }
 
+    public record MessageRelationship(boolean blocked, boolean mutual, String policy) {}
+
+    /** One indexed read of both participants. Large contact lists stay in MongoDB. */
+    public Optional<MessageRelationship> messageRelationship(String sender, String recipient) {
+        var from = new Document("$literal", sender);
+        var to = new Document("$literal", recipient);
+        var peer = new Document("$cond", List.of(new Document("$eq", List.of("$_id", from)), to, from));
+        var projection = new Document("_id", 1)
+                .append("friend", new Document("$in", List.of(peer, new Document("$ifNull", List.of("$friends", List.of())))))
+                .append("blocked", new Document("$in", List.of(peer, new Document("$ifNull", List.of("$enemies", List.of())))))
+                .append("policy", "$privacy.messages");
+        var pair = users.find(Filters.in("_id", sender, recipient)).projection(projection).into(new ArrayList<>());
+        if (pair.size() != (sender.equals(recipient) ? 1 : 2)) return Optional.empty();
+        boolean mutual = true;
+        boolean blocked = false;
+        String policy = null;
+        for (Document row : pair) {
+            mutual &= row.getBoolean("friend", false);
+            blocked |= row.getBoolean("blocked", false);
+            if (recipient.equals(row.getString("_id"))) policy = row.getString("policy");
+        }
+        return Optional.of(new MessageRelationship(blocked, mutual, policy));
+    }
+
     public List<Document> findPublicProfiles(Set<String> ids) {
         if (ids.isEmpty()) return List.of();
         return users.find(Filters.in("_id", ids))
@@ -176,7 +200,7 @@ public class UserRepository {
      * @return list of restriction tokens applied to the user (never null).
      */
     public List<String> getRestrictions(String userId) {
-        Document doc = users.find(Filters.eq("_id", userId)).first();
+        Document doc = users.find(Filters.eq("_id", userId)).projection(Projections.include("restrictions")).first();
         if (doc == null) return new ArrayList<>();
         List<String> r = doc.getList("restrictions", String.class);
         return r == null ? new ArrayList<>() : r;
@@ -285,7 +309,7 @@ public class UserRepository {
      *         migrated on startup by {@code EnemiesFieldMigration}.
      */
     public List<String> getBlocked(String userId) {
-        Document doc = users.find(Filters.eq("_id", userId)).first();
+        Document doc = users.find(Filters.eq("_id", userId)).projection(Projections.include("enemies")).first();
         if (doc == null) return new ArrayList<>();
         List<String> enemies = doc.getList("enemies", String.class);
         return enemies == null ? new ArrayList<>() : enemies;
@@ -298,11 +322,8 @@ public class UserRepository {
      * @return true if added; false if already present.
      */
     public boolean addFriend(String userId, String friendId) {
-        List<String> friends = getFriends(userId);
-        if (friends.contains(friendId)) return false;
-        friends.add(friendId);
-        users.updateOne(Filters.eq("_id", userId), Updates.set("friends", friends));
-        return true;
+        return users.updateOne(Filters.eq("_id", userId), Updates.addToSet("friends", friendId))
+                .getModifiedCount() == 1;
     }
 
     /***
@@ -320,12 +341,8 @@ public class UserRepository {
      * @param blockedId the user to mark as enemy (also removed from friends)
      */
     public void addBlocked(String userId, String blockedId) {
-        List<String> enemies = getBlocked(userId);
-        if (!enemies.contains(blockedId)) {
-            enemies.add(blockedId);
-            users.updateOne(Filters.eq("_id", userId), Updates.set("enemies", enemies));
-        }
-        users.updateOne(Filters.eq("_id", userId), Updates.pull("friends", blockedId));
+        users.updateOne(Filters.eq("_id", userId), Updates.combine(
+                Updates.addToSet("enemies", blockedId), Updates.pull("friends", blockedId)));
     }
 
     /***

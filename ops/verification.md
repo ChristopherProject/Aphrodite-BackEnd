@@ -19,15 +19,15 @@ APHRODITE_INTEGRATION=true mvn -B -ntp test -Dtest='*IntegrationTest'
 
 - MongoDB runs on 127.0.0.1 port 27017. Tests create and drop only their
   own uniquely named databases. They exercise tied timestamps, edits, group
-  history, reverse contact membership, comment paging and author batching.
+  history, mixed legacy and new message IDs, revisions, projected membership,
+  concurrent contact updates, comment paging and author batching.
 - Redis runs on 127.0.0.1 port 6379. The chat test uses independent Spring
   contexts. The call test uses three clients, including two nodes with a
   stream for the same recipient. It covers offer, answer, ICE, hangup,
   offline delivery and a missing acknowledgement. The tests use random
   namespaces and expiring routing entries.
-- The signaling test observes the server-side event handoff. A separate
-  two-browser audio/video call is needed to validate devices, permissions
-  and network traversal.
+- The Redis integration test observes server-side signaling. The scaled job
+  below also verifies audio and video in isolated browser contexts.
 
 ## SSE load test
 
@@ -51,6 +51,34 @@ to its read on the same runner, including queuing while the rest of the batch
 is sent and read. Runner scheduling and hardware affect these results. Use
 repeated measurements on the same hardware for performance comparisons.
 
+## Application workload and recovery
+
+The CI matrix starts a single-node stack and a separate, disposable
+[two-node stack](README.md#two-application-replicas). Both run the smoke
+checks. The scaled job installs Playwright and its Chromium build on Ubuntu
+24.04. Each scenario registers synthetic users with the regular browser forms,
+receives local test mail via Mailpit and creates mutual contacts. The tests
+use only fixed local application addresses.
+
+| Job output | What it verifies |
+| --- | --- |
+| `WEBRTC_OK` | Two isolated Chromium contexts use different JVMs. Both receive audio packets and decode video frames. Hanging up closes both peer connections. Video and audio use simulated devices with local ICE only. |
+| `STACK_LOAD` and `STACK_OP` | Nginx distributes 720 measured requests across both JVMs. Twelve users each run two sequential request loops concurrently. Each loop sends 30 requests across messaging, history, contacts, presence, feed and revisions. The test compares all 120 acknowledged message IDs against history on both sides. |
+| `RECOVERY_OK` | With Redis stopped and SSE still open, an active recipient on a different node sees an insert, edit and deletion. Each must appear within 30 seconds. Redis restarts in a cleanup block. |
+| `FAILOVER_OK` | The job identifies and stops the replica serving a live stream. The browser reconnects through Nginx to the other node and displays one copy of both the existing and new message. A separate test checks ten page loads on a single surviving JVM. |
+
+Load timings include browser-side HTTP request and JSON processing.
+Registration, startup and final reconciliation are outside the measured
+interval. Each result depends on the runner. This bounded mix exercises
+application behavior and has no capacity guarantee. The separate 2,000-stream
+test measures the SSE path only. The interruption scripts are restricted to
+the disposable GitHub Actions Compose project.
+
+Before broader rollout, test a sustained workload with representative data,
+traffic spikes, large histories, TURN and real devices. Validate dashboards and
+restore a backup to a separate environment. Start with an opt-in pilot, measure
+HTTP latency, reconnects and notification drops, and keep a rollback available.
+
 ## Deployment checks
 
 Run `docker compose config --format json | node ops/check-compose.mjs`
@@ -62,7 +90,7 @@ startup. CI starts a separate disposable stack and cleans up its own volumes.
 | Local services and published ports | Normalized Compose configuration check, loopback bindings and mock providers |
 | Application process | Runtime UID check in the Compose smoke suite |
 | Management | Health and Prometheus only on the separate management server. The default listener is 127.0.0.1 port 9091. Compose makes it reachable inside its network only. |
-| Dashboard | Prometheus target, histogram, SSE gauge and delivery counters, provisioned Grafana dashboard and panel expressions |
+| Dashboard | Per-replica scrapes, histogram, SSE gauge, delivery and relay counters, evaluated alert rules, provisioned Grafana dashboard and panel expressions |
 | API contract | Opt-in API docs, declared public and authenticated operations, comment paging, media body and disabled UI submission |
 | Production profile | Existing application configuration rules run during bean initialization. The positive and negative startup cases use synthetic test settings. |
 | CI permissions | Read-only repository contents and checkout without persisted credentials |

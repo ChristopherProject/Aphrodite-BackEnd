@@ -1,0 +1,27 @@
+groups:
+  - name: aphrodite
+    interval: 15s
+    rules:
+      - alert: AphroditeReplicaUnavailable
+        expr: up{job="aphrodite"} == 0
+        for: 1m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Prometheus cannot reach {{ $labels.instance }}"
+      - alert: AphroditeChatNotificationsMissed
+        expr: sum by (instance) (increase(aphrodite_chat_notifications_total{job="aphrodite",result=~"failed|dropped"}[5m])) > 0
+        labels:
+          severity: warning
+        annotations:
+          summary: "Check Redis and the notification queue on {{ $labels.instance }}"
+      - alert: AphroditeHttpErrors
+        expr: |
+          sum(rate(http_server_requests_seconds_count{job="aphrodite",status=~"5.."}[5m]))
+            / sum(rate(http_server_requests_seconds_count{job="aphrodite"}[5m])) > 0.02
+          and sum(increase(http_server_requests_seconds_count{job="aphrodite"}[5m])) >= 100
+        for: 5m
+        labels:
+          severity: critical
+        annotations:
+          summary: "HTTP 5xx responses exceed 2% for five minutes"

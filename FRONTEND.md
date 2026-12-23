@@ -89,8 +89,14 @@ The session lives on **two HTTP-only cookies** set by the backend; the JS never 
 
 | Cookie | Lifetime | Use |
 |---|---|---|
-| `aphrodite_session` | 15 min | Short JWT, auto-sent on every same-origin fetch |
-| `aphrodite_refresh` | 7 days | Refresh token, sent only to `/web/auth/refresh` and `/web/logout` |
+| `aphrodite_session` | 15 min | Compact browser transport for the access token |
+| `aphrodite_refresh` | 7 days | HTTP-only refresh cookie with path `/` |
+
+The server encodes the existing envelope as a bounded `gz1.` cookie to keep
+browser headers small. Older cookies remain readable. REST bearer tokens
+and server-side validation are unchanged. During a rolling upgrade, route
+browser requests to replicas that understand this format. Older releases
+cannot read newly issued cookies.
 
 ### `refresh.js` (loaded by `sidebar.jspf`)
 Runs `setInterval(rotate, 14*60*1000)`. Calls `POST /web/auth/refresh`; on `ok:false` redirects to `/login`. Backend rotates both cookies in the same response.
@@ -130,9 +136,19 @@ The older messages button requests the preceding page using `before` and
 trigger a single-message read. Unchanged bubbles keep their DOM nodes and
 readers scrolled up stay in place. Switching conversations aborts old reads.
 
-The client reconciles loaded pages after reconnection or when the tab becomes
-visible. When SSE is unavailable it retries every 15 seconds while visible.
-Secret chat history continues to come from IndexedDB.
+For an active, visible direct chat the client requests the newest revision page
+every 10–12 seconds while SSE is available, or every 15 seconds while disconnected.
+The timer starts after the previous check completes. It also checks one older
+loaded page per cycle in rotation. Only a mismatch triggers a full page read.
+Older edits can therefore take more than one cycle to appear. The check stops
+in a hidden tab or when switching conversations. The client refreshes on
+reconnection and on returning to the tab, reading at most the loaded page count
+plus one. Older messages remain accessible through the existing button.
+
+SSE reconnects start with a randomized 1–2 second delay. The maximum wait doubles
+up to 20 seconds and resets on success. During WebRTC setup, locally gathered
+ICE candidates wait for the local description to be relayed before being sent
+in order. Secret chat history continues to come from IndexedDB.
 
 ### Message rendering (`renderBody(raw)`)
 Routing logic for the message body:

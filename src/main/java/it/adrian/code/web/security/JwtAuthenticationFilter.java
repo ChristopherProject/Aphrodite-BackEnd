@@ -108,7 +108,7 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
         if (cookies != null) {
             for (Cookie c : cookies) {
                 if (SESSION_COOKIE_NAME.equals(c.getName())) {
-                    return c.getValue();
+                    return SessionCookieCodec.decode(c.getValue());
                 }
             }
         }

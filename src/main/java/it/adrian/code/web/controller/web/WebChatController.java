@@ -77,6 +77,15 @@ public class WebChatController {
         return history.page(caller.userId(), peerId, before, beforeId);
     }
 
+    @GetMapping("/web/chat/{peerId}/revisions")
+    @ResponseBody
+    public ChatHistoryService.Page revisions(@AuthUser AuthenticatedUser caller,
+                                             @PathVariable String peerId,
+                                             @RequestParam(required = false) String before,
+                                             @RequestParam(required = false) String beforeId) {
+        return history.revisions(caller.userId(), peerId, before, beforeId);
+    }
+
     @GetMapping("/web/chat/{peerId}/messages/{messageId}")
     @ResponseBody
     public Document message(@AuthUser AuthenticatedUser caller, @PathVariable String peerId,
