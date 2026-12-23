@@ -23,6 +23,12 @@ public class WebPresenceController {
 
     private final UserService users;
 
+    @GetMapping("/web/user/statuses")
+    @ResponseBody
+    public Map<String, Map<String, Object>> statuses(@AuthUser AuthenticatedUser caller) {
+        return users.contactStatuses(caller.userId());
+    }
+
     /***
      *
      * @param caller authenticated user (auth gate)
@@ -34,6 +40,6 @@ public class WebPresenceController {
     @ResponseBody
     public Map<String, Object> status(@AuthUser AuthenticatedUser caller,
                                       @PathVariable String userId) {
-        return users.getStatus(userId).orElseThrow(() -> ApiException.notFound("user not found"));
+        return users.getStatus(userId, caller.userId()).orElseThrow(() -> ApiException.notFound("user not found"));
     }
 }

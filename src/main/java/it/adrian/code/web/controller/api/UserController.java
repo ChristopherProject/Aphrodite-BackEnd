@@ -41,7 +41,7 @@ public class UserController {
 
     /***
      *
-     * @param caller authenticated user (resolved from JWT, just to gate access)
+     * @param caller requesting user
      * @param userId target user id whose presence to fetch
      * @return {@code {is_online, last_seen}}.
      * @throws ApiException 404 when the target user does not exist.
@@ -49,7 +49,7 @@ public class UserController {
     @GetMapping("/getUserStatus")
     public ResponseEntity<Map<String, Object>> getStatus(@AuthUser AuthenticatedUser caller,
                                                          @RequestParam("user_id") String userId) {
-        return ResponseEntity.ok(users.getStatus(userId)
+        return ResponseEntity.ok(users.getStatus(userId, caller.userId())
                 .orElseThrow(() -> ApiException.notFound("user not found invalid user_id")));
     }
 

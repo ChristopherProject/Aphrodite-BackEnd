@@ -4,7 +4,6 @@ import it.adrian.code.repository.UserRepository;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 
-import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 
@@ -71,11 +70,7 @@ public class SocialService {
      * @return public profile of every friend.
      */
     public List<Map<String, Object>> friendsOf(String userId) {
-        List<Map<String, Object>> out = new ArrayList<>();
-        for (String fid : users.getFriends(userId)) {
-            userService.findById(fid).ifPresent(out::add);
-        }
-        return out;
+        return userService.publicProfiles(users.getFriends(userId));
     }
 
     /***
@@ -84,11 +79,7 @@ public class SocialService {
      * @return public profile of every blocked user (a.k.a. enemy).
      */
     public List<Map<String, Object>> blockedOf(String userId) {
-        List<Map<String, Object>> out = new ArrayList<>();
-        for (String bid : users.getBlocked(userId)) {
-            userService.findById(bid).ifPresent(out::add);
-        }
-        return out;
+        return userService.publicProfiles(users.getBlocked(userId));
     }
 
     /***

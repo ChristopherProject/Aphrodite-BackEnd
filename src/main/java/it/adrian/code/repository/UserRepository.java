@@ -62,6 +62,24 @@ public class UserRepository {
                 .into(new ArrayList<>());
     }
 
+    public List<Document> findPublicProfiles(Set<String> ids) {
+        if (ids.isEmpty()) return List.of();
+        return users.find(Filters.in("_id", ids))
+                .projection(Projections.include("_id", "username", "profile_pic", "biography"))
+                .into(new ArrayList<>());
+    }
+
+    /** The caller already lists each contact. Only the reverse edge is needed. */
+    public List<Document> findContactStatuses(String callerId, Set<String> contacts) {
+        if (contacts.isEmpty()) return List.of();
+        var friends = new Document("$ifNull", List.of("$friends", List.of()));
+        var mutual = new Document("$in", List.of(new Document("$literal", callerId), friends));
+        return users.find(Filters.in("_id", contacts))
+                .projection(new Document("_id", 1).append("last_seen", 1)
+                        .append("policy", "$privacy.last_seen").append("mutual", mutual))
+                .into(new ArrayList<>());
+    }
+
     /***
      *
      * @param username account username (unique on database)
@@ -253,7 +271,7 @@ public class UserRepository {
      * @return list of friend user ids (never null; empty if the user has none).
      */
     public List<String> getFriends(String userId) {
-        Document doc = users.find(Filters.eq("_id", userId)).first();
+        Document doc = users.find(Filters.eq("_id", userId)).projection(Projections.include("friends")).first();
         if (doc == null) return new ArrayList<>();
         List<String> friends = doc.getList("friends", String.class);
         return friends == null ? new ArrayList<>() : friends;

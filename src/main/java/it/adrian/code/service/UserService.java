@@ -10,7 +10,10 @@ import org.bson.Document;
 import org.springframework.stereotype.Service;
 
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
+import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 
@@ -43,6 +46,15 @@ public class UserService {
      */
     public Optional<Map<String, Object>> findById(String userId) {
         return users.findById(userId).map(this::projectPublic);
+    }
+
+    /** Preserve contact list order independently of Mongo's result order. */
+    List<Map<String, Object>> publicProfiles(List<String> ids) {
+        Map<String, Map<String, Object>> byId = new LinkedHashMap<>();
+        for (Document user : users.findPublicProfiles(new LinkedHashSet<>(ids))) {
+            byId.put(user.getString("_id"), projectPublic(user));
+        }
+        return ids.stream().map(byId::get).filter(Objects::nonNull).toList();
     }
 
     public record AuthorProfile(String username, String profilePic) {}
@@ -85,14 +97,18 @@ public class UserService {
         return true;
     }
 
-    /***
-     *
-     * @param userId target user id whose presence we want
-     * @return is_online flag (computed against ONLINE_THRESHOLD_SECONDS) and
-     *         last_seen unix timestamp; empty if the user does not exist.
-     */
-    public Optional<Map<String, Object>> getStatus(String userId) {
-        return getStatus(userId, userId);
+    public Map<String, Map<String, Object>> contactStatuses(String requesterId) {
+        var ids = new LinkedHashSet<>(users.getFriends(requesterId));
+        if (ids.isEmpty()) return Map.of();
+        long now = TimeUtil.nowSeconds();
+        Map<String, Map<String, Object>> statuses = new LinkedHashMap<>();
+        for (Document row : users.findContactStatuses(requesterId, ids)) {
+            String id = row.getString("_id");
+            boolean allowed = requesterId.equals(id) || PrivacyService.allows(
+                    row.getString("policy"), () -> row.getBoolean("mutual", false));
+            statuses.put(id, status(row, allowed, now));
+        }
+        return statuses;
     }
 
     /***
@@ -105,25 +121,16 @@ public class UserService {
     public Optional<Map<String, Object>> getStatus(String userId, String requesterUserId) {
         Optional<Document> userOpt = users.findById(userId);
         if (userOpt.isEmpty()) return Optional.empty();
-        Map<String, Object> status = new LinkedHashMap<>();
         PrivacyService privacy = privacyProvider.getIfAvailable();
         boolean allowed = privacy == null || privacy.canSee(userId, requesterUserId, PrivacyService.FIELD_LAST_SEEN);
-        if (!allowed) {
-            status.put("is_online", false);
-            status.put("last_seen", "private");
-            return Optional.of(status);
-        }
-        Object lastSeen = userOpt.get().get("last_seen");
-        if (lastSeen == null) {
-            status.put("is_online", false);
-            status.put("last_seen", "never");
-        } else {
-            long seen = ((Number) lastSeen).longValue();
-            long now = TimeUtil.nowSeconds();
-            status.put("is_online", (now - seen) <= props.getOnlineThresholdSeconds());
-            status.put("last_seen", seen);
-        }
-        return Optional.of(status);
+        return Optional.of(status(userOpt.get(), allowed, TimeUtil.nowSeconds()));
+    }
+
+    private Map<String, Object> status(Document user, boolean allowed, long now) {
+        if (!allowed) return Map.of("is_online", false, "last_seen", "private");
+        if (!(user.get("last_seen") instanceof Number seen)) return Map.of("is_online", false, "last_seen", "never");
+        return Map.of("is_online", now - seen.longValue() <= props.getOnlineThresholdSeconds(),
+                "last_seen", seen.longValue());
     }
 
     private Map<String, Object> projectPublic(Document doc) {
