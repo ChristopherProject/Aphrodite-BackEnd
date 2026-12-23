@@ -12,7 +12,7 @@ import static org.mockito.Mockito.*;
 class RealtimeNotifierTest {
     private final SseSignalingHub hub = mock(SseSignalingHub.class);
     private final RedisChatRelay relay = mock(RedisChatRelay.class);
-    private final RealtimeNotifier notifier = new RealtimeNotifier(hub, Optional.of(relay));
+    private final RealtimeNotifier notifier = new RealtimeNotifier(hub, Optional.of(relay), Optional.empty());
 
     @Test
     void senderSyncIsSilentAndIncomingToastHasABoundedPreview() {
