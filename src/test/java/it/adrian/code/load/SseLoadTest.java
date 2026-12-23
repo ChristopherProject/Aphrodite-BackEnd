@@ -74,7 +74,8 @@ class SseLoadTest {
             servlet.addMapping("/");
         });
         var streams = new ArrayList<BufferedReader>(CLIENTS);
-        try (var metrics = new SimpleMeterRegistry()) {
+        var metrics = new SimpleMeterRegistry();
+        try {
             server.start();
             var hub = context.getBean(SseSignalingHub.class);
             hub.bindTo(metrics);
@@ -121,10 +122,14 @@ class SseLoadTest {
                     CLIENTS, delay.length, (opened - start) / 1e6, (done - opened) / 1e6,
                     delay[delay.length / 2] / 1e6, delay[delay.length * 95 / 100] / 1e6);
         } finally {
-            if (context.isActive()) context.getBean(SseSignalingHub.class).closeStreams();
-            for (var stream : streams) stream.close();
-            server.stop();
-            context.close();
+            try {
+                if (context.isActive()) context.getBean(SseSignalingHub.class).closeStreams();
+                for (var stream : streams) stream.close();
+            } finally {
+                server.stop();
+                context.close();
+                metrics.close();
+            }
         }
     }
 
