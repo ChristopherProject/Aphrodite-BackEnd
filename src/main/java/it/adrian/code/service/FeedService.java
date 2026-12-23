@@ -68,6 +68,11 @@ public class FeedService {
         var orig = posts.findById(originalPostId);
         if (orig.isEmpty()) return java.util.Optional.empty();
         Document origDoc = orig.get();
+        // A repost stores the original text, media and attribution only in this snapshot.
+        Document origin = origDoc.get("reposted_from", Document.class);
+        if (origin != null) {
+            return java.util.Optional.of(posts.createRepost(authorId, origin));
+        }
         String origAuthorId = origDoc.getString("author_id");
         Map<String, Object> attribution = new LinkedHashMap<>();
         attribution.put("post_id", originalPostId);
@@ -81,30 +86,29 @@ public class FeedService {
 
     /***
      *
-     * @param viewerId caller user id (used to compute liked-by-me + visibility)
-     * @param cursor opaque cursor returned by a previous page (null for first)
+     * @param viewerId caller user id (used to compute liked-by-me)
+     * @param authorId optional author filter
+     * @param cursor timestamp returned by a previous page (null for first)
+     * @param cursorId id returned alongside the timestamp to break ties
      * @param limit page size (clamped to {@code [1, MAX_PAGE_SIZE]})
-     * @return the next page of posts and the {@code nextCursor} to fetch the
-     *         page after this one (null when there are no more posts).
+     * @return posts and the next cursor pair, both cursor fields null at the end.
      */
-    public Map<String, Object> page(String viewerId, Long cursor, Integer limit) {
+    public Map<String, Object> page(String viewerId, String authorId, Long cursor, String cursorId, Integer limit) {
+        if (cursorId != null && (cursor == null || cursorId.isBlank())) {
+            throw ApiException.badRequest("cursorId must be non-empty and supplied with cursor");
+        }
         int pageSize = limit == null ? DEFAULT_PAGE_SIZE : Math.min(MAX_PAGE_SIZE, Math.max(1, limit));
-        List<Document> raw = posts.page(cursor, pageSize);
-        return assemblePage(raw, pageSize, viewerId);
-    }
-
-    /***
-     *
-     * @param viewerId caller user id
-     * @param authorId author user id whose posts to load
-     * @param cursor opaque cursor returned by a previous page (null for first)
-     * @param limit page size
-     * @return the next page of the author's posts and a {@code nextCursor}.
-     */
-    public Map<String, Object> pageByAuthor(String viewerId, String authorId, Long cursor, Integer limit) {
-        int pageSize = limit == null ? DEFAULT_PAGE_SIZE : Math.min(MAX_PAGE_SIZE, Math.max(1, limit));
-        List<Document> raw = posts.pageByAuthor(authorId, cursor, pageSize);
-        return assemblePage(raw, pageSize, viewerId);
+        List<Document> raw = posts.page(authorId, cursor, cursorId, pageSize + 1);
+        boolean hasMore = raw.size() > pageSize;
+        List<Map<String, Object>> items = new ArrayList<>(pageSize);
+        for (int i = 0; i < Math.min(pageSize, raw.size()); i++) {
+            items.add(toView(raw.get(i), viewerId));
+        }
+        Map<String, Object> page = new LinkedHashMap<>();
+        page.put("items", items);
+        page.put("nextCursor", hasMore ? items.get(pageSize - 1).get("created_at") : null);
+        page.put("nextCursorId", hasMore ? items.get(pageSize - 1).get("post_id") : null);
+        return page;
     }
 
     /***
@@ -152,22 +156,6 @@ public class FeedService {
      */
     public boolean delete(String postId, String callerId) {
         return posts.deleteIfOwned(postId, callerId);
-    }
-
-    private Map<String, Object> assemblePage(List<Document> raw, int pageSize, String viewerId) {
-        List<Map<String, Object>> items = new ArrayList<>(raw.size());
-        Long nextCursor = null;
-        for (Document d : raw) {
-            items.add(toView(d, viewerId));
-        }
-        if (raw.size() == pageSize) {
-            Object lastTs = raw.get(raw.size() - 1).get("created_at");
-            if (lastTs instanceof Number n) nextCursor = n.longValue();
-        }
-        Map<String, Object> page = new LinkedHashMap<>();
-        page.put("items", items);
-        page.put("nextCursor", nextCursor);
-        return page;
     }
 
     private Map<String, Object> toView(Document d, String viewerId) {

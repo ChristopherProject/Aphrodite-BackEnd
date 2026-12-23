@@ -56,22 +56,25 @@ public class FeedController {
     /***
      *
      * @param caller authenticated user (used to compute liked-by-me)
-     * @param cursor optional opaque cursor returned by a previous page
+     * @param cursor optional timestamp returned by a previous page
+     * @param cursorId optional post id returned with that timestamp
      * @param limit page size (clamped server-side)
-     * @return {@code {items, nextCursor}} ordered by most recent first.
+     * @return {@code {items, nextCursor, nextCursorId}} ordered by most recent first.
      */
     @GetMapping
     public ResponseEntity<Map<String, Object>> page(@AuthUser AuthenticatedUser caller,
                                                     @RequestParam(value = "cursor", required = false) Long cursor,
+                                                    @RequestParam(value = "cursorId", required = false) String cursorId,
                                                     @RequestParam(value = "limit", required = false) Integer limit) {
-        return ResponseEntity.ok(feed.page(caller.userId(), cursor, limit));
+        return ResponseEntity.ok(feed.page(caller.userId(), null, cursor, cursorId, limit));
     }
 
     /***
      *
      * @param caller authenticated user
      * @param authorId author user id whose posts to load
-     * @param cursor optional cursor
+     * @param cursor optional timestamp returned by a previous page
+     * @param cursorId optional post id returned with that timestamp
      * @param limit page size
      * @return cursor-paginated posts of that author.
      */
@@ -79,8 +82,9 @@ public class FeedController {
     public ResponseEntity<Map<String, Object>> pageByAuthor(@AuthUser AuthenticatedUser caller,
                                                             @PathVariable String authorId,
                                                             @RequestParam(value = "cursor", required = false) Long cursor,
+                                                            @RequestParam(value = "cursorId", required = false) String cursorId,
                                                             @RequestParam(value = "limit", required = false) Integer limit) {
-        return ResponseEntity.ok(feed.pageByAuthor(caller.userId(), authorId, cursor, limit));
+        return ResponseEntity.ok(feed.page(caller.userId(), authorId, cursor, cursorId, limit));
     }
 
     /***

@@ -46,16 +46,18 @@ public class WebFeedController {
     /***
      *
      * @param caller authenticated user
-     * @param cursor optional opaque cursor returned by the previous page
+     * @param cursor optional timestamp returned by the previous page
+     * @param cursorId optional post id returned with that timestamp
      * @param limit page size
-     * @return {@code {items, nextCursor}} for the lazy-loaded timeline.
+     * @return {@code {items, nextCursor, nextCursorId}} for the lazy-loaded timeline.
      */
     @GetMapping("/web/feed/page")
     @ResponseBody
     public Map<String, Object> page(@AuthUser AuthenticatedUser caller,
                                     @RequestParam(value = "cursor", required = false) Long cursor,
+                                    @RequestParam(value = "cursorId", required = false) String cursorId,
                                     @RequestParam(value = "limit", required = false) Integer limit) {
-        return feed.page(caller.userId(), cursor, limit);
+        return feed.page(caller.userId(), null, cursor, cursorId, limit);
     }
 
     /***

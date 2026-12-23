@@ -22,7 +22,7 @@
 
     async function loadPage() {
         loading = true;
-        const url = cursor ? `/web/feed/page?cursor=${cursor}` : '/web/feed/page';
+        const url = cursor ? `/web/feed/page?${cursor}` : '/web/feed/page';
         const res = await fetch(url);
         if (!res.ok) { loading = false; return; }
         const data = await res.json();
@@ -32,10 +32,12 @@
             exhausted = true;
         } else {
             for (const post of data.items) feed.appendChild(renderCard(post));
-            cursor = data.nextCursor;
-            if (cursor == null) {
+            if (data.nextCursor == null) {
                 sentinel.textContent = window.t('ui.feed.end');
                 exhausted = true;
+            } else {
+                cursor = new URLSearchParams({ cursor: data.nextCursor });
+                if (data.nextCursorId != null) cursor.set('cursorId', data.nextCursorId);
             }
         }
         loading = false;
@@ -50,7 +52,7 @@
             : '';
         const head = post.reposted_from || post;
         const mediaHtml = head.media_url ? renderPostMedia(head.media_url, head.media_type) : '';
-        const avatarSrc = safeUrl(head.author_profile_pic) || '/images/default-avatar.png';
+        const avatarSrc = safeUrl(head.author_profile_pic) || '/images/default-avatar.svg';
         card.innerHTML = `
             ${repostBanner}
             <div class="post-head">
@@ -64,7 +66,7 @@
             ${mediaHtml}
             <div class="post-actions">
                 <button data-action="like" class="${post.liked_by_me ? 'liked' : ''}">♥ <span data-like-count>${post.like_count}</span></button>
-                <button data-action="comment">💬 <span>${post.comment_count}</span></button>
+                <button data-action="comment">💬 <span data-comment-count>${post.comment_count}</span></button>
                 <button data-action="repost" title="${window.t('ui.action.repost')}">🔁</button>
             </div>
         `;
@@ -79,21 +81,30 @@
         if (btn.dataset.action === 'like') {
             const liked = btn.classList.contains('liked');
             const method = liked ? 'DELETE' : 'POST';
-            const res = await fetch(`/web/feed/${postId}/like`, { method });
-            if (res.ok) {
-                btn.classList.toggle('liked');
-                const counter = btn.querySelector('[data-like-count]');
-                counter.textContent = Number(counter.textContent) + (liked ? -1 : 1);
+            btn.disabled = true;
+            try {
+                const res = await fetch(`/web/feed/${postId}/like`, { method });
+                if (res.ok && (await res.json()).ok) {
+                    btn.classList.toggle('liked', !liked);
+                    const counter = btn.querySelector('[data-like-count]');
+                    counter.textContent = Number(counter.textContent) + (liked ? -1 : 1);
+                }
+            } finally {
+                btn.disabled = false;
             }
         } else if (btn.dataset.action === 'comment') {
             const text = prompt(window.t('ui.action.comment'));
             if (text) {
                 const fd = new URLSearchParams({ text });
-                await fetch(`/web/feed/${postId}/comment`, { method: 'POST', body: fd });
+                const res = await fetch(`/web/feed/${postId}/comment`, { method: 'POST', body: fd });
+                if (res.ok && (await res.json()).comment_id) {
+                    const counter = btn.querySelector('[data-comment-count]');
+                    counter.textContent = Number(counter.textContent) + 1;
+                }
             }
         } else if (btn.dataset.action === 'repost') {
             const res = await fetch(`/web/feed/${postId}/repost`, { method: 'POST' });
-            if (res.ok) {
+            if (res.ok && (await res.json()).ok) {
                 feed.innerHTML = '';
                 cursor = null;
                 exhausted = false;
