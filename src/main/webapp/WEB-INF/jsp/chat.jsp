@@ -7,7 +7,7 @@
         <ul class="contact-list">
             <c:forEach var="friend" items="${friends}">
                 <li class="contact" data-user-id="${friend.user_id}" data-username="${friend.username}">
-                    <img class="avatar" src="${empty friend.profile_pic ? '/images/default-avatar.png' : friend.profile_pic}" alt="">
+                    <img class="avatar" src="${empty friend.profile_pic ? '/images/default-avatar.svg' : friend.profile_pic}" alt="">
                     <div class="contact-meta">
                         <span class="contact-name">${friend.username}</span>
                         <span class="contact-status" data-status-for="${friend.user_id}"></span>

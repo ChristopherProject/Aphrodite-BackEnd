@@ -11,7 +11,7 @@ For the Spring Boot backend it talks to see [BACKEND.md](BACKEND.md).
 - **Server-rendered**: JSP + JSTL via Spring MVC (`spring.mvc.view.prefix=/WEB-INF/jsp/`, `suffix=.jsp`)
 - **Client-side**: vanilla JS (ES2020), no build step, no framework
 - **Styling**: hand-written CSS in `static/css/telegram.css` (no preprocessor)
-- **Real-time**: native `WebSocket` (single connection from `call.js`, dispatches CustomEvents to other modules)
+- **Real-time**: native `EventSource` (single SSE stream from `call.js`, dispatches CustomEvents to other modules)
 - **Localization**: server-side via `<spring:message>` + client-side bundle fetched at boot from `/web/i18n/{lang}.json`
 - **3rd-party JS**: only `qrcode` (loaded from jsDelivr CDN by `qr-login.jsp`; scheduled to be vendored locally on 2026-05-14 by routine `trig_01Qa9pXqX45sCgYNxg7SdXE7`)
 
@@ -50,7 +50,7 @@ src/main/resources/static/
     ├── register.js                     # OTP-gated 2-step signup
     ├── qr-login.js                     # QR passwordless polling
     ├── chat.js                         # chat polling, send, edit, forward, voice, stickers, music card, toast push
-    ├── call.js                         # WebRTC client + signaling WS + new-message dispatcher
+    ├── call.js                         # WebRTC client + SSE/HTTP signaling + new-message dispatcher
     ├── feed.js                         # IntersectionObserver lazy load, like, comment, repost
     ├── profile.js                      # bio + photo upload, friend / enemy buttons
     ├── settings.js                     # privacy + 2FA forms
@@ -161,7 +161,7 @@ Delegated handlers on `#messages` wire:
 - `ended` → resets the play button glyph
 
 ### Telegram-style new-message toast
-`call.js` opens the WS connection and dispatches `aphrodite-new-message` CustomEvents. `chat.js` subscribes:
+`call.js` opens `/web/events` and dispatches `aphrodite-new-message` CustomEvents. `chat.js` subscribes:
 - If the message is from the **active peer** → just `loadMessages()`
 - Otherwise → bumps unread badge on the contact, slides in a `.toast` (top-right, 5s), beeps via `AudioContext`, and triggers a native `Notification` if the user granted permission
 
@@ -183,7 +183,7 @@ Contact rows have a 📞 button → `data-call-user="<userId>"`. Click triggers:
 2. `getUserMedia({audio:true, video:true})`
 3. `new RTCPeerConnection({ iceServers: [{urls:'stun:stun.l.google.com:19302'}] })`
 4. Add local tracks, `createOffer()`, `setLocalDescription()`
-5. Send `{type:"incoming-offer", to, callId, sdp}` over WS
+5. Send the signed offer via `POST /web/signaling/send` and check delivery
 
 Callee side: incoming-offer pops the overlay (Accept/Reject), on accept `POST /web/call/{call_id}/answer?accept=true` + the symmetric SDP/ICE dance.
 
@@ -192,7 +192,9 @@ The full-screen overlay (`.call-overlay`) shows:
 - Local video as 28%-wide PIP bottom-right
 - 3-button bar: Accept / Reject / Hang up (CSS hides irrelevant ones based on `data-state`)
 
-The same WS connection fans out **non-call** messages (e.g. `new-message`) by dispatching `aphrodite-new-message` CustomEvents on `document` so other modules can subscribe without opening their own WS.
+If media setup or signaling fails, the client requests call termination.
+The server sends a `hangup` event to the other participant on rejection or
+termination. The client matches the peer and call ID before closing its overlay.
 
 ---
 
@@ -201,7 +203,7 @@ The same WS connection fans out **non-call** messages (e.g. `new-message`) by di
 Cursor-based infinite scroll:
 
 1. `IntersectionObserver` on `#feedSentinel` (the loading marker at the bottom)
-2. When intersecting → `GET /web/feed/page?cursor=<last-created_at>` → `{items, nextCursor}`
+2. Fetch `GET /web/feed/page` and use `?cursor=<nextCursor>&cursorId=<nextCursorId>` for subsequent pages
 3. Items are appended via `renderCard(post)`. `nextCursor === null` ends the feed (sentinel text → `ui.feed.end`)
 
 ### Card rendering
@@ -280,7 +282,7 @@ Designed for evergreen browsers (Chrome 100+, Firefox 100+, Safari 15.4+, Edge).
 - `IntersectionObserver` (feed lazy load)
 - `MediaRecorder` (voice notes — Safari 14.1+ for `audio/mp4`, all others `audio/webm`)
 - `RTCPeerConnection` + `getUserMedia` (calls)
-- `WebSocket` (signaling + push)
+- `EventSource` and `fetch` (signaling + push)
 - `<dialog>` element (compose modals — Safari 15.4+)
 - `Notification` API (toast push, optional — graceful skip if denied)
 - `AudioContext` (toast beep, optional)
@@ -306,4 +308,4 @@ No polyfills are shipped. IE / very old mobile = unsupported by design.
 
 - `auth.js` is mostly legacy after the auth-v2 migration (only the sidebar's `data-logout` button still uses it). Scheduled cleanup in routine `trig_01Qa9pXqX45sCgYNxg7SdXE7` on **2026-05-14** — will inline the logout fetch into `refresh.js` and delete `auth.js`
 - `qrcode.min.js` from jsDelivr → vendor locally to `static/js/vendor/qrcode.min.js` in the same routine (security: no third-party CDN at runtime, deterministic builds)
-- Read receipts / "is typing" indicator: not implemented; would naturally hang off the same WS push channel
+- Read receipts and typing indicators could use the existing SSE stream

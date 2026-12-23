@@ -7,7 +7,7 @@
         <ul class="contact-list list-pane">
             <c:forEach var="enemy" items="${enemies}">
                 <li class="contact">
-                    <img class="avatar" src="${empty enemy.profile_pic ? '/images/default-avatar.png' : enemy.profile_pic}" alt="">
+                    <img class="avatar" src="${empty enemy.profile_pic ? '/images/default-avatar.svg' : enemy.profile_pic}" alt="">
                     <div class="contact-meta">
                         <span class="contact-name">${enemy.username}</span>
                     </div>
