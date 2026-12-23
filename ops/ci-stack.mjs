@@ -17,6 +17,8 @@ export async function withStopped(service, test) {
         await docker('docker', ['compose', 'stop', service], { timeout: 60000 });
         await test();
     } finally {
-        await docker('docker', ['compose', 'start', '--wait', '--wait-timeout', '120', service], { timeout: 130000 });
+        // 'up' supports health waiting even on Compose releases where 'start' does not.
+        await docker('docker', ['compose', 'up', '-d', '--no-deps', '--no-recreate',
+            '--wait', '--wait-timeout', '120', service], { timeout: 140000 });
     }
 }
