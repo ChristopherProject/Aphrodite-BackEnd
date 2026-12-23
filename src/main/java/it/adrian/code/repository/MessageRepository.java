@@ -14,12 +14,13 @@ import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.stereotype.Repository;
 
 import java.util.ArrayList;
-import java.util.Arrays;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 
 /**
- * MongoDB persistence for the {@code messages} collection: 1-on-1 chat
+ * MongoDB persistence for the {@code messages} collection: direct and group
  * messages and threaded replies attached to a parent message. Message bodies
  * are encrypted at rest by {@link MessageCryptoService} (server-side AES with
  * an {@code enc:} marker), decrypted transparently on read. Legacy plaintext
@@ -30,10 +31,13 @@ public class MessageRepository {
 
     private final MongoCollection<Document> messages;
     private final ObjectProvider<MessageCryptoService> cryptoProvider;
+    private final GroupRepository groups;
 
-    public MessageRepository(MongoDatabase database, ObjectProvider<MessageCryptoService> cryptoProvider) {
+    public MessageRepository(MongoDatabase database, ObjectProvider<MessageCryptoService> cryptoProvider,
+                             GroupRepository groups) {
         this.messages = database.getCollection(CollectionNames.MESSAGES);
         this.cryptoProvider = cryptoProvider;
+        this.groups = groups;
     }
 
     /***
@@ -49,24 +53,17 @@ public class MessageRepository {
     /***
      *
      * @param fromId sender user id
-     * @param toId recipient user id (or chat id)
+     * @param toId recipient user id
      * @param content message body or media URL (encrypted before storage)
      * @param timestamp formatted UTC timestamp ("yyyy-MM-dd HH:mm:ss")
      * @return the generated message id.
      */
     public String insertMessage(String fromId, String toId, String content, String timestamp) {
-        String id;
-        do {
-            id = IdGenerator.generateRandomId();
-        } while (messages.find(Filters.eq("_id", id)).first() != null);
-        Document doc = new Document()
-                .append("_id", id)
-                .append("from", fromId)
-                .append("to", toId)
-                .append("message", encryptIfPossible(content))
-                .append("timestamp", timestamp);
-        messages.insertOne(doc);
-        return id;
+        return insert(fromId, toId, content, timestamp, null, null);
+    }
+
+    public String insertGroupMessage(String fromId, String groupId, String content, String timestamp) {
+        return insert(fromId, groupId, content, timestamp, groupId, null);
     }
 
     /***
@@ -79,6 +76,10 @@ public class MessageRepository {
      * @return the generated message id of the forwarded copy.
      */
     public String insertForwarded(String fromId, String toId, String content, String timestamp, Document origin) {
+        return insert(fromId, toId, content, timestamp, null, origin);
+    }
+
+    private String insert(String fromId, String toId, String content, String timestamp, String groupId, Document origin) {
         String id;
         do {
             id = IdGenerator.generateRandomId();
@@ -87,9 +88,11 @@ public class MessageRepository {
                 .append("_id", id)
                 .append("from", fromId)
                 .append("to", toId)
+                // Explicit null distinguishes a direct message from an untyped legacy row.
+                .append("group_id", groupId)
                 .append("message", encryptIfPossible(content))
-                .append("timestamp", timestamp)
-                .append("forwarded_from", origin);
+                .append("timestamp", timestamp);
+        if (origin != null) doc.append("forwarded_from", origin);
         messages.insertOne(doc);
         return id;
     }
@@ -98,19 +101,50 @@ public class MessageRepository {
      *
      * @param userA first participant user id
      * @param userB second participant user id
-     * @return all messages exchanged between the two users (and self-notes),
-     *         with bodies decrypted.
+     * @return messages exchanged between the two users, or self-notes for A = B.
      */
     public List<Document> conversation(String userA, String userB) {
-        Bson query = Filters.or(
+        return directMessages(Filters.or(
                 Filters.and(Filters.eq("from", userA), Filters.eq("to", userB)),
-                Filters.and(Filters.eq("from", userB), Filters.eq("to", userA)),
-                Filters.and(Filters.eq("from", userA), Filters.eq("to", userA)),
-                Filters.and(Filters.eq("from", userB), Filters.eq("to", userB))
-        );
+                Filters.and(Filters.eq("from", userB), Filters.eq("to", userA))
+        ));
+    }
+
+    public Optional<Document> findDirectForParticipant(String messageId, String userId) {
+        return directMessages(directParent(messageId, userId)).stream().findFirst();
+    }
+
+    private static Bson directParent(String messageId, String userId) {
+        return Filters.and(Filters.eq("_id", messageId),
+                Filters.or(Filters.eq("from", userId), Filters.eq("to", userId)));
+    }
+
+    private List<Document> directMessages(Bson query) {
+        // User IDs and group IDs occupy the same range. Check each legacy recipient once.
+        Map<String, Boolean> groupIds = new HashMap<>();
         List<Document> out = new ArrayList<>();
-        for (Document d : messages.find(query)) out.add(decryptDoc(d));
+        for (Document d : messages.find(Filters.and(query, Filters.eq("group_id", null)))) {
+            if (!d.containsKey("group_id")
+                    && groupIds.computeIfAbsent(d.getString("to"), id -> groups.findById(id).isPresent())) continue;
+            out.add(conversationEntry(d));
+        }
         return out;
+    }
+
+    public List<Document> groupConversation(String groupId, boolean includeLegacy) {
+        Bson query = Filters.eq("group_id", groupId);
+        if (includeLegacy) {
+            query = Filters.or(query, Filters.and(Filters.exists("group_id", false), Filters.eq("to", groupId)));
+        }
+        List<Document> out = new ArrayList<>();
+        for (Document d : messages.find(query)) out.add(conversationEntry(d));
+        return out;
+    }
+
+    private Document conversationEntry(Document doc) {
+        Document entry = decryptDoc(doc);
+        entry.remove("group_id");
+        return entry;
     }
 
     /***
@@ -120,15 +154,13 @@ public class MessageRepository {
      * @return true if the message existed and was updated.
      */
     public boolean updateContent(String messageId, String newContent) {
-        if (messages.find(Filters.eq("_id", messageId)).first() == null) return false;
-        messages.updateMany(
+        return messages.updateOne(
                 Filters.eq("_id", messageId),
-                Arrays.asList(
+                Updates.combine(
                         Updates.set("message", encryptIfPossible(newContent)),
                         Updates.set("timestamp", TimeUtil.nowFormatted())
                 )
-        );
-        return true;
+        ).getMatchedCount() > 0;
     }
 
     /***
@@ -150,23 +182,20 @@ public class MessageRepository {
      * @return the generated reply id, empty if the parent message was not found.
      */
     public Optional<String> appendReply(String messageId, String fromId, String content, String timestamp) {
-        Document doc = messages.find(Filters.eq("_id", messageId)).first();
-        if (doc == null) return Optional.empty();
-        List<Document> replies = doc.getList("replies", Document.class);
-        if (replies == null) replies = new ArrayList<>();
-        String replyId;
-        while (true) {
-            replyId = IdGenerator.generateRandomId();
-            String fId = replyId;
-            if (replies.stream().noneMatch(r -> fId.equals(r.getString("reply_id")))) break;
-        }
-        Document reply = new Document("reply_id", replyId)
-                .append("from", fromId)
+        Bson parent = Filters.and(directParent(messageId, fromId), Filters.eq("group_id", null));
+        Document reply = new Document("from", fromId)
                 .append("content", encryptIfPossible(content))
                 .append("timestamp", timestamp);
-        replies.add(reply);
-        messages.updateOne(Filters.eq("_id", messageId), Updates.set("replies", replies));
-        return Optional.of(replyId);
+        do {
+            String replyId = IdGenerator.generateRandomId();
+            reply.put("reply_id", replyId);
+            Bson available = Filters.and(parent, Filters.ne("replies.reply_id", replyId));
+            if (messages.updateOne(available, Updates.push("replies", reply)).getMatchedCount() > 0) {
+                return Optional.of(replyId);
+            }
+            // Retry an ID collision only while the same parent still exists.
+        } while (messages.find(parent).first() != null);
+        return Optional.empty();
     }
 
     /***
@@ -197,8 +226,8 @@ public class MessageRepository {
 
     private Document decryptDoc(Document d) {
         MessageCryptoService crypto = cryptoProvider.getIfAvailable();
-        if (crypto == null) return d;
         Document copy = new Document(d);
+        if (crypto == null) return copy;
         copy.put("message", crypto.decrypt(d.getString("message")));
         List<Document> replies = d.getList("replies", Document.class);
         if (replies != null) {

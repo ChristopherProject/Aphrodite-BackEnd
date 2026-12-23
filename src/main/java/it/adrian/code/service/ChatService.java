@@ -54,14 +54,7 @@ public class ChatService {
      *         the sender is blocked or the two users are not mutual friends.
      */
     public Optional<String> send(String fromId, String toId, String body) {
-        restrictions.assertAllowed(fromId, RestrictionService.RESTRICT_MESSAGE);
-        if (users.findById(toId).isEmpty()) return Optional.empty();
-        if (social.eitherBlocked(fromId, toId)) return Optional.empty();
-        PrivacyService privacy = privacyProvider.getIfAvailable();
-        boolean allowed = privacy == null
-                ? social.areFriends(fromId, toId)
-                : privacy.canSee(toId, fromId, PrivacyService.FIELD_MESSAGES);
-        if (!allowed) return Optional.empty();
+        if (!canSend(fromId, toId)) return Optional.empty();
         String content = enforceLimit(body, "message");
         String messageId = messages.insertMessage(fromId, toId, content, TimeUtil.nowFormatted());
         it.adrian.code.signaling.RealtimeNotifier notifier = notifierProvider.getIfAvailable();
@@ -69,6 +62,15 @@ public class ChatService {
             notifier.notifyNewMessage(toId, fromId, messageId, content);
         }
         return Optional.of(messageId);
+    }
+
+    private boolean canSend(String fromId, String toId) {
+        restrictions.assertAllowed(fromId, RestrictionService.RESTRICT_MESSAGE);
+        if (users.findById(toId).isEmpty() || social.eitherBlocked(fromId, toId)) return false;
+        PrivacyService privacy = privacyProvider.getIfAvailable();
+        return privacy == null
+                ? social.areFriends(fromId, toId)
+                : privacy.canSee(toId, fromId, PrivacyService.FIELD_MESSAGES);
     }
 
     /***
@@ -120,9 +122,13 @@ public class ChatService {
      * @param messageId parent message id
      * @param callerUserId caller's id (the reply author)
      * @param content reply text (URL-decoded inside)
-     * @return the generated reply id, or empty if the parent message is missing.
+     * @return the generated reply id, or empty if the dialog is missing or unavailable.
      */
     public Optional<String> reply(String messageId, String callerUserId, String content) {
+        Document parent = messages.findDirectForParticipant(messageId, callerUserId).orElse(null);
+        if (parent == null) return Optional.empty();
+        String peer = callerUserId.equals(parent.getString("from")) ? parent.getString("to") : parent.getString("from");
+        if (!canSend(callerUserId, peer)) return Optional.empty();
         String text = enforceLimit(content, "content");
         return messages.appendReply(messageId, callerUserId, text, TimeUtil.nowFormatted());
     }
@@ -137,15 +143,13 @@ public class ChatService {
      *         friendship) prevents delivery to the target.
      */
     public Optional<String> forward(String messageId, String callerUserId, String targetUserId) {
-        Optional<Document> orig = messages.findById(messageId);
+        Optional<Document> orig = messages.findDirectForParticipant(messageId, callerUserId);
         if (orig.isEmpty()) return Optional.empty();
         Document doc = orig.get();
         String origFrom = doc.getString("from");
-        String origTo = doc.getString("to");
-        if (!callerUserId.equals(origFrom) && !callerUserId.equals(origTo)) return Optional.empty();
-        if (users.findById(targetUserId).isEmpty()) return Optional.empty();
-        if (social.eitherBlocked(callerUserId, targetUserId)) return Optional.empty();
-        if (!social.areFriends(callerUserId, targetUserId)) return Optional.empty();
+        if (!canSend(callerUserId, targetUserId) || !social.areFriends(callerUserId, targetUserId)) {
+            return Optional.empty();
+        }
         Map<String, Object> attribution = new LinkedHashMap<>();
         attribution.put("user_id", origFrom);
         users.findById(origFrom).ifPresent(u -> attribution.put("username", u.getString("username")));
