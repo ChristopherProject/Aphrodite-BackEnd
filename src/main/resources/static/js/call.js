@@ -10,7 +10,7 @@
     let activeCallId = null;
     let activePeerId = null;
     let pendingCandidates = [];
-    let isCaller = false;
+    let starting = false;
 
     const overlay = buildOverlay();
     document.body.appendChild(overlay);
@@ -27,6 +27,9 @@
     acceptBtn.addEventListener('click', acceptIncomingCall);
     rejectBtn.addEventListener('click', rejectIncomingCall);
     hangupBtn.addEventListener('click', hangup);
+    window.addEventListener('pagehide', () => {
+        if (activeCallId) hangup();
+    });
 
     // ---- Signaling (SSE in, signed HTTP POST out) ----
 
@@ -76,14 +79,11 @@
                 await onIceCandidate(msg);
                 break;
             case 'hangup':
-                onRemoteHangup();
+                if (msg.callId === activeCallId && msg.from === activePeerId) cleanup();
                 break;
             case 'peer-unreachable':
                 if (msg.secret) {
                     document.dispatchEvent(new CustomEvent('aphrodite-secret-unreachable', { detail: msg }));
-                } else if (activeCallId) {
-                    alert('Peer non raggiungibile (offline)');
-                    cleanup();
                 }
                 break;
             case 'new-message':
@@ -131,32 +131,38 @@
     // ---- Outgoing call ----
 
     async function startCall(calleeId) {
+        if (starting || activeCallId) return;
+        starting = true;
+        let callId;
         try {
             const initRes = await fetch(`/web/call/initiate/${calleeId}`, { method: 'POST' });
             const initJson = await initRes.json();
             if (!initJson.ok) { alert(initJson.error || 'cannot initiate'); return; }
-            activeCallId = initJson.call_id;
+            callId = initJson.call_id;
+            activeCallId = callId;
             activePeerId = calleeId;
-            isCaller = true;
-            await prepareLocalMedia();
-            createPeerConnection();
-            localStream.getTracks().forEach(t => pc.addTrack(t, localStream));
-            const offer = await pc.createOffer();
-            await pc.setLocalDescription(offer);
-            await send({ type: 'incoming-offer', to: calleeId, callId: activeCallId, sdp: offer });
-            showOverlay('outgoing', calleeId);
+            await connectMedia(callId, calleeId);
         } catch (e) {
+            if (callId && activeCallId !== callId) return;
+            if (callId) await hangup();
             console.error(e);
             alert('errore durante la chiamata: ' + e.message);
-            cleanup();
+        } finally {
+            starting = false;
         }
     }
 
     async function onAnswer(msg) {
-        if (!pc) return;
-        await pc.setRemoteDescription(new RTCSessionDescription(msg.sdp));
-        await flushCandidates();
-        showOverlay('in-call', msg.from);
+        if (!pc || msg.callId !== activeCallId || msg.from !== activePeerId) return;
+        try {
+            await pc.setRemoteDescription(new RTCSessionDescription(msg.sdp));
+            if (msg.callId !== activeCallId) return;
+            await flushCandidates();
+            if (msg.callId === activeCallId) showOverlay('in-call', msg.from);
+        } catch (e) {
+            if (msg.callId === activeCallId) await hangup();
+            console.warn('call answer failed', e);
+        }
     }
 
     // ---- Incoming call ----
@@ -167,37 +173,40 @@
         pendingOffer = msg;
         activeCallId = msg.callId;
         activePeerId = msg.from;
-        isCaller = false;
         showOverlay('incoming', msg.from);
     }
 
     async function acceptIncomingCall() {
         if (!pendingOffer) return;
+        const offer = pendingOffer;
+        const { callId, from } = offer;
+        pendingOffer = null;
         try {
-            await fetch(`/web/call/${activeCallId}/answer?accept=true`, { method: 'POST' });
-            await prepareLocalMedia();
-            createPeerConnection();
-            localStream.getTracks().forEach(t => pc.addTrack(t, localStream));
-            await pc.setRemoteDescription(new RTCSessionDescription(pendingOffer.sdp));
-            const answer = await pc.createAnswer();
-            await pc.setLocalDescription(answer);
-            await send({ type: 'answer', to: activePeerId, callId: activeCallId, sdp: answer });
-            await flushCandidates();
-            showOverlay('in-call', activePeerId);
-            pendingOffer = null;
+            const response = await fetch(`/web/call/${callId}/answer?accept=true`, { method: 'POST' });
+            const result = await response.json();
+            if (callId !== activeCallId) return;
+            if (!result.ok) { cleanup(); return; }
+            await connectMedia(callId, from, offer);
         } catch (e) {
+            if (activeCallId !== callId) return;
+            await hangup();
             console.error(e);
             alert('errore durante la risposta: ' + e.message);
-            cleanup();
         }
     }
 
     async function rejectIncomingCall() {
         if (!pendingOffer) return;
-        await fetch(`/web/call/${activeCallId}/answer?accept=false`, { method: 'POST' });
-        await send({ type: 'hangup', to: activePeerId, callId: activeCallId });
+        const callId = activeCallId;
         pendingOffer = null;
-        cleanup();
+        try {
+            const response = await fetch(`/web/call/${callId}/answer?accept=false`, { method: 'POST' });
+            if (!response.ok) throw new Error('Rifiuto chiamata fallito');
+            if (activeCallId === callId) cleanup();
+        } catch (e) {
+            console.warn(e);
+            if (activeCallId === callId) await hangup();
+        }
     }
 
     // ---- ICE handling ----
@@ -222,42 +231,59 @@
 
     // ---- WebRTC plumbing ----
 
-    function createPeerConnection() {
-        pc = new RTCPeerConnection({ iceServers: ICE_SERVERS });
-        pc.addEventListener('icecandidate', e => {
-            if (e.candidate && activePeerId) {
-                send({ type: 'ice-candidate', to: activePeerId, callId: activeCallId, candidate: e.candidate })
+    async function connectMedia(callId, peerId, incomingOffer) {
+        const stream = await navigator.mediaDevices.getUserMedia({ audio: true, video: true });
+        if (activeCallId !== callId) {
+            stream.getTracks().forEach(t => t.stop());
+            return;
+        }
+        localStream = stream;
+        localVideo.srcObject = stream;
+        const connection = new RTCPeerConnection({ iceServers: ICE_SERVERS });
+        pc = connection;
+        connection.addEventListener('icecandidate', e => {
+            if (e.candidate && activeCallId === callId) {
+                send({ type: 'ice-candidate', to: peerId, callId, candidate: e.candidate })
                     .catch(err => console.warn('ice send failed', err));
             }
         });
-        pc.addEventListener('track', e => {
-            if (remoteVideo.srcObject !== e.streams[0]) {
+        connection.addEventListener('track', e => {
+            if (activeCallId === callId && remoteVideo.srcObject !== e.streams[0]) {
                 remoteVideo.srcObject = e.streams[0];
             }
         });
-        pc.addEventListener('connectionstatechange', () => {
-            if (pc.connectionState === 'failed' || pc.connectionState === 'disconnected') {
-                console.warn('rtc state:', pc.connectionState);
-            }
+        connection.addEventListener('connectionstatechange', () => {
+            if (connection.connectionState === 'failed' && activeCallId === callId) hangup();
         });
-    }
-
-    async function prepareLocalMedia() {
-        if (localStream) return;
-        localStream = await navigator.mediaDevices.getUserMedia({ audio: true, video: true });
-        localVideo.srcObject = localStream;
-    }
-
-    function onRemoteHangup() {
-        cleanup();
+        stream.getTracks().forEach(t => connection.addTrack(t, stream));
+        if (incomingOffer) {
+            await connection.setRemoteDescription(new RTCSessionDescription(incomingOffer.sdp));
+        }
+        const sdp = incomingOffer ? await connection.createAnswer() : await connection.createOffer();
+        await connection.setLocalDescription(sdp);
+        if (activeCallId !== callId) return;
+        const type = incomingOffer ? 'answer' : 'incoming-offer';
+        if (!await send({ type, to: peerId, callId, sdp })) {
+            throw new Error('Impossibile raggiungere il contatto');
+        }
+        if (activeCallId !== callId) return;
+        if (incomingOffer) {
+            await flushCandidates();
+            if (activeCallId === callId) showOverlay('in-call', peerId);
+        } else if (!connection.remoteDescription) {
+            showOverlay('outgoing', peerId);
+        }
     }
 
     async function hangup() {
-        if (activeCallId) {
-            await send({ type: 'hangup', to: activePeerId, callId: activeCallId });
-            try { await fetch(`/web/call/${activeCallId}/end`, { method: 'POST' }); } catch (e) {}
-        }
+        const callId = activeCallId;
         cleanup();
+        // The server notifies the other participant after closing the call.
+        if (!callId) return;
+        try {
+            const response = await fetch(`/web/call/${callId}/end`, { method: 'POST', keepalive: true });
+            if (!response.ok) console.warn('call end failed', response.status);
+        } catch (e) { console.warn('call end failed', e); }
     }
 
     function cleanup() {

@@ -64,7 +64,7 @@ public class SseSignalingHub {
         try {
             sendRaw(emitter, event);
             return true;
-        } catch (IOException e) {
+        } catch (IOException | IllegalStateException e) {
             log.debug("signaling SSE push failed for {}", userId, e);
             emitters.remove(userId, emitter);
             try { emitter.complete(); } catch (Exception ignored) {}

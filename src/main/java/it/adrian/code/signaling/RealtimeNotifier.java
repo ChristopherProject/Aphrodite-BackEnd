@@ -18,6 +18,15 @@ public class RealtimeNotifier {
     private final SseSignalingHub hub;
     private final ObjectMapper mapper = new ObjectMapper();
 
+    public void notifyHangup(String toUserId, String fromUserId, String callId) {
+        ObjectNode env = mapper.createObjectNode();
+        env.put("type", "hangup");
+        env.put("to", toUserId);
+        env.put("from", fromUserId);
+        env.put("callId", callId);
+        hub.pushToUser(toUserId, env);
+    }
+
     /***
      * @param toUserId recipient user id (push is no-op when offline)
      * @param fromUserId sender user id

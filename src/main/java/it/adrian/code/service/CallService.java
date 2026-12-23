@@ -2,6 +2,7 @@ package it.adrian.code.service;
 
 import it.adrian.code.repository.CallRepository;
 import it.adrian.code.repository.UserRepository;
+import it.adrian.code.signaling.RealtimeNotifier;
 import lombok.RequiredArgsConstructor;
 import org.bson.Document;
 import org.springframework.stereotype.Service;
@@ -11,8 +12,7 @@ import java.util.Map;
 import java.util.Optional;
 
 /**
- * Call lifecycle: initiate / answer / end / status. Pure business state — the
- * actual WebRTC media flows over the signaling WebSocket handler.
+ * Call lifecycle and SSE notifications for terminal state changes.
  */
 @Service
 @RequiredArgsConstructor
@@ -23,6 +23,7 @@ public class CallService {
     private final SocialService social;
     private final RestrictionService restrictions;
     private final org.springframework.beans.factory.ObjectProvider<PrivacyService> privacyProvider;
+    private final RealtimeNotifier notifier;
 
     /***
      *
@@ -52,11 +53,9 @@ public class CallService {
      * @return true if the call moved out of the pending state.
      */
     public boolean answer(String callId, String calleeId, boolean accept) {
-        Document call = calls.findById(callId).orElse(null);
+        Document call = calls.answer(callId, calleeId, accept).orElse(null);
         if (call == null) return false;
-        if (!calleeId.equals(call.getString("to"))) return false;
-        if (!CallRepository.STATUS_PENDING.equals(call.getString("status"))) return false;
-        calls.updateStatus(callId, accept ? CallRepository.STATUS_ANSWERED : CallRepository.STATUS_REJECTED);
+        if (!accept) notifier.notifyHangup(call.getString("from"), calleeId, callId);
         return true;
     }
 
@@ -67,10 +66,10 @@ public class CallService {
      * @return true if the call status was set to ended.
      */
     public boolean end(String callId, String userId) {
-        Document call = calls.findById(callId).orElse(null);
+        Document call = calls.end(callId, userId).orElse(null);
         if (call == null) return false;
-        if (!userId.equals(call.getString("from")) && !userId.equals(call.getString("to"))) return false;
-        calls.updateStatus(callId, CallRepository.STATUS_ENDED);
+        String from = call.getString("from");
+        notifier.notifyHangup(userId.equals(from) ? call.getString("to") : from, userId, callId);
         return true;
     }
 
