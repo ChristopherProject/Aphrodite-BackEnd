@@ -45,6 +45,8 @@ class ChatHistoryServiceTest {
         assertThrows(ApiException.class, () -> history.page("a", "b", null, "id"));
         assertThrows(ApiException.class, () -> history.page("a", "b", "time", " "));
         assertThrows(ApiException.class, () -> history.page("a", "b", "", "id"));
+        assertThrows(ApiException.class, () -> history.revisions("a", "b", null, "id"));
+        assertThrows(ApiException.class, () -> history.revisions("a", "b", "time", " "));
         verifyNoInteractions(messages);
     }
 

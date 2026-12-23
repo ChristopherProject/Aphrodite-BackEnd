@@ -73,6 +73,7 @@ public class AphroditeProperties {
     @Getter
     @Setter
     public static class MongoTimeouts {
+        private int poolWaitMs = 2000;
         private int connectMs = 5000;
         private int socketMs = 15000;
         private int serverSelectionMs = 5000;

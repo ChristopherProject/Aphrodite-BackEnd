@@ -5,6 +5,7 @@ import com.mongodb.client.MongoCollection;
 import com.mongodb.client.MongoDatabase;
 import com.mongodb.client.model.Filters;
 import com.mongodb.client.model.Indexes;
+import com.mongodb.client.model.Projections;
 import com.mongodb.client.model.Sorts;
 import com.mongodb.client.model.Updates;
 import com.mongodb.client.result.DeleteResult;
@@ -131,22 +132,46 @@ public class MessageRepository {
     /** Newest first. Resolve ambiguous legacy recipients before Mongo applies the limit. */
     public List<Document> directPage(String userA, String userB, String before, String beforeId, int limit) {
         if (limit <= 0) throw new IllegalArgumentException("Expected a positive history limit");
-        Bson query = Filters.and(pair(userA, userB), Filters.eq("group_id", null));
-        List<String> ambiguous = new ArrayList<>(2);
-        if (groups.findById(userA).isPresent()) ambiguous.add(userA);
-        if (!userA.equals(userB) && groups.findById(userB).isPresent()) ambiguous.add(userB);
-        if (!ambiguous.isEmpty()) {
-            query = Filters.and(query, Filters.or(Filters.exists("group_id"), Filters.nin("to", ambiguous)));
-        }
-        if (before != null) {
-            query = Filters.and(query, Filters.or(Filters.lt("timestamp", before),
-                    Filters.and(Filters.eq("timestamp", before), Filters.lt("_id", beforeId))));
-        }
+        Bson query = pageQuery(userA, userB, before, beforeId, true);
         List<Document> out = new ArrayList<>();
         for (Document row : messages.find(query).sort(Sorts.descending("timestamp", "_id")).limit(limit)) {
             out.add(conversationEntry(row));
         }
         return out;
+    }
+
+    /** One lightweight query for typed messages. Never fetch or decrypt bodies during a revision check. */
+    public List<Document> directRevisions(String userA, String userB, String before, String beforeId, int limit) {
+        if (limit <= 0) throw new IllegalArgumentException("Expected a positive history limit");
+        var fields = Projections.include("_id", "timestamp", "revision", "group_id");
+        var order = Sorts.descending("timestamp", "_id");
+        Bson query = pageQuery(userA, userB, before, beforeId, false);
+        List<Document> rows = messages.find(query).projection(fields).sort(order).limit(limit).into(new ArrayList<>());
+        // A missing group_id may denote a legacy group. Apply the same exclusions as
+        // the history reader before limiting the page, including its look-ahead row.
+        if (rows.stream().anyMatch(row -> !row.containsKey("group_id"))) {
+            query = pageQuery(userA, userB, before, beforeId, true);
+            rows = messages.find(query).projection(fields).sort(order).limit(limit).into(new ArrayList<>());
+        }
+        rows.forEach(row -> row.remove("group_id"));
+        return rows;
+    }
+
+    private Bson pageQuery(String userA, String userB, String before, String beforeId, boolean resolveLegacy) {
+        Bson query = Filters.and(pair(userA, userB), Filters.eq("group_id", null));
+        if (resolveLegacy) {
+            List<String> ambiguous = new ArrayList<>(2);
+            if (groups.findById(userA).isPresent()) ambiguous.add(userA);
+            if (!userA.equals(userB) && groups.findById(userB).isPresent()) ambiguous.add(userB);
+            if (!ambiguous.isEmpty()) {
+                query = Filters.and(query, Filters.or(Filters.exists("group_id"), Filters.nin("to", ambiguous)));
+            }
+        }
+        if (before != null) {
+            query = Filters.and(query, Filters.or(Filters.lt("timestamp", before),
+                    Filters.and(Filters.eq("timestamp", before), Filters.lt("_id", beforeId))));
+        }
+        return query;
     }
 
     public Optional<Document> findDirectForParticipant(String messageId, String userId) {
@@ -197,6 +222,7 @@ public class MessageRepository {
                 Filters.eq("_id", messageId),
                 Updates.combine(
                         Updates.set("message", encryptIfPossible(newContent)),
+                        Updates.inc("revision", 1L),
                         Updates.set("edited_at", TimeUtil.nowFormatted())
                 )
         ).getMatchedCount() > 0;
@@ -229,7 +255,8 @@ public class MessageRepository {
             String replyId = IdGenerator.generateRandomId();
             reply.put("reply_id", replyId);
             Bson available = Filters.and(parent, Filters.ne("replies.reply_id", replyId));
-            if (messages.updateOne(available, Updates.push("replies", reply)).getMatchedCount() > 0) {
+            Bson update = Updates.combine(Updates.push("replies", reply), Updates.inc("revision", 1L));
+            if (messages.updateOne(available, update).getMatchedCount() > 0) {
                 return Optional.of(replyId);
             }
             // Retry an ID collision only while the same parent still exists.

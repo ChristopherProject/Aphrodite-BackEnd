@@ -75,14 +75,18 @@ services:
       - |
         umask 077
         if [ ! -s /app/local/key ]; then
-          od -An -N16 -tx1 /dev/urandom | tr -d '[:space:]' > /app/local/key.tmp
-          mv /app/local/key.tmp /app/local/key
+          # Publish one complete file even when several JVMs start together.
+          tmp=$$(mktemp /app/local/key.XXXXXX)
+          od -An -N16 -tx1 /dev/urandom | tr -d '[:space:]' > "$$tmp"
+          test "$$(wc -c < "$$tmp")" -eq 32
+          ln "$$tmp" /app/local/key 2>/dev/null || test -s /app/local/key
+          rm -f "$$tmp"
         fi
         export APHRODITE_JWT_SECRET="$$(cat /app/local/key)"
         test "$${#APHRODITE_JWT_SECRET}" -eq 32
         exec java -jar /app/aphrodite.war
     healthcheck:
-      test: ["CMD", "curl", "-fsS", "--max-time", "4", "http://127.0.0.1:9091/internal/health"]
+      test: ["CMD", "curl", "-fsS", "--max-time", "4", "http://127.0.0.1:9091/internal/health/readiness"]
       interval: 5s
       timeout: 5s
       start_period: 30s

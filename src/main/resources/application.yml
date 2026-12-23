@@ -23,6 +23,13 @@ management:
   endpoint:
     health:
       show-details: never
+      probes:
+        enabled: true
+      group:
+        liveness:
+          include: livenessState
+        readiness:
+          include: readinessState,messageStore
   health:
     # SMTP and the optional Redis relay do not gate HTTP service availability.
     mail:
@@ -117,6 +124,7 @@ aphrodite:
     connect-ms: 5000
     socket-ms: 15000
     server-selection-ms: 5000
+    pool-wait-ms: ${APHRODITE_MONGO_POOL_WAIT_MS:2000}
   r2-timeouts:
     connect-ms: 5000
     socket-ms: 30000

@@ -1,0 +1,4 @@
+listen 8081;
+listen 8082;
+# Only the loopback test stack exposes the selected upstream for smoke checks.
+add_header X-Aphrodite-Upstream $upstream_addr always;

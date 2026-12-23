@@ -7,6 +7,9 @@ import com.mongodb.client.MongoClients;
 import com.mongodb.client.MongoDatabase;
 import com.mongodb.client.gridfs.GridFSBucket;
 import com.mongodb.client.gridfs.GridFSBuckets;
+import org.bson.Document;
+import org.springframework.boot.actuate.health.Health;
+import org.springframework.boot.actuate.health.HealthIndicator;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 
@@ -20,7 +23,10 @@ public class MongoConfig {
     @Bean(destroyMethod = "close")
     public MongoClient mongoClient(AphroditeProperties props) {
         AphroditeProperties.MongoTimeouts t = props.getMongoTimeouts();
+        if (t.getPoolWaitMs() <= 0) throw new IllegalArgumentException("Expected a positive Mongo pool wait");
         MongoClientSettings settings = MongoClientSettings.builder()
+                // Explicit URI settings take precedence over this queueing limit.
+                .applyToConnectionPoolSettings(b -> b.maxWaitTime(t.getPoolWaitMs(), TimeUnit.MILLISECONDS))
                 .applyConnectionString(new ConnectionString(props.getMongo().getUri()))
                 .applyToSocketSettings(b -> b
                         .connectTimeout(t.getConnectMs(), TimeUnit.MILLISECONDS)
@@ -34,6 +40,18 @@ public class MongoConfig {
     @Bean
     public MongoDatabase mongoDatabase(MongoClient client, AphroditeProperties props) {
         return client.getDatabase(props.getMongo().getDatabase());
+    }
+
+    @Bean
+    public HealthIndicator messageStore(MongoDatabase database) {
+        return () -> {
+            try {
+                database.runCommand(new Document("ping", 1));
+                return Health.up().build();
+            } catch (com.mongodb.MongoException unavailable) {
+                return Health.down().build();
+            }
+        };
     }
 
     @Bean

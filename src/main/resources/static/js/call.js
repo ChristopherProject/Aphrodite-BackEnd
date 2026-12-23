@@ -3,8 +3,11 @@
     if (!window.APHRODITE || !window.APHRODITE.meId) return;
 
     const ICE_SERVERS = [{ urls: 'stun:stun.l.google.com:19302' }];
+    const INITIAL_RETRY_MS = 2000;
+    const MAX_RETRY_MS = 20000;
 
     let eventSource = null;
+    let retryWindow = INITIAL_RETRY_MS;
     let pc = null;
     let localStream = null;
     let activeCallId = null;
@@ -34,14 +37,14 @@
     // ---- Signaling (SSE in, signed HTTP POST out) ----
 
     function connectSignaling() {
-        if (eventSource) {
-            try { eventSource.close(); } catch (_) {}
-        }
-        eventSource = new EventSource('/web/events');
-        eventSource.addEventListener('signal', e => {
+        const source = new EventSource('/web/events');
+        eventSource = source;
+        source.addEventListener('signal', e => {
             try { handleSignalingMessage(JSON.parse(e.data)); } catch (err) { console.warn('bad signal', err); }
         });
-        eventSource.onopen = async () => {
+        source.onopen = async () => {
+            if (source !== eventSource) return;
+            retryWindow = INITIAL_RETRY_MS;
             console.log('signaling: SSE connected');
             document.dispatchEvent(new Event('aphrodite-connected'));
             try {
@@ -52,12 +55,15 @@
                 console.warn('signaling: chain bootstrap failed', err);
             }
         };
-        eventSource.onerror = () => {
-            console.log('signaling: SSE disconnected, reconnecting in 3s');
-            document.dispatchEvent(new Event('aphrodite-disconnected'));
-            try { eventSource.close(); } catch (_) {}
+        source.onerror = () => {
+            if (source !== eventSource) return;
+            source.close();
             eventSource = null;
-            setTimeout(connectSignaling, 3000);
+            // Spread reconnects after a node drains, even when every tab failed together.
+            const delay = Math.floor(retryWindow * (1 + Math.random()) / 2);
+            retryWindow = Math.min(MAX_RETRY_MS, retryWindow * 2);
+            setTimeout(connectSignaling, delay);
+            document.dispatchEvent(new Event('aphrodite-disconnected'));
         };
     }
 
@@ -246,10 +252,26 @@
         localVideo.srcObject = stream;
         const connection = new RTCPeerConnection({ iceServers: ICE_SERVERS });
         pc = connection;
+        // ICE gathering starts during setLocalDescription. Relay the description
+        // first, then drain the candidates in order without overlapping sends.
+        const gathered = [];
+        let announced = false;
+        let draining = false;
+        async function sendCandidates() {
+            if (!announced || draining) return;
+            draining = true;
+            try {
+                while (gathered.length && pc === connection && activeCallId === callId) {
+                    await send({ type: 'ice-candidate', to: peerId, callId, candidate: gathered.shift() });
+                }
+            } finally {
+                draining = false;
+            }
+        }
         connection.addEventListener('icecandidate', e => {
             if (e.candidate && activeCallId === callId) {
-                send({ type: 'ice-candidate', to: peerId, callId, candidate: e.candidate })
-                    .catch(err => console.warn('ice send failed', err));
+                gathered.push(e.candidate);
+                sendCandidates();
             }
         });
         connection.addEventListener('track', e => {
@@ -272,6 +294,8 @@
             throw new Error('Impossibile raggiungere il contatto');
         }
         if (activeCallId !== callId) return;
+        announced = true;
+        sendCandidates();
         if (incomingOffer) {
             await flushCandidates();
             if (activeCallId === callId) showOverlay('in-call', peerId);

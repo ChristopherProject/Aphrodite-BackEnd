@@ -176,7 +176,7 @@ public class UserRepository {
      * @return list of restriction tokens applied to the user (never null).
      */
     public List<String> getRestrictions(String userId) {
-        Document doc = users.find(Filters.eq("_id", userId)).first();
+        Document doc = users.find(Filters.eq("_id", userId)).projection(Projections.include("restrictions")).first();
         if (doc == null) return new ArrayList<>();
         List<String> r = doc.getList("restrictions", String.class);
         return r == null ? new ArrayList<>() : r;
@@ -285,7 +285,7 @@ public class UserRepository {
      *         migrated on startup by {@code EnemiesFieldMigration}.
      */
     public List<String> getBlocked(String userId) {
-        Document doc = users.find(Filters.eq("_id", userId)).first();
+        Document doc = users.find(Filters.eq("_id", userId)).projection(Projections.include("enemies")).first();
         if (doc == null) return new ArrayList<>();
         List<String> enemies = doc.getList("enemies", String.class);
         return enemies == null ? new ArrayList<>() : enemies;
@@ -298,11 +298,8 @@ public class UserRepository {
      * @return true if added; false if already present.
      */
     public boolean addFriend(String userId, String friendId) {
-        List<String> friends = getFriends(userId);
-        if (friends.contains(friendId)) return false;
-        friends.add(friendId);
-        users.updateOne(Filters.eq("_id", userId), Updates.set("friends", friends));
-        return true;
+        return users.updateOne(Filters.eq("_id", userId), Updates.addToSet("friends", friendId))
+                .getModifiedCount() == 1;
     }
 
     /***
@@ -320,12 +317,8 @@ public class UserRepository {
      * @param blockedId the user to mark as enemy (also removed from friends)
      */
     public void addBlocked(String userId, String blockedId) {
-        List<String> enemies = getBlocked(userId);
-        if (!enemies.contains(blockedId)) {
-            enemies.add(blockedId);
-            users.updateOne(Filters.eq("_id", userId), Updates.set("enemies", enemies));
-        }
-        users.updateOne(Filters.eq("_id", userId), Updates.pull("friends", blockedId));
+        users.updateOne(Filters.eq("_id", userId), Updates.combine(
+                Updates.addToSet("enemies", blockedId), Updates.pull("friends", blockedId)));
     }
 
     /***

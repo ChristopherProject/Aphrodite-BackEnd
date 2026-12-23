@@ -130,30 +130,39 @@
             });
         }
         loadMessages();
-        if (!connected) scheduleRecovery();
+        restartRecovery();
     }
 
-    // Only poll while the transport is down or a read failed.
+    // At most one timer and one in-flight check for the visible conversation.
+    // Jitter keeps many reconnecting clients from checking Mongo at once.
     function scheduleRecovery() {
-        if (fallback || !direct) return;
-        fallback = setTimeout(() => {
+        if (fallback || !direct || document.hidden) return;
+        const owner = direct;
+        fallback = setTimeout(async () => {
             fallback = null;
-            if (!document.hidden) direct?.refresh();
-            if (!connected) scheduleRecovery();
-        }, 15000);
+            if (document.hidden || owner !== direct) return;
+            await owner.verify();
+            if (owner === direct) scheduleRecovery();
+        }, connected ? 10000 + Math.floor(Math.random() * 2000) : 15000);
+    }
+
+    function restartRecovery() {
+        clearTimeout(fallback);
+        fallback = null;
+        scheduleRecovery();
     }
 
     document.addEventListener('aphrodite-connected', () => {
         connected = true;
-        clearTimeout(fallback);
-        fallback = null;
         direct?.refresh();
+        restartRecovery();
     });
     document.addEventListener('aphrodite-disconnected', () => {
         connected = false;
         scheduleRecovery();
     });
     document.addEventListener('visibilitychange', () => {
+        restartRecovery();
         if (!document.hidden) loadMessages();
     });
     document.addEventListener('aphrodite-message-changed', e => {

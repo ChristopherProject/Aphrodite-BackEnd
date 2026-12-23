@@ -25,7 +25,7 @@ test('200 contacts and the active header share a single, visibility-aware presen
     const timers = new Map();
     const window = {
         APHRODITE: { meId: 'me' },
-        DirectHistory: class { refresh() {} close() {} }
+        DirectHistory: class { refresh() {} close() {} verify() {} }
     };
     const context = vm.createContext({
         document, window, Event, AbortController, console,
@@ -56,10 +56,11 @@ test('200 contacts and the active header share a single, visibility-aware presen
     assert.equal(nodes.activeStatus.textContent, 'Hidden');
     assert.equal(calls.length, 1);
 
-    const tick = [...timers.keys()][0];
+    const presenceTimers = () => [...timers.keys()].filter(fn => timers.get(fn) === 30000);
+    const [tick] = presenceTimers();
     timers.delete(tick);
     tick();
-    assert.equal(timers.size, 0, 'next refresh waits for the current one');
+    assert.equal(presenceTimers().length, 0, 'next refresh waits for the current one');
     document.hidden = true;
     document.dispatchEvent(new Event('visibilitychange'));
     assert.equal(calls[1].signal.aborted, true);
@@ -73,5 +74,6 @@ test('200 contacts and the active header share a single, visibility-aware presen
     await settle();
     assert.equal(contacts[1].textContent, 'Online');
     assert.equal(nodes.activeStatus.textContent, 'Online');
-    assert.deepEqual([...timers.values()], [30000]);
+    assert.equal(presenceTimers().length, 1);
+    assert.equal(timers.size, 2, 'one presence refresh and one active chat revision check');
 });

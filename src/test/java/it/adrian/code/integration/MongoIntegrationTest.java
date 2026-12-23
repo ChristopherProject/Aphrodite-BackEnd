@@ -95,6 +95,31 @@ class MongoIntegrationTest {
     }
 
     @Test
+    void revisionsTrackEveryMutationWithoutBodiesAndNeedOneReadForTypedRows() {
+        var repo = messages();
+        var history = new ChatHistoryService(repo);
+        var ids = IntStream.range(100, 152).mapToObj(Integer::toString).toList();
+        db.getCollection(CollectionNames.MESSAGES).insertMany(ids.stream()
+                .map(id -> row(id, "a", "b").append("group_id", null)).toList());
+
+        finds.set(0);
+        var latest = history.revisions("b", "a", null, null);
+        assertEquals(1, finds.get(), "one revision projection, no message bodies or group lookups");
+        assertTrue(latest.hasMore());
+        assertEquals(ids.subList(2, 52), latest.items().stream().map(d -> d.getString("_id")).toList());
+        assertTrue(repo.updateContent("101", "old edit"));
+        assertTrue(repo.updateContent("101", "recent edit"));
+        assertTrue(repo.appendReply("101", "b", "reply", TIME).isPresent());
+        assertTrue(repo.delete("100"));
+        var older = history.revisions("b", "a", TIME, "102");
+        assertFalse(older.hasMore());
+        assertEquals(List.of(new Document("_id", "101").append("timestamp", TIME).append("revision", 3L)),
+                older.items());
+        assertEquals(3L, history.message("a", "b", "101").getLong("revision").longValue());
+        assertTrue(history.revisions("c", "a", null, null).items().isEmpty());
+    }
+
+    @Test
     void explicitNullDistinguishesDirectMessagesFromLegacyGroupRows() {
         var repo = messages();
         db.getCollection(CollectionNames.GROUPS).insertOne(new Document("_id", "b"));
@@ -104,6 +129,9 @@ class MongoIntegrationTest {
                 row("group", "a", "b").append("group_id", "b"), row("other", "c", "a")));
         var page = new ChatHistoryService(repo).page("a", "b", null, null);
         assertEquals(List.of("legacy", "normal"), page.items().stream().map(d -> d.getString("_id")).toList());
+        var revisions = new ChatHistoryService(repo).revisions("a", "b", null, null);
+        assertEquals(List.of("legacy", "normal"), revisions.items().stream().map(d -> d.getString("_id")).toList());
+        assertTrue(revisions.items().stream().allMatch(row -> row.size() == 2));
         assertTrue(repo.findDirectMessage("a", "b", "ambiguous").isEmpty());
         assertEquals(List.of("group"), repo.groupConversation("b", false).stream().map(d -> d.getString("_id")).toList());
     }

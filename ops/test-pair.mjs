@@ -1,0 +1,86 @@
+// Synthetic users in the loopback-only Compose project. No external email or test-only app routes.
+import assert from 'node:assert/strict';
+import { randomInt, randomUUID } from 'node:crypto';
+import { setTimeout as delay } from 'node:timers/promises';
+
+const mailpit = 'http://127.0.0.1:8025/api/v1';
+const first = 'http://127.0.0.1:8080';
+const second = 'http://127.0.0.1:8081';
+export const balanced = 'http://127.0.0.1:8082';
+
+async function testMail(path) {
+    const response = await fetch(mailpit + path, { redirect: 'error', signal: AbortSignal.timeout(5000) });
+    assert.equal(response.status, 200, 'Mailpit is unavailable');
+    return response.json();
+}
+
+async function registrationCode(address) {
+    for (let attempt = 0; attempt < 30; attempt++) {
+        const { messages } = await testMail('/messages?limit=100');
+        const mail = messages.find(m => m.To.some(to => to.Address === address));
+        if (mail) {
+            const body = await testMail('/message/' + encodeURIComponent(mail.ID));
+            const code = /\b[0-9]{7}\b/.exec(body.Text || body.HTML || '');
+            if (code) return code[0];
+        }
+        await delay(250);
+    }
+    throw new Error('Synthetic registration email did not arrive');
+}
+
+async function account(browser, origin) {
+    const context = await browser.newContext({ locale: 'en-US' });
+    const page = await context.newPage();
+    page.setDefaultTimeout(20000);
+    await page.addInitScript(() => {
+        window.sseOpens = 0;
+        window.sseCloses = 0;
+        document.addEventListener('aphrodite-connected', () => window.sseOpens++);
+        document.addEventListener('aphrodite-disconnected', () => window.sseCloses++);
+    });
+    const username = 'ci' + randomUUID().replaceAll('-', '').slice(0, 12);
+    const email = username + '@example.test';
+    await page.goto(origin + '/register');
+    const form = page.locator('#registerStartForm');
+    for (const [name, value] of Object.entries({
+        username, email, password: randomUUID(), country_code: '+1',
+        number: String(randomInt(1000000000, 10000000000))
+    })) await form.locator('[name="' + name + '"]').fill(value);
+    await form.locator('select').selectOption('email');
+    await form.locator('button').click();
+    const confirm = page.locator('#registerConfirmForm');
+    await confirm.waitFor();
+    await confirm.locator('[name="otp_code"]').fill(await registrationCode(email));
+    await confirm.locator('button').click();
+    await page.waitForURL(origin + '/chat');
+    await ready(page);
+    const id = await page.evaluate(() => window.APHRODITE.meId);
+    assert.ok(id, 'Missing viewer identity');
+    return { page, id, username, origin };
+}
+
+async function ready(page) {
+    await page.waitForFunction(() => window.sseOpens > 0 && window.AphroditeRequestAuth?.hasChain());
+}
+
+async function addContact(user, peer) {
+    const ok = await user.page.evaluate(async id => {
+        const response = await fetch('/web/friends/add/' + encodeURIComponent(id), { method: 'POST' });
+        return response.ok && (await response.json()).ok;
+    }, peer.id);
+    assert.equal(ok, true, 'Add synthetic contact');
+}
+
+export async function makePair(browser, useBalancer = false) {
+    const [alice, bob] = await Promise.all([
+        account(browser, useBalancer ? balanced : first),
+        account(browser, useBalancer ? balanced : second)
+    ]);
+    await Promise.all([addContact(alice, bob), addContact(bob, alice)]);
+    await Promise.all([alice, bob].map(async user => {
+        await user.page.reload();
+        await ready(user.page);
+        await user.page.locator('#chatList .contact').first().waitFor({ state: 'attached' });
+    }));
+    return { alice, bob };
+}

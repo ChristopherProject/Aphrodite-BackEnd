@@ -21,11 +21,23 @@ public class ChatHistoryService {
     public record Page(List<Document> items, boolean hasMore) {}
 
     public Page page(String userId, String peerId, String before, String beforeId) {
+        validateCursor(before, beforeId);
+        return toPage(messages.directPage(userId, peerId, before, beforeId, PAGE_SIZE + 1));
+    }
+
+    public Page revisions(String userId, String peerId, String before, String beforeId) {
+        validateCursor(before, beforeId);
+        return toPage(messages.directRevisions(userId, peerId, before, beforeId, PAGE_SIZE + 1));
+    }
+
+    private void validateCursor(String before, String beforeId) {
         if ((before == null) != (beforeId == null)
                 || (before != null && (before.isBlank() || beforeId.isBlank()))) {
             throw ApiException.badRequest("before and beforeId must be supplied together and non-empty");
         }
-        List<Document> rows = messages.directPage(userId, peerId, before, beforeId, PAGE_SIZE + 1);
+    }
+
+    private Page toPage(List<Document> rows) {
         List<Document> items = new ArrayList<>(rows.subList(0, Math.min(PAGE_SIZE, rows.size())));
         Collections.reverse(items);
         return new Page(items, rows.size() > PAGE_SIZE);

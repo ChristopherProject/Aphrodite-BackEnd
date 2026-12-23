@@ -60,6 +60,13 @@ jobs:
   compose:
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        topology: [single, scaled]
+    env:
+      COMPOSE_FILE: ${{ matrix.topology == 'scaled' && 'compose.yaml:compose.scale.yaml' || 'compose.yaml' }}
+      COMPOSE_PROJECT_NAME: aphrodite_ci_${{ github.run_id }}_${{ github.run_attempt }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -69,9 +76,40 @@ jobs:
           docker compose config --quiet
           docker compose config --format json | node ops/check-compose.mjs
       - name: Start isolated development stack
-        run: docker compose up -d --wait --wait-timeout 180 --build
+        run: docker compose up -d --wait --wait-timeout 240 --build
       - name: Check local services and dashboard queries
+        id: stack
         run: sh ops/smoke.sh
+      - uses: actions/setup-node@v4
+        if: matrix.topology == 'scaled'
+        with:
+          node-version: '22'
+      - name: Install Chromium for the local browser tests
+        if: matrix.topology == 'scaled'
+        run: |
+          npm install --prefix ops --no-save --package-lock=false --ignore-scripts --no-audit --no-fund playwright@1.56.1
+          ops/node_modules/.bin/playwright install --with-deps chromium --only-shell
+      - name: Audio and video across two replicas
+        if: matrix.topology == 'scaled'
+        shell: bash
+        run: node ops/browser-call.mjs | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: Mixed application workload through Nginx
+        if: ${{ !cancelled() && matrix.topology == 'scaled' && steps.stack.outcome == 'success' }}
+        shell: bash
+        run: node ops/workload.mjs | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: Recover persisted changes during a Redis interruption
+        if: ${{ !cancelled() && matrix.topology == 'scaled' && steps.stack.outcome == 'success' }}
+        shell: bash
+        run: node ops/redis-recovery.mjs | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: Verify the surviving node still serves requests
+        if: ${{ !cancelled() && matrix.topology == 'scaled' && steps.stack.outcome == 'success' }}
+        shell: bash
+        run: |
+          docker compose stop app2
+          for i in {1..10}; do
+            curl -fsS --max-time 10 http://127.0.0.1:8082/login | grep 'action="/web/login"' >/dev/null
+          done
+          echo 'FAILOVER_OK 10/10 login reads' | tee -a "$GITHUB_STEP_SUMMARY"
       - name: Report container state
         if: failure()
         run: docker compose ps -a

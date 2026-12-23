@@ -11,6 +11,7 @@ window.DirectHistory = class DirectHistory {
         this.entries = new Map();
         this.queue = Promise.resolve();
         this.cursor = null;
+        this.checkBefore = null;
         this.older.onclick = () => this.loadOlder();
     }
 
@@ -37,10 +38,49 @@ window.DirectHistory = class DirectHistory {
         return res.json();
     }
 
-    page(cursor) {
-        if (!cursor) return this.read('/history');
+    page(cursor, path = '/history') {
+        if (!cursor) return this.read(path);
         const query = new URLSearchParams({ before: cursor.timestamp, beforeId: cursor._id });
-        return this.read('/history?' + query);
+        return this.read(path + '?' + query);
+    }
+
+    // Redis can lose a notification even though this browser's SSE connection is fine.
+    // Always check the head and rotate through at most one older, already loaded page.
+    verify() {
+        return this.enqueue(async () => {
+            if (document.hidden) return;
+            const head = await this.verifyPage(null);
+            if (this.abort.signal.aborted || document.hidden) return;
+            const next = this.checkBefore;
+            if (!head) this.checkBefore = null;
+            else this.checkBefore = await this.verifyPage(next && this.compare(next, head) < 0 ? next : head);
+        });
+    }
+
+    async verifyPage(before) {
+        let page = await this.page(before, '/revisions');
+        if (this.abort.signal.aborted || document.hidden) return null;
+        const present = new Set(page.items.map(row => row._id));
+        const inRange = row => (!before || this.compare(row, before) < 0) &&
+            (!page.hasMore || this.compare(row, page.items[0]) >= 0);
+        const changed = page.items.some(row => {
+            if (!this.older.hidden && this.cursor && this.compare(row, this.cursor) < 0) return false;
+            const entry = this.entries.get(row._id);
+            return !entry || (entry.row.revision ?? 0) !== (row.revision ?? 0);
+        });
+        if (changed || [...this.entries.values()].some(({ row }) => inRange(row) && !present.has(row._id))) {
+            // Use the range from the full read, since another write may have moved
+            // the lower boundary between the projection and this request.
+            page = await this.page(before);
+            if (this.abort.signal.aborted) return null;
+            this.apply(page.items, inRange);
+            if (!this.cursor || !page.hasMore || this.compare(page.items[0], this.cursor) <= 0) {
+                this.cursor = page.items[0] || before;
+                this.older.hidden = !page.hasMore;
+            }
+        }
+        return page.hasMore && this.cursor && this.compare(page.items[0], this.cursor) > 0
+            ? page.items[0] : null;
     }
 
     // Initial load, recovery after a disconnect, or explicit refresh. Reconcile
@@ -48,13 +88,18 @@ window.DirectHistory = class DirectHistory {
     refresh() {
         return this.enqueue(async () => {
             const boundary = this.cursor;
+            // After a long absence, restore the loaded window plus at most one
+            // new page. Deeper backlog remains reachable with the older button.
+            const maxPages = Math.ceil(this.entries.size / 50) + 1;
+            let pages = 0;
             const rows = [];
             let page;
             do {
                 page = await this.page(rows[0]);
+                pages++;
                 if (this.abort.signal.aborted) return;
                 rows.unshift(...page.items);
-            } while (boundary && page.hasMore && page.items.length && this.compare(rows[0], boundary) > 0);
+            } while (pages < maxPages && boundary && page.hasMore && page.items.length && this.compare(rows[0], boundary) > 0);
             // A partially overlapping page must not grow the window on every reconnect.
             if (boundary && rows.length > 50) {
                 const keep = rows.findIndex(row => this.compare(row, boundary) >= 0);
@@ -64,8 +109,9 @@ window.DirectHistory = class DirectHistory {
                 }
             }
             this.cursor = rows[0] || null;
+            this.checkBefore = null;
             this.older.hidden = !page.hasMore;
-            this.apply(rows, true);
+            this.apply(rows, () => true);
         });
     }
 
@@ -79,7 +125,7 @@ window.DirectHistory = class DirectHistory {
                 if (this.abort.signal.aborted) return;
                 this.cursor = page.items[0] || this.cursor;
                 this.older.hidden = !page.hasMore;
-                this.apply(page.items, false, true);
+                this.apply(page.items, null, true);
             } finally {
                 if (!this.abort.signal.aborted) this.older.disabled = false;
             }
@@ -99,6 +145,7 @@ window.DirectHistory = class DirectHistory {
             // An edit to a message outside the loaded window must not create
             // a gap between that message and the oldest visible one.
             if (!this.older.hidden && this.cursor && this.compare(row, this.cursor) < 0) return;
+            if (!this.cursor || this.compare(row, this.cursor) < 0) this.cursor = row;
             this.apply([row]);
         });
     }
@@ -108,7 +155,7 @@ window.DirectHistory = class DirectHistory {
         return a._id < b._id ? -1 : a._id > b._id ? 1 : 0;
     }
 
-    apply(rows, replace = false, prepend = false) {
+    apply(rows, replace = null, prepend = false) {
         const box = this.container;
         const follow = !prepend && box.scrollHeight - box.clientHeight - box.scrollTop < 48;
         const anchor = prepend && box.firstElementChild;
@@ -116,7 +163,7 @@ window.DirectHistory = class DirectHistory {
         if (replace) {
             const present = new Set(rows.map(row => row._id));
             for (const [id, entry] of this.entries) {
-                if (present.has(id)) continue;
+                if (!replace(entry.row) || present.has(id)) continue;
                 entry.node.remove();
                 this.entries.delete(id);
             }
@@ -124,7 +171,10 @@ window.DirectHistory = class DirectHistory {
         for (const row of rows) {
             const html = this.renderBubble(row);
             const current = this.entries.get(row._id);
-            if (current?.html === html) continue;
+            if (current?.html === html) {
+                current.row = row;
+                continue;
+            }
             const template = document.createElement('template');
             template.innerHTML = html;
             const node = template.content.firstElementChild;
