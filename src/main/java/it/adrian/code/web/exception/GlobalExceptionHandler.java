@@ -53,6 +53,11 @@ public class GlobalExceptionHandler {
         return build(HttpStatus.BAD_REQUEST, "invalid request body is empty");
     }
 
+    @ExceptionHandler(com.mongodb.MongoTimeoutException.class)
+    public ResponseEntity<Map<String, Object>> storeBusy(com.mongodb.MongoTimeoutException ignored) {
+        return build(HttpStatus.SERVICE_UNAVAILABLE, "data store temporarily unavailable");
+    }
+
     @ExceptionHandler(Exception.class)
     public ResponseEntity<Map<String, Object>> handleAny(Exception ex) {
         log.error("Unhandled exception", ex);

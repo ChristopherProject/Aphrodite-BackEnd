@@ -53,6 +53,12 @@ metrics() {
         jq -e '.status == "success" and (.data.result | length > 0)' >/dev/null
 }
 
+alerts() {
+    curl -fsS --max-time 5 "$prometheus/api/v1/rules?type=alert" |
+        jq -e '[.data.groups[] | select(.name == "aphrodite") | .rules[] | select(.health == "ok") | .name] |
+            sort == ["AphroditeChatNotificationsMissed", "AphroditeHttpErrors", "AphroditeReplicaUnavailable"]' >/dev/null
+}
+
 upstream() {
     headers=$(curl -fsS --max-time 10 -D - -o /dev/null "http://127.0.0.1:$1/login") || return 1
     printf '%s\n' "$headers" |
@@ -100,6 +106,8 @@ check 'Grafana dashboard' dashboard
 check 'Prometheus scrape' metrics 'up{job="aphrodite"} == 1'
 check 'SSE gauge' metrics 'aphrodite_sse_connections{job="aphrodite"}'
 check 'SSE counters' metrics 'aphrodite_sse_deliveries_total{job="aphrodite"}'
+check 'Chat relay counters' metrics 'aphrodite_chat_notifications_total{job="aphrodite",result="failed"}'
+check 'Prometheus alert evaluations' alerts
 check 'HTTP histogram' metrics 'http_server_requests_seconds_bucket{job="aphrodite"}'
 
 if [ "$nodes" = "app app2" ]; then

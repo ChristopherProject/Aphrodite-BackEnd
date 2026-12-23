@@ -62,6 +62,30 @@ public class UserRepository {
                 .into(new ArrayList<>());
     }
 
+    public record MessageRelationship(boolean blocked, boolean mutual, String policy) {}
+
+    /** One indexed read of both participants. Large contact lists stay in MongoDB. */
+    public Optional<MessageRelationship> messageRelationship(String sender, String recipient) {
+        var from = new Document("$literal", sender);
+        var to = new Document("$literal", recipient);
+        var peer = new Document("$cond", List.of(new Document("$eq", List.of("$_id", from)), to, from));
+        var projection = new Document("_id", 1)
+                .append("friend", new Document("$in", List.of(peer, new Document("$ifNull", List.of("$friends", List.of())))))
+                .append("blocked", new Document("$in", List.of(peer, new Document("$ifNull", List.of("$enemies", List.of())))))
+                .append("policy", "$privacy.messages");
+        var pair = users.find(Filters.in("_id", sender, recipient)).projection(projection).into(new ArrayList<>());
+        if (pair.size() != (sender.equals(recipient) ? 1 : 2)) return Optional.empty();
+        boolean mutual = true;
+        boolean blocked = false;
+        String policy = null;
+        for (Document row : pair) {
+            mutual &= row.getBoolean("friend", false);
+            blocked |= row.getBoolean("blocked", false);
+            if (recipient.equals(row.getString("_id"))) policy = row.getString("policy");
+        }
+        return Optional.of(new MessageRelationship(blocked, mutual, policy));
+    }
+
     public List<Document> findPublicProfiles(Set<String> ids) {
         if (ids.isEmpty()) return List.of();
         return users.find(Filters.in("_id", ids))

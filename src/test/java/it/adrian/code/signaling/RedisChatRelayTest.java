@@ -2,6 +2,7 @@ package it.adrian.code.signaling;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ObjectNode;
+import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
@@ -83,6 +84,8 @@ class RedisChatRelayTest {
 
     @Test
     void redisErrorsDoNotStopLaterPublications() {
+        var metrics = new SimpleMeterRegistry();
+        relay.bindTo(metrics);
         doReturn(Flux.never()).when(redis).listenToChannel(CHANNEL);
         when(redis.convertAndSend(eq(CHANNEL), anyString()))
                 .thenThrow(new IllegalStateException("offline"))
@@ -91,5 +94,11 @@ class RedisChatRelayTest {
         relay.start();
         for (int i = 0; i < 3; i++) relay.publish("alice", event("message-changed"));
         verify(redis, timeout(3000).times(3)).convertAndSend(eq(CHANNEL), anyString());
+        org.awaitility.Awaitility.await().untilAsserted(() -> {
+            assertEquals(2, metrics.get("aphrodite.chat.notifications").tag("result", "failed").functionCounter().count());
+            assertEquals(1, metrics.get("aphrodite.chat.notifications").tag("result", "published").functionCounter().count());
+            assertEquals(0, metrics.get("aphrodite.chat.notifications").tag("result", "dropped").functionCounter().count());
+        });
+        metrics.close();
     }
 }

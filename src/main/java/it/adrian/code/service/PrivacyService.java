@@ -46,6 +46,13 @@ public class PrivacyService {
         return allows(privacy.getString(field), () -> social.areFriends(targetUserId, requesterUserId));
     }
 
+    boolean canMessage(String sender, String recipient, boolean forwarding) {
+        return users.messageRelationship(sender, recipient)
+                .filter(pair -> !pair.blocked() && (!forwarding || pair.mutual()))
+                .map(pair -> sender.equals(recipient) || allows(pair.policy(), pair::mutual))
+                .orElse(false);
+    }
+
     static boolean allows(String policy, BooleanSupplier mutual) {
         return switch (policy == null ? FRIENDS : policy) {
             case EVERYONE -> true;

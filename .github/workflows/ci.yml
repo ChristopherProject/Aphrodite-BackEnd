@@ -58,7 +58,8 @@ jobs:
         run: mvn -B -ntp -DskipTests package
 
   compose:
-    runs-on: ubuntu-latest
+    # Keep the OS aligned with the Playwright browser build.
+    runs-on: ubuntu-24.04
     timeout-minutes: 15
     strategy:
       fail-fast: false
@@ -85,6 +86,7 @@ jobs:
         with:
           node-version: '22'
       - name: Install Chromium for the local browser tests
+        id: chromium
         if: matrix.topology == 'scaled'
         run: |
           npm install --prefix ops --no-save --package-lock=false --ignore-scripts --no-audit --no-fund playwright@1.56.1
@@ -94,11 +96,11 @@ jobs:
         shell: bash
         run: node ops/browser-call.mjs | tee -a "$GITHUB_STEP_SUMMARY"
       - name: Mixed application workload through Nginx
-        if: ${{ !cancelled() && matrix.topology == 'scaled' && steps.stack.outcome == 'success' }}
+        if: ${{ !cancelled() && matrix.topology == 'scaled' && steps.chromium.outcome == 'success' }}
         shell: bash
         run: node ops/workload.mjs | tee -a "$GITHUB_STEP_SUMMARY"
       - name: Recover persisted changes during a Redis interruption
-        if: ${{ !cancelled() && matrix.topology == 'scaled' && steps.stack.outcome == 'success' }}
+        if: ${{ !cancelled() && matrix.topology == 'scaled' && steps.chromium.outcome == 'success' }}
         shell: bash
         run: node ops/redis-recovery.mjs | tee -a "$GITHUB_STEP_SUMMARY"
       - name: Verify the surviving node still serves requests

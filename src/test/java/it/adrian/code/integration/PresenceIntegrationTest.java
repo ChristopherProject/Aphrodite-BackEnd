@@ -19,6 +19,43 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 @EnabledIfEnvironmentVariable(named = "APHRODITE_INTEGRATION", matches = "true")
 class PresenceIntegrationTest {
     @Test
+    void relationshipsUseProjectedMembershipAndConcurrentContactUpdatesSurvive() throws Exception {
+        try (var client = MongoClients.create("mongodb://127.0.0.1:27017/?serverSelectionTimeoutMS=5000")) {
+            var db = client.getDatabase("aphrodite_test_" + UUID.randomUUID());
+            var workers = java.util.concurrent.Executors.newFixedThreadPool(6);
+            try {
+                db.getCollection(CollectionNames.USERS).insertMany(List.of(
+                        new Document("_id", "me"),
+                        new Document("_id", "peer").append("privacy", new Document("messages", "everyone"))));
+                var users = new UserRepository(db);
+                assertEquals(new UserRepository.MessageRelationship(false, false, "everyone"),
+                        users.messageRelationship("me", "peer").orElseThrow());
+                org.junit.jupiter.api.Assertions.assertTrue(users.messageRelationship("me", "missing").isEmpty());
+                var additions = java.util.stream.IntStream.range(0, 40)
+                        .mapToObj(i -> workers.submit(() -> users.addFriend("me", "contact" + (i % 20)))).toList();
+                int changed = 0;
+                for (var future : additions) if (future.get(10, java.util.concurrent.TimeUnit.SECONDS)) changed++;
+                assertEquals(20, changed);
+                assertEquals(20, users.getFriends("me").size());
+                users.addFriend("me", "peer");
+                users.addFriend("peer", "me");
+                assertEquals(new UserRepository.MessageRelationship(false, true, "everyone"),
+                        users.messageRelationship("me", "peer").orElseThrow());
+                users.addBlocked("me", "peer");
+                users.addBlocked("me", "peer");
+                assertEquals(List.of("peer"), users.getBlocked("me"));
+                assertEquals(new UserRepository.MessageRelationship(true, false, "everyone"),
+                        users.messageRelationship("me", "peer").orElseThrow());
+                assertEquals(new UserRepository.MessageRelationship(true, false, null),
+                        users.messageRelationship("peer", "me").orElseThrow());
+            } finally {
+                workers.shutdownNow();
+                db.drop();
+            }
+        }
+    }
+
+    @Test
     void contactsRetainListOrderAndStatusesUseReciprocityAndPolicyProjections() {
         try (var client = MongoClients.create("mongodb://127.0.0.1:27017/?serverSelectionTimeoutMS=5000")) {
             var db = client.getDatabase("aphrodite_test_" + UUID.randomUUID());
