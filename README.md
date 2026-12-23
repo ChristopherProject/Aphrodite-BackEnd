@@ -38,6 +38,9 @@ Run the app with local mail and storage, MongoDB, Redis, Prometheus and Grafana.
 docker compose up -d --wait --wait-timeout 180 --build
 ```
 
+For two replicas behind Nginx, use the [scaling guide](ops/README.md#two-application-replicas).
+[Verification](ops/verification.md) explains what the browser, interruption and load tests cover.
+
 Open [Aphrodite](http://127.0.0.1:8080/login), [Mailpit](http://127.0.0.1:8025/),
 [Swagger UI](http://127.0.0.1:8080/swagger-ui/index.html) or the
 [Grafana dashboard](http://127.0.0.1:3000/d/aphrodite-overview).

@@ -1,13 +1,7 @@
 import { chromium } from 'playwright';
 import assert from 'node:assert/strict';
-import { promisify } from 'node:util';
-import { execFile } from 'node:child_process';
 import { makePair } from './test-pair.mjs';
-
-const docker = promisify(execFile);
-assert.match(process.env.COMPOSE_PROJECT_NAME ?? '', /^aphrodite_ci_\d+_\d+$/);
-assert.equal(process.env.GITHUB_ACTIONS, 'true', 'Only stop containers in the ephemeral CI project');
-assert.equal(process.env.COMPOSE_FILE, 'compose.yaml:compose.scale.yaml');
+import { withStopped } from './ci-stack.mjs';
 
 const browser = await chromium.launch();
 try {
@@ -41,8 +35,7 @@ try {
         elapsed.push(Math.round(performance.now() - start));
         return value;
     }
-    try {
-        await docker('docker', ['compose', 'stop', 'redis'], { timeout: 30000 });
+    await withStopped('redis', async () => {
         const id = await measure(() => write(encodeURIComponent(bob.id) + '/send', { message: 'during interruption' }),
             'during interruption', 'visible');
         assert.ok(id);
@@ -52,9 +45,7 @@ try {
         await measure(() => write(message), 'updated during interruption', 'detached');
         assert.deepEqual(await stream(), [1, 0, false], 'SSE stayed connected throughout');
         assert.ok(checks >= 3, 'Expected revision reads for all three changes');
-    } finally {
-        await docker('docker', ['compose', 'start', '--wait', '--wait-timeout', '60', 'redis'], { timeout: 75000 });
-    }
+    });
     console.log('RECOVERY_OK send_ms=%d edit_ms=%d delete_ms=%d checks=%d sse_reconnects=0', ...elapsed, checks);
 } finally {
     await browser.close();

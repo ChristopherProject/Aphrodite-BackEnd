@@ -670,6 +670,7 @@ button.link, .link {
     letter-spacing: -0.02em;
 }
 
+.auth-card form[hidden] { display: none; }
 .auth-card form { display: flex; flex-direction: column; gap: var(--s-3); }
 
 .auth-card label {

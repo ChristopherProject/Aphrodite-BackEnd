@@ -130,9 +130,19 @@ The older messages button requests the preceding page using `before` and
 trigger a single-message read. Unchanged bubbles keep their DOM nodes and
 readers scrolled up stay in place. Switching conversations aborts old reads.
 
-The client reconciles loaded pages after reconnection or when the tab becomes
-visible. When SSE is unavailable it retries every 15 seconds while visible.
-Secret chat history continues to come from IndexedDB.
+For an active, visible direct chat the client requests the newest revision page
+every 10–12 seconds while SSE is available, or every 15 seconds while disconnected.
+The timer starts after the previous check completes. It also checks one older
+loaded page per cycle in rotation. Only a mismatch triggers a full page read.
+Older edits can therefore take more than one cycle to appear. The check stops
+in a hidden tab or when switching conversations. The client refreshes on
+reconnection and on returning to the tab, reading at most the loaded page count
+plus one. Older messages remain accessible through the existing button.
+
+SSE reconnects start with a randomized 1–2 second delay. The maximum wait doubles
+up to 20 seconds and resets on success. During WebRTC setup, locally gathered
+ICE candidates wait for the local description to be relayed before being sent
+in order. Secret chat history continues to come from IndexedDB.
 
 ### Message rendering (`renderBody(raw)`)
 Routing logic for the message body:

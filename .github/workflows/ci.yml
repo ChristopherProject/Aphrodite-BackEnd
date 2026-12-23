@@ -103,6 +103,10 @@ jobs:
         if: ${{ !cancelled() && matrix.topology == 'scaled' && steps.chromium.outcome == 'success' }}
         shell: bash
         run: node ops/redis-recovery.mjs | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: Reconnect an open conversation on the other replica
+        if: ${{ !cancelled() && matrix.topology == 'scaled' && steps.chromium.outcome == 'success' }}
+        shell: bash
+        run: node ops/failover.mjs | tee -a "$GITHUB_STEP_SUMMARY"
       - name: Verify the surviving node still serves requests
         if: ${{ !cancelled() && matrix.topology == 'scaled' && steps.stack.outcome == 'success' }}
         shell: bash

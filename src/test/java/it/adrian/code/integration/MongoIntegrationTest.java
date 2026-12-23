@@ -71,6 +71,28 @@ class MongoIntegrationTest {
     }
 
     @Test
+    void mixedLegacyAndNewMessageIdsPageWithoutReadBeforeWrite() {
+        var repo = messages();
+        var history = new ChatHistoryService(repo);
+        db.getCollection(CollectionNames.MESSAGES).insertOne(row("1234567", "a", "b").append("group_id", null));
+        finds.set(0);
+        var ids = IntStream.range(0, 60).mapToObj(i -> repo.insertMessage("a", "b", "item " + i, TIME)).toList();
+        assertEquals(0, finds.get());
+        assertEquals(60, ids.stream().distinct().count());
+        assertTrue(ids.stream().allMatch(id -> id.matches("[a-f0-9]{24}")));
+        var first = history.page("a", "b", null, null);
+        var cursor = first.items().get(0);
+        var previous = history.page("a", "b", TIME, cursor.getString("_id"));
+        var actual = java.util.stream.Stream.concat(previous.items().stream(), first.items().stream())
+                .map(row -> row.getString("_id")).toList();
+        assertEquals(java.util.stream.Stream.concat(ids.stream(), java.util.stream.Stream.of("1234567"))
+                .sorted().toList(), actual);
+        assertEquals("item 0", history.message("b", "a", ids.get(0)).getString("message"));
+        assertTrue(repo.updateContent("1234567", "legacy edit"));
+        assertEquals("legacy edit", history.message("a", "b", "1234567").getString("message"));
+    }
+
+    @Test
     void historyRetainsSameSecondTiesAcrossEditsAndPages() {
         var repo = messages();
         var history = new ChatHistoryService(repo);

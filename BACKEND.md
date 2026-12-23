@@ -117,6 +117,7 @@ src/main/java/it/adrian/code/
 | `aphrodite.mongo.database` | `${MONGO_DATABASE:aphrodite}` | |
 | `aphrodite.mongo-timeouts.{connect,socket,server-selection}-ms` | `5000 / 15000 / 5000` | |
 | `aphrodite.r2.{account-id,access-key-id,secret-access-key,bucket-name,public-domain}` | env vars | |
+| `APHRODITE_MONGO_POOL_WAIT_MS` | `2000` | Maximum wait for a pooled connection. An explicit `waitQueueTimeoutMS` in the URI takes precedence. |
 | `aphrodite.r2-timeouts.{connect,socket}-ms` | `5000 / 30000` | |
 | `aphrodite.signaling.max-session-idle-timeout-ms` | `600000` | 10min |
 | `aphrodite.registration.otp-ttl-seconds` | `600` | 10min |
@@ -157,7 +158,8 @@ Database: `aphrodite`. All collections.
 ### `messages`
 ```jsonc
 {
-  "_id": "9824250",
+  "_id": "67a1f3bd10317bc899f33407",           // opaque string, legacy decimal strings remain valid
+  "revision": 2,                         // absent until first edit or reply
   "from": "5288764",
   "to": "6741019",                        // peer user_id OR group_id
   "group_id": null,                       // null for direct messages, group ID for groups and channels
@@ -302,7 +304,17 @@ client signing flow also applies. Generic map responses retain flexible schemas.
 | GET | `/api/replyMessage?message_id=&content=` |
 | POST | `/api/forwardMessage?message_id=&chat_id=` |
 
-The web client uses two additional direct chat reads. Existing full-history
+New direct, group and forwarded messages use 24-character hexadecimal ObjectId
+strings. The MongoDB field remains a string. Existing decimal IDs are unchanged
+and remain usable in paths, updates and pagination. Keep these values opaque in
+external clients. Deploy readers that support both formats before new writers.
+
+For a direct send the service reads the sender's restrictions, then projects
+membership, blocks and the recipient's policy in one query across the two
+user IDs. It inserts the message directly under the unique MongoDB primary key.
+Contact additions and blocks use atomic updates on the owning user document.
+
+The web client uses three additional direct chat reads. Existing full-history
 routes remain available for older clients.
 
 - `GET /web/chat/{peerId}/history` returns `{items, hasMore}` with the latest
@@ -310,6 +322,10 @@ routes remain available for older clients.
   item's `timestamp` and `_id` as `before` and `beforeId` together.
   IDs are strings, so ties within one second use lexical ID order.
   Edits preserve the timestamp and set `edited_at`.
+- `GET /web/chat/{peerId}/revisions` accepts the same cursor as history.
+  It returns up to 50 entries with `_id`, `timestamp` and an optional `revision`.
+  Treat a missing revision as zero. Edits and replies increment the revision
+  in the same update. A missing ID in the checked range signals removal.
 - `GET /web/chat/{peerId}/messages/{messageId}` returns a single direct
   message or 404 when absent or outside this conversation.
 
@@ -474,7 +490,9 @@ settings. `APHRODITE_CHAT_REDIS_CHANNEL` defaults to
 Pub/Sub forwards IDs and event types only. Message bodies, previews, calls
 and secret chat frames stay off this channel. Delivery is best effort. A Redis
 outage or a full queue may drop remote events. The client reconciles its
-loaded window against MongoDB on SSE reconnection and when the tab regains visibility.
+loaded window against MongoDB on reconnection and when the tab regains visibility.
+It also checks the active direct conversation while SSE is still connected.
+See [browser recovery](FRONTEND.md) and [operating two replicas](ops/README.md#two-application-replicas).
 
 ### WebRTC across instances
 

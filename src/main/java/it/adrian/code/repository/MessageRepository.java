@@ -15,6 +15,7 @@ import it.adrian.code.util.TimeUtil;
 import lombok.extern.slf4j.Slf4j;
 import org.bson.Document;
 import org.bson.conversions.Bson;
+import org.bson.types.ObjectId;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.stereotype.Repository;
 
@@ -92,10 +93,9 @@ public class MessageRepository {
     }
 
     private String insert(String fromId, String toId, String content, String timestamp, String groupId, Document origin) {
-        String id;
-        do {
-            id = IdGenerator.generateRandomId();
-        } while (messages.find(Filters.eq("_id", id)).first() != null);
+        // Keep BSON strings and the existing cursor ordering, without a finite pool of short IDs
+        // or a read-before-insert race between application instances.
+        String id = new ObjectId().toHexString();
         Document doc = new Document()
                 .append("_id", id)
                 .append("from", fromId)

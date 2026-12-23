@@ -30,8 +30,20 @@ async function registrationCode(address) {
 
 async function account(browser, origin) {
     const context = await browser.newContext({ locale: 'en-US' });
+    // Do not wait on external fonts or images in the UI when CI is offline.
+    await context.route('**/*', route => {
+        const url = new URL(route.request().url());
+        return url.origin === origin ? route.continue() : route.abort();
+    });
     const page = await context.newPage();
     page.setDefaultTimeout(20000);
+    page.on('pageerror', error => console.error('Browser error', error.name,
+        error.stack?.match(/\/js\/[\w.-]+\.js:\d+/)?.[0] ?? 'during page setup'));
+    page.on('response', r => {
+        if (r.status() >= 400 && ['document', 'xhr', 'fetch', 'eventsource'].includes(r.request().resourceType())) {
+            console.error('UI response', r.status(), new URL(r.url()).pathname.split('/').slice(0, 3).join('/'));
+        }
+    });
     await page.addInitScript(() => {
         window.sseOpens = 0;
         window.sseCloses = 0;
@@ -40,19 +52,23 @@ async function account(browser, origin) {
     });
     const username = 'ci' + randomUUID().replaceAll('-', '').slice(0, 12);
     const email = username + '@example.test';
-    await page.goto(origin + '/register');
+    await page.goto(origin + '/register', { waitUntil: 'domcontentloaded' });
     const form = page.locator('#registerStartForm');
     for (const [name, value] of Object.entries({
         username, email, password: randomUUID(), country_code: '+1',
         number: String(randomInt(1000000000, 10000000000))
     })) await form.locator('[name="' + name + '"]').fill(value);
     await form.locator('select').selectOption('email');
+    const started = page.waitForResponse(r => r.url().endsWith('/web/register/start'));
     await form.locator('button').click();
+    assert.equal((await (await started).json()).ok, true, 'Start synthetic registration');
     const confirm = page.locator('#registerConfirmForm');
     await confirm.waitFor();
     await confirm.locator('[name="otp_code"]').fill(await registrationCode(email));
+    const completed = page.waitForResponse(r => r.url().endsWith('/web/register/confirm'));
     await confirm.locator('button').click();
-    await page.waitForURL(origin + '/chat');
+    assert.equal((await (await completed).json()).ok, true, 'Confirm synthetic registration');
+    await page.waitForURL(origin + '/chat', { waitUntil: 'domcontentloaded' });
     await ready(page);
     const id = await page.evaluate(() => window.APHRODITE.meId);
     assert.ok(id, 'Missing viewer identity');
@@ -78,7 +94,7 @@ export async function makePair(browser, useBalancer = false) {
     ]);
     await Promise.all([addContact(alice, bob), addContact(bob, alice)]);
     await Promise.all([alice, bob].map(async user => {
-        await user.page.reload();
+        await user.page.reload({ waitUntil: 'domcontentloaded' });
         await ready(user.page);
         await user.page.locator('#chatList .contact').first().waitFor({ state: 'attached' });
     }));
