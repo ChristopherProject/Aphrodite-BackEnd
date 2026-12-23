@@ -1,6 +1,5 @@
 package it.adrian.code.repository;
 
-import com.mongodb.client.FindIterable;
 import com.mongodb.client.MongoCollection;
 import com.mongodb.client.MongoDatabase;
 import com.mongodb.client.model.Filters;
@@ -20,7 +19,7 @@ import java.util.Optional;
 /**
  * MongoDB persistence for the {@code posts} collection — Instagram/Twitter style
  * timeline content with likes and inline comments. Reads are cursor-paginated
- * by descending {@code created_at} for efficient lazy loading.
+ * by descending {@code created_at} and {@code _id} for posts created in the same second.
  */
 @Repository
 public class PostRepository {
@@ -92,41 +91,27 @@ public class PostRepository {
         return Optional.ofNullable(posts.find(Filters.eq("_id", postId)).first());
     }
 
-    /***
-     *
-     * @param cursor opaque cursor: the {@code created_at} epoch seconds of the
-     *               oldest post returned by the previous page (null for the
-     *               first page)
+    /**
+     * @param authorId optional author filter
+     * @param cursor creation time of the last post on the previous page, in epoch seconds
+     * @param cursorId id of that post, omitted by clients using a timestamp alone
      * @param limit max number of posts to return
      * @return the next page of posts, ordered by most recent first.
      */
-    public List<Document> page(Long cursor, int limit) {
-        Bson filter = cursor == null ? new Document() : Filters.lt("created_at", cursor);
-        FindIterable<Document> it = posts.find(filter)
-                .sort(Sorts.descending("created_at"))
-                .limit(limit);
-        List<Document> out = new ArrayList<>();
-        for (Document d : it) out.add(d);
-        return out;
-    }
-
-    /***
-     *
-     * @param authorId author user id whose posts to load
-     * @param cursor opaque cursor (see {@link #page})
-     * @param limit max number of posts to return
-     * @return the user's posts ordered by most recent first.
-     */
-    public List<Document> pageByAuthor(String authorId, Long cursor, int limit) {
-        Bson filter = cursor == null
-                ? Filters.eq("author_id", authorId)
-                : Filters.and(Filters.eq("author_id", authorId), Filters.lt("created_at", cursor));
-        FindIterable<Document> it = posts.find(filter)
-                .sort(Sorts.descending("created_at"))
-                .limit(limit);
-        List<Document> out = new ArrayList<>();
-        for (Document d : it) out.add(d);
-        return out;
+    public List<Document> page(String authorId, Long cursor, String cursorId, int limit) {
+        Bson filter = authorId == null ? new Document() : Filters.eq("author_id", authorId);
+        if (cursor != null) {
+            Bson older = Filters.lt("created_at", cursor);
+            if (cursorId != null) {
+                older = Filters.or(older, Filters.and(
+                        Filters.eq("created_at", cursor), Filters.lt("_id", cursorId)));
+            }
+            filter = authorId == null ? older : Filters.and(filter, older);
+        }
+        return posts.find(filter)
+                .sort(Sorts.descending("created_at", "_id"))
+                .limit(limit)
+                .into(new ArrayList<>());
     }
 
     /***
@@ -136,12 +121,8 @@ public class PostRepository {
      * @return true if the like was newly added, false if already present.
      */
     public boolean like(String postId, String userId) {
-        Document doc = posts.find(Filters.eq("_id", postId)).first();
-        if (doc == null) return false;
-        List<String> likes = doc.getList("likes", String.class);
-        if (likes != null && likes.contains(userId)) return false;
-        posts.updateOne(Filters.eq("_id", postId), Updates.addToSet("likes", userId));
-        return true;
+        return posts.updateOne(Filters.eq("_id", postId), Updates.addToSet("likes", userId))
+                .getModifiedCount() > 0;
     }
 
     /***
@@ -161,15 +142,13 @@ public class PostRepository {
      * @return the generated comment id, empty if the post was not found.
      */
     public Optional<String> addComment(String postId, String authorId, String content) {
-        Document doc = posts.find(Filters.eq("_id", postId)).first();
-        if (doc == null) return Optional.empty();
         String commentId = IdGenerator.generateRandomId();
         Document comment = new Document("comment_id", commentId)
                 .append("author_id", authorId)
                 .append("content", content)
                 .append("created_at", TimeUtil.nowSeconds());
-        posts.updateOne(Filters.eq("_id", postId), Updates.push("comments", comment));
-        return Optional.of(commentId);
+        return posts.updateOne(Filters.eq("_id", postId), Updates.push("comments", comment))
+                .getMatchedCount() > 0 ? Optional.of(commentId) : Optional.empty();
     }
 
     /***

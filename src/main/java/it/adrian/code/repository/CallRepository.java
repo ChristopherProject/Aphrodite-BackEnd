@@ -7,6 +7,7 @@ import com.mongodb.client.model.Updates;
 import it.adrian.code.util.IdGenerator;
 import it.adrian.code.util.TimeUtil;
 import org.bson.Document;
+import org.bson.conversions.Bson;
 import org.springframework.stereotype.Repository;
 
 import java.util.Optional;
@@ -35,10 +36,14 @@ public class CallRepository {
      * @return true if the user is already party to a pending or answered call.
      */
     public boolean isUserBusy(String userId) {
-        return calls.find(Filters.and(
+        return calls.find(activeCallFor(userId)).first() != null;
+    }
+
+    private static Bson activeCallFor(String userId) {
+        return Filters.and(
                 Filters.or(Filters.eq("from", userId), Filters.eq("to", userId)),
                 Filters.in("status", STATUS_PENDING, STATUS_ANSWERED)
-        )).first() != null;
+        );
     }
 
     /***
@@ -73,16 +78,22 @@ public class CallRepository {
         return Optional.ofNullable(calls.find(Filters.eq("_id", callId)).first());
     }
 
-    /***
-     *
-     * @param callId unique call id
-     * @param newStatus new status value (pending / answered / rejected / ended)
-     */
-    public void updateStatus(String callId, String newStatus) {
-        calls.updateOne(Filters.eq("_id", callId),
+    public Optional<Document> answer(String callId, String calleeId, boolean accept) {
+        return updateStatus(Filters.and(Filters.eq("_id", callId),
+                Filters.eq("to", calleeId), Filters.eq("status", STATUS_PENDING)),
+                accept ? STATUS_ANSWERED : STATUS_REJECTED);
+    }
+
+    public Optional<Document> end(String callId, String userId) {
+        return updateStatus(Filters.and(Filters.eq("_id", callId), activeCallFor(userId)), STATUS_ENDED);
+    }
+
+    // Match and transition atomically so a late answer cannot reopen a closed call.
+    private Optional<Document> updateStatus(Bson filter, String newStatus) {
+        return Optional.ofNullable(calls.findOneAndUpdate(filter,
                 Updates.combine(
                         Updates.set("status", newStatus),
                         Updates.set("updated_at", TimeUtil.nowFormatted())
-                ));
+                )));
     }
 }

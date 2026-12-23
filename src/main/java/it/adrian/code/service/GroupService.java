@@ -92,7 +92,7 @@ public class GroupService {
     public void addMember(String callerId, String groupId, String userId) {
         Document doc = requireOwner(callerId, groupId);
         if (users.findById(userId).isEmpty()) throw ApiException.badRequest("user not found");
-        groups.addMember(groupId, userId);
+        groups.addMember(doc, userId);
     }
 
     /***
@@ -102,7 +102,7 @@ public class GroupService {
      * @param userId user to remove
      */
     public void removeMember(String callerId, String groupId, String userId) {
-        Document doc = requireOwner(callerId, groupId);
+        requireOwner(callerId, groupId);
         if (callerId.equals(userId)) throw ApiException.badRequest("owner cannot remove themselves");
         groups.removeMember(groupId, userId);
     }
@@ -116,7 +116,7 @@ public class GroupService {
      */
     public void setWriter(String callerId, String groupId, String userId, boolean allowed) {
         requireOwner(callerId, groupId);
-        groups.setWriter(groupId, userId, allowed);
+        if (!groups.setWriter(groupId, userId, allowed)) throw ApiException.badRequest("not a member");
     }
 
     /***
@@ -129,11 +129,9 @@ public class GroupService {
     public Optional<String> send(String fromId, String groupId, String body) {
         restrictions.assertAllowed(fromId, RestrictionService.RESTRICT_MESSAGE);
         Document doc = groups.findById(groupId).orElse(null);
-        if (doc == null) return Optional.empty();
-        if (!groups.isMember(doc, fromId)) return Optional.empty();
         if (!groups.canWrite(doc, fromId)) return Optional.empty();
         String content = body == null ? "" : body.replace("%20", " ");
-        return Optional.of(messages.insertMessage(fromId, groupId, content, TimeUtil.nowFormatted()));
+        return Optional.of(messages.insertGroupMessage(fromId, groupId, content, TimeUtil.nowFormatted()));
     }
 
     /***
@@ -146,7 +144,9 @@ public class GroupService {
         Document doc = groups.findById(groupId).orElseThrow(() -> ApiException.notFound("group not found"));
         if (!groups.isMember(doc, viewerId)) throw ApiException.unauthorized("not a member");
         List<JsonNode> out = new ArrayList<>();
-        for (Document d : messages.conversation(groupId, groupId)) {
+        // Untyped legacy rows cannot be attributed if a user shares this group's ID.
+        boolean includeLegacy = users.findById(groupId).isEmpty();
+        for (Document d : messages.groupConversation(groupId, includeLegacy)) {
             try { out.add(mapper.readTree(d.toJson())); } catch (Exception ignored) {}
         }
         return out;

@@ -10,8 +10,8 @@ For the JSP/JS/CSS UI see [FRONTEND.md](FRONTEND.md).
 
 | Layer | Tech |
 |---|---|
-| Runtime | Spring Boot 3.2.5, Java 17, WAR (embedded Tomcat + Jasper) |
-| Web | Spring MVC + Spring WebSocket |
+| Runtime | Spring Boot 3.2.12, Java 17, WAR (embedded Tomcat + Jasper) |
+| Web | Spring MVC with Server-Sent Events (SSE) |
 | Persistence | MongoDB sync driver 4.11.2 (wrapped in `@Repository`) |
 | Object storage | Cloudflare R2 via AWS SDK v2 (S3-compatible) |
 | Mail | Spring Boot Starter Mail (`JavaMailSender`) |
@@ -33,8 +33,7 @@ src/main/java/it/adrian/code/
 │   ├── I18nConfig.java                       # MessageSource + CookieLocaleResolver
 │   ├── MongoConfig.java                      # MongoClient with timeouts
 │   ├── R2Config.java                         # S3Client → Cloudflare R2
-│   ├── WebConfig.java                        # CORS + arg resolver
-│   └── WebSocketConfig.java                  # signaling handler + idle timeout
+│   └── WebConfig.java                        # CORS + arg resolver
 ├── repository/                               # Mongo collection wrappers
 │   ├── CollectionNames.java
 │   ├── CallRepository.java
@@ -79,10 +78,10 @@ src/main/java/it/adrian/code/
 │   ├── SystemIconService.java                # admin overrides for UI icons
 │   ├── TwoFactorService.java                 # 2FA opt-in
 │   └── UserService.java
-├── ws/
-│   ├── CallSignalingHandler.java             # WebRTC offer/answer/ICE relay
-│   ├── RealtimeNotifier.java                 # server-side WS push (new-message)
-│   └── SignalingHandshakeInterceptor.java    # cookie-JWT auth at handshake
+├── signaling/
+│   ├── SignalingRelayService.java            # WebRTC offer/answer/ICE relay
+│   ├── RealtimeNotifier.java                 # new-message and hangup events
+│   └── SseSignalingHub.java                  # active event streams
 ├── util/
 │   ├── IdGenerator.java
 │   ├── PhoneFormatter.java
@@ -119,7 +118,6 @@ src/main/java/it/adrian/code/
 | `aphrodite.mongo-timeouts.{connect,socket,server-selection}-ms` | `5000 / 15000 / 5000` | |
 | `aphrodite.r2.{account-id,access-key-id,secret-access-key,bucket-name,public-domain}` | env vars | |
 | `aphrodite.r2-timeouts.{connect,socket}-ms` | `5000 / 30000` | |
-| `aphrodite.signaling.path` | `/ws/signaling` | |
 | `aphrodite.signaling.max-session-idle-timeout-ms` | `600000` | 10min |
 | `aphrodite.registration.otp-ttl-seconds` | `600` | 10min |
 | `aphrodite.sms.provider` | `${SMS_PROVIDER:noop}` | `noop` or `twilio` |
@@ -162,6 +160,7 @@ Database: `aphrodite`. All collections.
   "_id": "9824250",
   "from": "5288764",
   "to": "6741019",                        // peer user_id OR group_id
+  "group_id": null,                       // null for direct messages, group ID for groups and channels
   "message": "enc:<base64-aes>",          // ciphertext (legacy plaintext also works)
   "timestamp": "2026-04-30 12:34:56",
   "forwarded_from": { "user_id": "...", "username": "...", "message_id": "..." },
@@ -229,7 +228,7 @@ Database: `aphrodite`. All collections.
 ### Transports
 - **REST `/api/*`** → `Authorization: Bearer <token>` (mobile / integrations)
 - **Web `/web/*`** + JSP → HTTP-only cookie `aphrodite_session`
-- **WebSocket** `/ws/signaling` → cookie validated in handshake by `SignalingHandshakeInterceptor`
+- **Signaling** uses the browser session on `GET /web/events` and `POST /web/signaling/send`.
 
 ### Refresh tokens
 - Short JWT (15min) + opaque refresh token (7d) in cookie `aphrodite_refresh`
@@ -331,14 +330,32 @@ Database: `aphrodite`. All collections.
 | Method | Path |
 |---|---|
 | POST | `/api/feed` (multipart `content`+`media`) |
-| GET | `/api/feed?cursor=&limit=` → `{items, nextCursor}` |
-| GET | `/api/feed/by/{authorId}?cursor=&limit=` |
+| GET | `/api/feed?cursor=&cursorId=&limit=` → `{items, nextCursor, nextCursorId}` |
+| GET | `/api/feed/by/{authorId}?cursor=&cursorId=&limit=` |
 | POST | `/api/feed/{postId}/like` / DELETE same |
 | POST | `/api/feed/{postId}/comment?text=` |
 | POST | `/api/feed/{postId}/repost` |
 | DELETE | `/api/feed/{postId}` |
 
+Omit both cursor parameters on the first page. For each subsequent page, pass
+`nextCursor` as `cursor` (epoch seconds) and `nextCursorId` as `cursorId` (post
+ID string). Posts are ordered by descending creation time, then descending ID.
+Both fields are null on the last page. Legacy requests with only `cursor`
+continue to return posts strictly older than that second and can skip ties.
+The same contract applies to `/web/feed/page`.
+
 ### Groups & broadcast channels (one schema, two URLs)
+
+New members can write in ordinary groups. Channel members need an explicit
+grant. Inviting an existing member again preserves their current permissions.
+
+History uses the internal `group_id` field to distinguish group messages from
+direct messages, even when a group and a user share an ID. Older documents
+without that field remain readable when the recipient ID is unambiguous.
+If both a group and a user have the same ID, the server leaves those legacy
+documents untouched and omits them from both histories until classified.
+The history response keeps its original fields.
+
 | Method | Path |
 |---|---|
 | POST | `/api/groups?name=&description=&is_channel=` |
@@ -384,21 +401,24 @@ Key web-only endpoints:
 
 ---
 
-## WebSocket signaling
+## WebRTC signaling over HTTP and SSE
 
-Endpoint `ws://<host>/ws/signaling`, authenticated by `SignalingHandshakeInterceptor` against the `aphrodite_session` cookie.
+Subscribe to `GET /web/events` with the session cookie. Each SSE event named
+`signal` contains a JSON payload. Send client events to `POST /web/signaling/send`
+as JSON. The response includes `ok` and, on success, `delivered`. If the peer is
+offline the response includes a `peer-unreachable` event.
 
 ### Envelope
-Client → server:
+Client payload before signing (see `request-auth.js` for the `_auth` envelope)
 ```json
-{ "type": "incoming-offer" | "answer" | "ice-candidate" | "hangup",
-  "to": "<peer userId>", "callId": "...", "sdp": {...} | "candidate": {...} }
+{ "type": "incoming-offer", "to": "<peer userId>", "callId": "...",
+  "sdp": { "type": "offer", "sdp": "..." } }
 ```
 The server stamps `from` server-side from the authenticated session — peers cannot spoof identity.
 
 Server → client (push):
-- `incoming-offer` / `answer` / `ice-candidate` / `hangup` — peer-to-peer relay
-- `peer-unreachable` — destination offline
+- `incoming-offer` / `answer` / `ice-candidate` — peer-to-peer relay
+- `hangup` — the server notifies the other participant after rejection or termination
 - `new-message` `{from, message_id, preview}` — pushed by `RealtimeNotifier` from `ChatService.send`
 
 `RealtimeNotifier.notifyNewMessage(toUserId, fromUserId, messageId, preview)` is called at the end of `ChatService.send` on every successful insert.

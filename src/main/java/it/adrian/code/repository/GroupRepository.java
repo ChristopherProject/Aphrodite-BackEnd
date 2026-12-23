@@ -7,6 +7,7 @@ import com.mongodb.client.model.Updates;
 import it.adrian.code.util.IdGenerator;
 import it.adrian.code.util.TimeUtil;
 import org.bson.Document;
+import org.bson.conversions.Bson;
 import org.springframework.stereotype.Repository;
 
 import java.util.ArrayList;
@@ -81,19 +82,18 @@ public class GroupRepository {
 
     /***
      *
-     * @param groupId group id
+     * @param group group loaded for the ownership check
      * @param userId user to add as member (no-op if already present)
      * @return true if the membership list was modified.
      */
-    public boolean addMember(String groupId, String userId) {
-        Document doc = groups.find(Filters.eq("_id", groupId)).first();
-        if (doc == null) return false;
-        List<String> members = doc.getList("members", String.class);
-        if (members == null) members = new ArrayList<>();
-        if (members.contains(userId)) return false;
-        members.add(userId);
-        groups.updateOne(Filters.eq("_id", groupId), Updates.set("members", members));
-        return true;
+    public boolean addMember(Document group, String userId) {
+        Bson update = Updates.addToSet("members", userId);
+        if (!Boolean.TRUE.equals(group.getBoolean("is_channel")) && group.get("writers") != null) {
+            update = Updates.combine(update, Updates.addToSet("writers", userId));
+        }
+        // A duplicate invitation must never restore a muted member's write permission.
+        return groups.updateOne(Filters.and(Filters.eq("_id", group.getString("_id")),
+                Filters.ne("members", userId)), update).getModifiedCount() > 0;
     }
 
     /***
@@ -102,8 +102,8 @@ public class GroupRepository {
      * @param userId user to remove (also dropped from writers)
      */
     public void removeMember(String groupId, String userId) {
-        groups.updateOne(Filters.eq("_id", groupId), Updates.pull("members", userId));
-        groups.updateOne(Filters.eq("_id", groupId), Updates.pull("writers", userId));
+        groups.updateOne(Filters.eq("_id", groupId), Updates.combine(
+                Updates.pull("members", userId), Updates.pull("writers", userId)));
     }
 
     /***
@@ -111,13 +111,12 @@ public class GroupRepository {
      * @param groupId group id
      * @param userId user whose write permission to set
      * @param allowed true to grant write access, false to revoke
+     * @return true when the target is still a member
      */
-    public void setWriter(String groupId, String userId, boolean allowed) {
-        if (allowed) {
-            groups.updateOne(Filters.eq("_id", groupId), Updates.addToSet("writers", userId));
-        } else {
-            groups.updateOne(Filters.eq("_id", groupId), Updates.pull("writers", userId));
-        }
+    public boolean setWriter(String groupId, String userId, boolean allowed) {
+        Bson member = Filters.and(Filters.eq("_id", groupId), Filters.eq("members", userId));
+        Bson update = allowed ? Updates.addToSet("writers", userId) : Updates.pull("writers", userId);
+        return groups.updateOne(member, update).getMatchedCount() > 0;
     }
 
     /***
@@ -127,16 +126,10 @@ public class GroupRepository {
      * @return true when the user is allowed to post in this group.
      */
     public boolean canWrite(Document doc, String userId) {
-        if (doc == null) return false;
-        boolean isChannel = Boolean.TRUE.equals(doc.getBoolean("is_channel"));
+        if (!isMember(doc, userId)) return false;
         List<String> writers = doc.getList("writers", String.class);
-        if (isChannel) {
-            return writers != null && writers.contains(userId);
-        }
-        List<String> members = doc.getList("members", String.class);
-        boolean isMember = members != null && members.contains(userId);
-        boolean explicitlyMuted = writers != null && !writers.isEmpty() && !writers.contains(userId);
-        return isMember && !explicitlyMuted;
+        // Legacy groups without a writers field allow all members. An explicit empty list mutes all.
+        return writers == null ? !Boolean.TRUE.equals(doc.getBoolean("is_channel")) : writers.contains(userId);
     }
 
     /***

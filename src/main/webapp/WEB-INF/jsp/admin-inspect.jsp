@@ -8,7 +8,7 @@
             <a href="/admin" class="link"><spring:message code="ui.action.cancel"/></a>
         </header>
         <div class="profile-card">
-            <img class="avatar-lg" src="${empty inspect.profile_pic ? '/images/default-avatar.png' : inspect.profile_pic}" alt="">
+            <img class="avatar-lg" src="${empty inspect.profile_pic ? '/images/default-avatar.svg' : inspect.profile_pic}" alt="">
             <h2>${inspect.username}</h2>
             <p class="muted">user_id: ${inspect.user_id}</p>
             <p><c:out value="${inspect.biography}"/></p>
@@ -35,7 +35,7 @@
             <ul class="contact-list inspect-friends">
                 <c:forEach var="friend" items="${inspect.friends}">
                     <li class="contact" data-peer-id="${friend.user_id}">
-                        <img class="avatar" src="${empty friend.profile_pic ? '/images/default-avatar.png' : friend.profile_pic}" alt="">
+                        <img class="avatar" src="${empty friend.profile_pic ? '/images/default-avatar.svg' : friend.profile_pic}" alt="">
                         <div class="contact-meta">
                             <span class="contact-name">${friend.username}</span>
                             <span class="muted contact-sub">${friend.user_id}</span>

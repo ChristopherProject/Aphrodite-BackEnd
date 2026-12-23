@@ -4,6 +4,8 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import it.adrian.code.config.AphroditeProperties;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.context.event.ContextClosedEvent;
+import org.springframework.context.event.EventListener;
 import org.springframework.stereotype.Component;
 import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
 
@@ -28,6 +30,22 @@ public class SseSignalingHub {
         this.timeoutMs = props.getSignaling().getMaxSessionIdleTimeoutMs();
     }
 
+    // Complete long-lived requests before Tomcat starts waiting for them to drain.
+    @EventListener(ContextClosedEvent.class)
+    public void closeStreams() {
+        emitters.forEach((userId, emitter) -> {
+            if (emitters.remove(userId, emitter)) complete(emitter);
+        });
+    }
+
+    private static void complete(SseEmitter emitter) {
+        try {
+            emitter.complete();
+        } catch (IllegalStateException e) {
+            log.debug("SSE request already closed", e);
+        }
+    }
+
     /***
      * @param userId authenticated subscriber
      * @return emitter registered for push delivery
@@ -35,9 +53,7 @@ public class SseSignalingHub {
     public SseEmitter connect(String userId) {
         SseEmitter emitter = new SseEmitter(timeoutMs);
         SseEmitter previous = emitters.put(userId, emitter);
-        if (previous != null) {
-            try { previous.complete(); } catch (Exception ignored) {}
-        }
+        if (previous != null) complete(previous);
         Runnable detach = () -> emitters.remove(userId, emitter);
         emitter.onCompletion(detach);
         emitter.onTimeout(detach);
@@ -64,10 +80,10 @@ public class SseSignalingHub {
         try {
             sendRaw(emitter, event);
             return true;
-        } catch (IOException e) {
+        } catch (IOException | IllegalStateException e) {
             log.debug("signaling SSE push failed for {}", userId, e);
             emitters.remove(userId, emitter);
-            try { emitter.complete(); } catch (Exception ignored) {}
+            complete(emitter);
             return false;
         }
     }

@@ -3,7 +3,7 @@
 Spring Boot 3 backend for a Telegram/WhatsApp-style messenger with an
 Instagram/Twitter-style feed bolted on. Built as a personal exercise —
 fewer freebies, more handwritten code (custom AES-CBC + Base64 JWT
-envelope, hand-rolled REST + WebSocket signaling for WebRTC calls).
+envelope, HTTP and Server-Sent Events for WebRTC signaling).
 
 ## Status
 
@@ -12,10 +12,10 @@ on this branch is current and getting iterated on.
 
 ## Stack
 
-- **Runtime**: Spring Boot 3.2.5, Java 17, WAR (embedded Tomcat + Jasper)
+- **Runtime**: Spring Boot 3.2.12, Java 17, WAR (embedded Tomcat + Jasper)
 - **Persistence**: MongoDB
 - **Media**: Cloudflare R2 (S3-compatible)
-- **Realtime**: WebSocket signaling for WebRTC offer/answer/ICE relay
+- **Realtime**: HTTP POST and SSE for WebRTC offer/answer/ICE relay
 - **Auth**: custom JWT + rotating refresh tokens with reuse detection,
   opt-in 2FA (email/SMS), QR passwordless login, BCrypt password storage
   (legacy SHA-256 verified and lazily migrated)
@@ -23,14 +23,14 @@ on this branch is current and getting iterated on.
 
 ## Documentation
 
-- [BACKEND.md](BACKEND.md) — services, Mongo schema, REST + WebSocket
+- [BACKEND.md](BACKEND.md) — services, Mongo schema, REST and SSE
   surface, auth model, privacy and moderation primitives.
 - [FRONTEND.md](FRONTEND.md) — JSP/JS/CSS UI that ships in the same WAR.
 
 ## Build & run
 
 ```bash
-mvn -DskipTests clean package
+mvn clean verify
 java -jar target/aphrodite-backend-2.0.0.war
 ```
 
