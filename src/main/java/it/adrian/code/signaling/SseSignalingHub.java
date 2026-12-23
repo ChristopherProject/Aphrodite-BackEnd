@@ -2,6 +2,9 @@ package it.adrian.code.signaling;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ObjectNode;
+import io.micrometer.core.instrument.FunctionCounter;
+import io.micrometer.core.instrument.MeterRegistry;
+import io.micrometer.core.instrument.binder.MeterBinder;
 import it.adrian.code.config.AphroditeProperties;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.context.event.ContextClosedEvent;
@@ -14,17 +17,31 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentMap;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.LongAdder;
 
 /** Live SSE connections on this node, newest first for single-device signaling. */
 @Slf4j
 @Component
-public class SseSignalingHub {
+public class SseSignalingHub implements MeterBinder {
 
     // Membership changes publish immutable snapshots. No registry lock is held during I/O.
     private final ConcurrentMap<String, List<SseEmitter>> emitters = new ConcurrentHashMap<>();
     private boolean closed;
     private final ObjectMapper mapper;
     private final long timeoutMs;
+    private final AtomicInteger active = new AtomicInteger();
+    private final LongAdder delivered = new LongAdder();
+    private final LongAdder failed = new LongAdder();
+
+    @Override
+    public void bindTo(MeterRegistry registry) {
+        registry.gauge("aphrodite.sse.connections", active);
+        FunctionCounter.builder("aphrodite.sse.deliveries", delivered, LongAdder::doubleValue)
+                .tag("result", "success").register(registry);
+        FunctionCounter.builder("aphrodite.sse.deliveries", failed, LongAdder::doubleValue)
+                .tag("result", "failure").register(registry);
+    }
 
     public SseSignalingHub(ObjectMapper mapper, AphroditeProperties props) {
         this.mapper = mapper;
@@ -37,12 +54,14 @@ public class SseSignalingHub {
         streams.add(emitter);
         streams.addAll(emitters.getOrDefault(userId, List.of()));
         emitters.put(userId, List.copyOf(streams));
+        active.incrementAndGet();
         return true;
     }
 
     private synchronized void detach(String userId, SseEmitter emitter) {
         List<SseEmitter> current = emitters.get(userId);
         if (current == null || !current.contains(emitter)) return;
+        active.decrementAndGet();
         if (current.size() == 1) {
             emitters.remove(userId);
         } else {
@@ -58,6 +77,7 @@ public class SseSignalingHub {
             closed = true;
             pending = List.copyOf(emitters.values());
             emitters.clear();
+            active.set(0);
         }
         pending.forEach(streams -> streams.forEach(SseSignalingHub::complete));
     }
@@ -109,8 +129,10 @@ public class SseSignalingHub {
     private boolean push(String userId, SseEmitter emitter, ObjectNode event) {
         try {
             sendRaw(emitter, event);
+            delivered.increment();
             return true;
         } catch (IOException | IllegalStateException e) {
+            failed.increment();
             log.debug("signaling SSE push failed for {}", userId, e);
             detach(userId, emitter);
             complete(emitter);

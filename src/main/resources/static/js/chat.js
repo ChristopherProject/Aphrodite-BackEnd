@@ -293,29 +293,56 @@
         }
     }
 
-    async function refreshAllStatuses() {
-        document.querySelectorAll('.contact-status[data-status-for]').forEach(async el => {
-            const uid = el.dataset.statusFor;
-            try {
-                const r = await fetch(`/web/user/${uid}/status`);
-                if (!r.ok) return;
-                const s = await r.json();
-                el.textContent = window.formatLastSeen(s);
-                el.classList.toggle('online', s.is_online === true || s.is_online === 'true');
-            } catch (e) {}
-        });
+    let statuses;
+
+    function renderStatus(el, userId) {
+        if (!el || !statuses) return;
+        const status = statuses.get(userId);
+        el.textContent = window.formatLastSeen(status);
+        el.classList.toggle('online', status?.is_online === true);
     }
 
-    async function refreshActiveStatus() {
-        if (!activePeerId) return;
-        const el = document.getElementById('activeStatus');
-        if (!el) return;
-        try {
-            const r = await fetch(`/web/user/${activePeerId}/status`);
-            if (!r.ok) return;
-            const s = await r.json();
-            el.textContent = window.formatLastSeen(s);
-        } catch (e) {}
+    function refreshActiveStatus() {
+        if (activePeerId) renderStatus(document.getElementById('activeStatus'), activePeerId);
+    }
+
+    function startPresence() {
+        const contacts = document.querySelectorAll('.contact-status[data-status-for]');
+        if (!contacts.length) return;
+        let timer;
+        let request;
+
+        async function refresh() {
+            if (document.hidden || request) return;
+            const current = request = new AbortController();
+            try {
+                const res = await fetch('/web/user/statuses', { cache: 'no-store', signal: current.signal });
+                if (!res.ok) return;
+                const data = await res.json();
+                if (current.signal.aborted) return;
+                statuses = new Map(Object.entries(data));
+                contacts.forEach(el => renderStatus(el, el.dataset.statusFor));
+                refreshActiveStatus();
+            } catch {
+                // Leave the last successful snapshot in place until the next refresh.
+            } finally {
+                if (request === current) {
+                    request = null;
+                    if (!document.hidden) timer = setTimeout(refresh, 30000);
+                }
+            }
+        }
+
+        document.addEventListener('visibilitychange', () => {
+            clearTimeout(timer);
+            if (document.hidden) {
+                request?.abort();
+                request = null;
+            } else {
+                refresh();
+            }
+        });
+        refresh();
     }
 
     function escapeHtml(s) {
@@ -491,10 +518,8 @@
         });
     }
 
-    document.addEventListener('i18n-ready', () => {
-        refreshAllStatuses();
-        setInterval(refreshAllStatuses, 30000);
-    });
+    if (window.aphroditeI18nReady) startPresence();
+    else document.addEventListener('i18n-ready', startPresence, { once: true });
 
     // ---- Telegram-style toast for incoming messages (pushed via SSE) ----
 

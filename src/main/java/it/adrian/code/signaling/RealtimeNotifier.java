@@ -14,6 +14,7 @@ public class RealtimeNotifier {
 
     private final SseSignalingHub hub;
     private final Optional<RedisChatRelay> relay;
+    private final Optional<RedisCallRelay> calls;
 
     public void notifyHangup(String toUserId, String fromUserId, String callId) {
         ObjectNode env = JsonNodeFactory.instance.objectNode();
@@ -21,7 +22,11 @@ public class RealtimeNotifier {
         env.put("to", toUserId);
         env.put("from", fromUserId);
         env.put("callId", callId);
-        hub.pushToUser(toUserId, env);
+        notifyCall(toUserId, env);
+    }
+
+    boolean notifyCall(String to, ObjectNode frame) {
+        return calls.map(bus -> bus.send(to, frame)).orElseGet(() -> hub.pushToUser(to, frame));
     }
 
     public void notifyNewMessage(String to, String from, String messageId, String preview) {

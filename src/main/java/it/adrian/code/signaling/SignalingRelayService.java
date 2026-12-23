@@ -18,6 +18,7 @@ public class SignalingRelayService {
 
     private final SignalingSecurityService security;
     private final SseSignalingHub hub;
+    private final RealtimeNotifier notifier;
     private final ObjectMapper mapper = new ObjectMapper();
 
     /***
@@ -47,7 +48,9 @@ public class SignalingRelayService {
         }
 
         relayBody.put("from", fromId);
-        if (hub.pushToUser(to, relayBody)) {
+        boolean delivered = SignalingTypes.SECRET_MESSAGE.equals(relayType)
+                ? hub.pushToUser(to, relayBody) : notifier.notifyCall(to, relayBody);
+        if (delivered) {
             return RelayOutcome.okDelivered();
         }
 

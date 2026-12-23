@@ -33,9 +33,7 @@
         </footer>
     </section>
 </main>
-<script>
-    window.APHRODITE = { meId: '${me.user_id}', meUsername: '${me.user_id != null ? me.user_id : ""}' };
-</script>
+<script src="/js/viewer.js" data-user-id="<c:out value='${me.user_id}'/>"></script>
 <script src="/js/secret-chat-crypto.js"></script>
 <script src="/js/secret-chat-store.js"></script>
 <script src="/js/secret-chat-backup.js"></script>

@@ -38,9 +38,7 @@
     </form>
 </dialog>
 
-<script>
-    window.APHRODITE = { meId: '${me.user_id}' };
-</script>
+<script src="/js/viewer.js" data-user-id="<c:out value='${me.user_id}'/>"></script>
 <script src="/js/i18n.js"></script>
 <script src="/js/feed.js"></script>
 </body>

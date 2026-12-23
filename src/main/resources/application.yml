@@ -11,6 +11,39 @@ server:
       min-spare: 10
   shutdown: graceful
 
+management:
+  server:
+    address: 127.0.0.1
+    port: 9091
+  endpoints:
+    web:
+      base-path: /internal
+      exposure:
+        include: health,prometheus
+  endpoint:
+    health:
+      show-details: never
+  health:
+    # SMTP and the optional Redis relay do not gate HTTP service availability.
+    mail:
+      enabled: false
+    redis:
+      enabled: false
+  metrics:
+    distribution:
+      percentiles-histogram:
+        http.server.requests: true
+
+springdoc:
+  api-docs:
+    enabled: ${APHRODITE_OPENAPI_ENABLED:false}
+  swagger-ui:
+    enabled: ${APHRODITE_OPENAPI_ENABLED:false}
+    disable-swagger-default-url: true
+    supported-submit-methods: []
+  paths-to-match: /api/**
+  packages-to-scan: it.adrian.code.web.controller.api
+
 spring:
   application:
     name: Aphrodite
@@ -67,6 +100,7 @@ aphrodite:
     uri: ${MONGO_URI:mongodb://localhost:27017}
     database: ${MONGO_DATABASE:aphrodite}
   r2:
+    endpoint: ${R2_ENDPOINT:}
     account-id: ${R2_ACCOUNT_ID:}
     access-key-id: ${R2_ACCESS_KEY_ID:}
     secret-access-key: ${R2_SECRET_ACCESS_KEY:}

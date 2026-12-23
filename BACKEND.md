@@ -217,6 +217,16 @@ Database: `aphrodite`. All collections.
 
 ---
 
+## OpenAPI
+
+Enable the API documentation with `APHRODITE_OPENAPI_ENABLED=true` when
+running locally. The default is off. Compose enables the JSON contract at
+`/v3/api-docs` and the read-only UI at `/swagger-ui/index.html`. The contract
+covers REST controllers under `/api/**`. JSP routes, WebRTC event streams
+and internal metrics are documented separately. Protected operations include
+`bearerAuth`. The extension `x-aphrodite-signed` indicates that the configured
+client signing flow also applies. Generic map responses retain flexible schemas.
+
 ## Authentication
 
 ### Custom JWT (preserved verbatim from v1)
@@ -419,6 +429,10 @@ Key web-only endpoints:
 - `POST /web/login`, `/web/login/2fa`, `/web/register/start`, `/web/register/confirm`, `/web/logout`
 - `POST /web/auth/refresh` (cookie-driven), `POST /web/auth/qr/start`, `GET /web/auth/qr/status`
 - `GET /web/user/{userId}/status` (real-time presence)
+- `GET /web/user/statuses` returns the signed-in user's contacts keyed by user ID.
+  Values contain `is_online` and `last_seen` (epoch seconds, `never` or `private`).
+  One read gets the contact IDs, then one projection retrieves their policy,
+  reciprocal contact status and last-seen data. Empty lists skip the second read.
 - `POST /web/chat/{peerId}/voice` (multipart `audio`)
 - `POST /web/settings/privacy`, `/web/settings/2fa`
 - `GET /web/i18n/{lang}.json`
@@ -458,10 +472,28 @@ settings. `APHRODITE_CHAT_REDIS_CHANNEL` defaults to
 `aphrodite:<Mongo database>:direct-chat`. Use a separate channel per deployment.
 
 Pub/Sub forwards IDs and event types only. Message bodies, previews, calls
-and secret chat frames stay off this channel. WebRTC and secret chat peers
-still need to reach the same instance. Delivery is best effort. A Redis
+and secret chat frames stay off this channel. Delivery is best effort. A Redis
 outage or a full queue may drop remote events. The client reconciles its
 loaded window against MongoDB on SSE reconnection and when the tab regains visibility.
+
+### WebRTC across instances
+
+Enable `APHRODITE_CALLS_REDIS_ENABLED=true` on every participating instance.
+Use one shared Redis service and a consistent `APHRODITE_CALLS_REDIS_CHANNEL`
+namespace (default `aphrodite:<Mongo database>:calls`). Keep this namespace
+separate from chat notifications. The relay is off by default. Secret chat
+continues to require an active local recipient stream.
+
+The relay locates a recipient, then selects one node per call and recipient
+using an expiring six-hour Redis key. Only the chosen inbox receives SDP,
+ICE and hangup frames. The sender waits for an acknowledgement of the SSE
+write. That acknowledgement does not confirm media playback or browser receipt.
+The time budget is 2 seconds by default (`aphrodite.calls.redis.timeout-ms`,
+100–5000 ms). A missing acknowledgement returns an undelivered result without
+replaying the frame. The relay accepts up to 128 outstanding requests per node.
+After loss of the selected node, start a new call. Keep node clocks synchronized.
+The media itself travels over WebRTC. Use a private, authenticated Redis service
+with TLS when crossing hosts, since signaling data passes through Redis.
 
 ---
 

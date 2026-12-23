@@ -2,8 +2,7 @@ package it.adrian.code.config;
 
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
-import org.springframework.boot.context.event.ApplicationReadyEvent;
-import org.springframework.context.event.EventListener;
+import jakarta.annotation.PostConstruct;
 import org.springframework.core.env.Environment;
 import org.springframework.stereotype.Component;
 
@@ -25,7 +24,8 @@ public class SecurityStartupValidator {
     private final AphroditeProperties props;
     private final Environment env;
 
-    @EventListener(ApplicationReadyEvent.class)
+    // Validate during bean initialization, before the server starts accepting requests.
+    @PostConstruct
     public void validateSecurityConfiguration() {
         List<String> violations = ProductionSecurityRules.validate(props, env.getActiveProfiles());
         if (!violations.isEmpty()) {

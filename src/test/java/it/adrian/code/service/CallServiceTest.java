@@ -19,7 +19,8 @@ import static org.mockito.Mockito.*;
 class CallServiceTest {
     private final CallRepository calls = mock(CallRepository.class);
     private final SseSignalingHub hub = mock(SseSignalingHub.class);
-    private final CallService service = new CallService(calls, null, null, null, null, new RealtimeNotifier(hub, Optional.empty()));
+    private final CallService service = new CallService(calls, null, null, null, null,
+            new RealtimeNotifier(hub, Optional.empty(), Optional.empty()));
     private final Document call = new Document("from", "alice").append("to", "bob");
 
     @Test

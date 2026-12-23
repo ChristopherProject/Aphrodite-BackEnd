@@ -16,7 +16,7 @@ on this branch is current and getting iterated on.
 - **Persistence**: MongoDB 4.4+ (computed projections for feed and comment pages)
 - **Media**: Cloudflare R2 (S3-compatible)
 - **Realtime**: SSE updates for direct chats, HTTP POST and SSE for WebRTC signaling.
-  [Optional Redis Pub/Sub](BACKEND.md#direct-chat-across-instances) distributes direct chat updates across instances.
+  [Optional Redis relays](BACKEND.md#direct-chat-across-instances) distribute persisted chat notifications and WebRTC signaling across instances.
 - **Auth**: custom JWT + rotating refresh tokens with reuse detection,
   opt-in 2FA (email/SMS), QR passwordless login, BCrypt password storage
   (legacy SHA-256 verified and lazily migrated)
@@ -27,6 +27,22 @@ on this branch is current and getting iterated on.
 - [BACKEND.md](BACKEND.md) — services, Mongo schema, REST and SSE
   surface, auth model, privacy and moderation primitives.
 - [FRONTEND.md](FRONTEND.md) — JSP/JS/CSS UI that ships in the same WAR.
+- [Local services, dashboards and smoke checks](ops/README.md)
+- [Test setup, measurements and release checks](ops/verification.md)
+
+## Local demo
+
+Run the app with local mail and storage, MongoDB, Redis, Prometheus and Grafana.
+
+```sh
+docker compose up -d --wait --wait-timeout 180 --build
+```
+
+Open [Aphrodite](http://127.0.0.1:8080/login), [Mailpit](http://127.0.0.1:8025/),
+[Swagger UI](http://127.0.0.1:8080/swagger-ui/index.html) or the
+[Grafana dashboard](http://127.0.0.1:3000/d/aphrodite-overview).
+Use synthetic accounts. The default Compose stack is intended for local development.
+Run `docker compose down` to stop it and retain the data volumes.
 
 ## Build & run
 

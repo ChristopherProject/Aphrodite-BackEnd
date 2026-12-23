@@ -182,7 +182,11 @@ Delegated handlers on `#messages` wire:
 - **Forward** (any message) → `prompt()` for target user_id → `POST /web/chat/message/{id}/forward`
 
 ### Last-seen / online indicators
-`refreshAllStatuses()` polls `GET /web/user/{id}/status` for every contact every 30s (`window.formatLastSeen` from `i18n.js` formats the result using `ui.time.now/minutes_ago/hours_ago/days_ago/never` with `{0}` interpolation).
+`startPresence()` makes one `GET /web/user/statuses` request for the entire
+sidebar. The active chat header reads from the same snapshot. The next
+refresh starts 30 seconds after completion. Hiding the tab aborts the current
+request and pauses the timer. Returning to the tab triggers a fresh snapshot.
+The translated labels distinguish a private last-seen time from an unknown one.
 
 ---
 

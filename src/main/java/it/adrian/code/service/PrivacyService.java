@@ -8,6 +8,7 @@ import org.springframework.stereotype.Service;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.Set;
+import java.util.function.BooleanSupplier;
 
 /**
  * Privacy gates: each user can decide who is allowed to see their last-seen,
@@ -42,12 +43,14 @@ public class PrivacyService {
     public boolean canSee(String targetUserId, String requesterUserId, String field) {
         if (targetUserId.equals(requesterUserId)) return true;
         Document privacy = users.getPrivacy(targetUserId);
-        String policy = privacy.getString(field);
-        if (policy == null) policy = FRIENDS;
-        return switch (policy) {
+        return allows(privacy.getString(field), () -> social.areFriends(targetUserId, requesterUserId));
+    }
+
+    static boolean allows(String policy, BooleanSupplier mutual) {
+        return switch (policy == null ? FRIENDS : policy) {
             case EVERYONE -> true;
             case NOBODY -> false;
-            default -> social.areFriends(targetUserId, requesterUserId);
+            default -> mutual.getAsBoolean();
         };
     }
 
