@@ -12,6 +12,7 @@ import org.springframework.stereotype.Service;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 
 /**
  * Account-centric read/write operations: profile lookup, password change,
@@ -42,6 +43,17 @@ public class UserService {
      */
     public Optional<Map<String, Object>> findById(String userId) {
         return users.findById(userId).map(this::projectPublic);
+    }
+
+    public record AuthorProfile(String username, String profilePic) {}
+
+    public Map<String, AuthorProfile> authorProfiles(Set<String> ids) {
+        Map<String, AuthorProfile> profiles = new LinkedHashMap<>();
+        for (Document user : users.findAuthorProfiles(ids)) {
+            profiles.put(user.getString("_id"),
+                    new AuthorProfile(user.getString("username"), user.getString("profile_pic")));
+        }
+        return profiles;
     }
 
     /***

@@ -9,8 +9,10 @@ import org.springframework.stereotype.Service;
 import java.io.InputStream;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 /**
  * Instagram/Twitter-style feed: post creation (text + optional media), cursor
@@ -97,18 +99,41 @@ public class FeedService {
         if (cursorId != null && (cursor == null || cursorId.isBlank())) {
             throw ApiException.badRequest("cursorId must be non-empty and supplied with cursor");
         }
-        int pageSize = limit == null ? DEFAULT_PAGE_SIZE : Math.min(MAX_PAGE_SIZE, Math.max(1, limit));
+        int pageSize = pageSize(limit);
         List<Document> raw = posts.page(authorId, cursor, cursorId, pageSize + 1);
         boolean hasMore = raw.size() > pageSize;
-        List<Map<String, Object>> items = new ArrayList<>(pageSize);
-        for (int i = 0; i < Math.min(pageSize, raw.size()); i++) {
-            items.add(toView(raw.get(i), viewerId));
+        List<Document> visible = raw.subList(0, Math.min(pageSize, raw.size()));
+        var authors = authorsOf(visible);
+        List<Map<String, Object>> items = new ArrayList<>(visible.size());
+        for (Document post : visible) {
+            items.add(toView(post, viewerId, authors));
         }
         Map<String, Object> page = new LinkedHashMap<>();
         page.put("items", items);
         page.put("nextCursor", hasMore ? items.get(pageSize - 1).get("created_at") : null);
         page.put("nextCursorId", hasMore ? items.get(pageSize - 1).get("post_id") : null);
         return page;
+    }
+
+    public record CommentsPage(List<Map<String, Object>> items, int total, Integer nextBefore) {}
+
+    /** Newest first. Pass nextBefore to retrieve older comments, stopping at null. */
+    public CommentsPage comments(String postId, Integer before, Integer limit) {
+        if (before != null && before < 1) {
+            throw ApiException.badRequest("before must be positive");
+        }
+        var slice = posts.comments(postId, before, pageSize(limit))
+                .orElseThrow(() -> ApiException.notFound("post not found"));
+        var authors = authorsOf(slice.items());
+        List<Map<String, Object>> items = new ArrayList<>(slice.items().size());
+        for (Document comment : slice.items()) {
+            var item = authoredContent(comment, authors);
+            item.put("comment_id", comment.getString("comment_id"));
+            items.add(item);
+        }
+        int end = before == null ? slice.total() : Math.min(before, slice.total());
+        int remaining = end - items.size();
+        return new CommentsPage(items, slice.total(), remaining > 0 ? remaining : null);
     }
 
     /***
@@ -158,16 +183,37 @@ public class FeedService {
         return posts.deleteIfOwned(postId, callerId);
     }
 
-    private Map<String, Object> toView(Document d, String viewerId) {
+    private static int pageSize(Integer limit) {
+        return limit == null ? DEFAULT_PAGE_SIZE : Math.min(MAX_PAGE_SIZE, Math.max(1, limit));
+    }
+
+    private Map<String, UserService.AuthorProfile> authorsOf(List<Document> items) {
+        Set<String> ids = new LinkedHashSet<>();
+        for (Document item : items) {
+            String id = item.getString("author_id");
+            if (id != null) ids.add(id);
+        }
+        return ids.isEmpty() ? Map.of() : users.authorProfiles(ids);
+    }
+
+    private Map<String, Object> authoredContent(Document d, Map<String, UserService.AuthorProfile> authors) {
         Map<String, Object> view = new LinkedHashMap<>();
-        view.put("post_id", d.getString("_id"));
         String authorId = d.getString("author_id");
         view.put("author_id", authorId);
-        users.findById(authorId).ifPresent(profile -> {
-            view.put("author_username", profile.get("username"));
-            view.put("author_profile_pic", profile.get("profile_pic"));
-        });
+        var profile = authorId == null ? null : authors.get(authorId);
+        if (profile != null) {
+            view.put("author_username", profile.username());
+            view.put("author_profile_pic", profile.profilePic());
+        }
         view.put("content", d.getString("content"));
+        Object createdAt = d.get("created_at");
+        view.put("created_at", createdAt instanceof Number n ? n.longValue() : createdAt);
+        return view;
+    }
+
+    private Map<String, Object> toView(Document d, String viewerId, Map<String, UserService.AuthorProfile> authors) {
+        var view = authoredContent(d, authors);
+        view.put("post_id", d.getString("_id"));
         view.put("media_url", d.getString("media_url"));
         view.put("media_type", d.getString("media_type"));
         Document repost = d.get("reposted_from", Document.class);
@@ -181,13 +227,10 @@ public class FeedService {
             rv.put("media_type", repost.getString("media_type"));
             view.put("reposted_from", rv);
         }
-        Object createdAt = d.get("created_at");
-        view.put("created_at", createdAt instanceof Number n ? n.longValue() : createdAt);
         List<String> likes = d.getList("likes", String.class);
         view.put("like_count", likes == null ? 0 : likes.size());
         view.put("liked_by_me", likes != null && likes.contains(viewerId));
-        List<Document> comments = d.getList("comments", Document.class);
-        view.put("comment_count", comments == null ? 0 : comments.size());
+        view.put("comment_count", d.getInteger("comment_count", 0));
         return view;
     }
 }

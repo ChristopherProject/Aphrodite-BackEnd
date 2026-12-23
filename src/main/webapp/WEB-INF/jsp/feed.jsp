@@ -7,10 +7,25 @@
             <span><spring:message code="ui.menu.feed"/></span>
             <button id="composeBtn" class="primary"><spring:message code="ui.action.compose"/></button>
         </header>
-        <div class="feed" id="feed"></div>
-        <div class="sentinel" id="feedSentinel"><spring:message code="ui.feed.loading"/></div>
+        <div class="feed" id="feedViewport">
+            <div id="feed"></div>
+            <div class="sentinel" id="feedSentinel"><spring:message code="ui.feed.loading"/></div>
+        </div>
     </section>
 </main>
+
+<template id="commentThread">
+    <section class="post-comments" aria-label="<spring:message code='ui.feed.comments'/>">
+        <form>
+            <input name="text" required maxlength="1000" aria-label="<spring:message code='ui.action.comment'/>"
+                   placeholder="<spring:message code='ui.feed.comment_placeholder'/>">
+            <button type="submit" class="primary"><spring:message code="ui.action.send"/></button>
+        </form>
+        <ol></ol>
+        <div class="muted" role="status"></div>
+        <button type="button" class="link" hidden><spring:message code="ui.feed.older_comments"/></button>
+    </section>
+</template>
 
 <dialog id="composeDialog">
     <form id="composeForm" enctype="multipart/form-data">

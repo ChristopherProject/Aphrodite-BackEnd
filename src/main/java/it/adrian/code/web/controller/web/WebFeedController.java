@@ -60,6 +60,14 @@ public class WebFeedController {
         return feed.page(caller.userId(), null, cursor, cursorId, limit);
     }
 
+    @GetMapping("/web/feed/{postId}/comments")
+    @ResponseBody
+    public FeedService.CommentsPage comments(@AuthUser AuthenticatedUser caller,
+            @PathVariable String postId, @RequestParam(required = false) Integer before,
+            @RequestParam(required = false) Integer limit) {
+        return feed.comments(postId, before, limit);
+    }
+
     /***
      *
      * @param caller authenticated user

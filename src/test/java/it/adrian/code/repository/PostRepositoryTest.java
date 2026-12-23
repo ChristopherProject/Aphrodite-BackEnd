@@ -15,6 +15,9 @@ import org.mockito.ArgumentCaptor;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 
+import java.util.List;
+import java.util.Set;
+
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.Mockito.*;
 
@@ -49,6 +52,49 @@ class PostRepositoryTest {
         verify(results).sort(sort.capture());
         assertEquals(BsonDocument.parse("{created_at: -1, _id: -1}").toJson(), sort.getValue().toBsonDocument().toJson());
         verify(results).limit(3);
+        var projection = ArgumentCaptor.forClass(Bson.class);
+        verify(results).projection(projection.capture());
+        var fields = projection.getValue().toBsonDocument();
+        assertFalse(fields.containsKey("comments"));
+        assertEquals(BsonDocument.parse("{ $size: { $ifNull: ['$comments', []] } }"), fields.get("comment_count"));
+    }
+
+    @Test
+    void readsOnlyTheLatestSliceBeforeTheExclusivePosition() {
+        when(collection.find(any(Bson.class))).thenReturn(results);
+        Document comment = new Document("comment_id", "2");
+        when(results.first()).thenReturn(new Document("total", 3).append("items", List.of(comment)));
+
+        var slice = posts.comments("p", 2, 1).orElseThrow();
+        assertEquals(List.of(comment), slice.items());
+        assertEquals(3, slice.total());
+        var projection = ArgumentCaptor.forClass(Bson.class);
+        verify(results).projection(projection.capture());
+        assertEquals(BsonDocument.parse("""
+                { total: { $size: { $ifNull: ['$comments', []] } },
+                  items: { $reverseArray: { $slice: [
+                    { $slice: [ { $ifNull: ['$comments', []] }, 2 ] }, -1
+                  ] } } }
+                """), projection.getValue().toBsonDocument());
+    }
+
+    @Test
+    void authorLookupQueriesOnlyPublicAttributionFields() {
+        MongoDatabase database = mock(MongoDatabase.class);
+        when(database.getCollection(CollectionNames.USERS)).thenReturn(collection);
+        UserRepository users = new UserRepository(database);
+        assertTrue(users.findAuthorProfiles(Set.of()).isEmpty());
+        verifyNoInteractions(collection);
+        when(collection.find(any(Bson.class))).thenReturn(results);
+        users.findAuthorProfiles(Set.of("alice"));
+
+        var filter = ArgumentCaptor.forClass(Bson.class);
+        verify(collection).find(filter.capture());
+        assertEquals(BsonDocument.parse("{ _id: { $in: ['alice'] } }"), filter.getValue().toBsonDocument());
+        var projection = ArgumentCaptor.forClass(Bson.class);
+        verify(results).projection(projection.capture());
+        assertEquals(BsonDocument.parse("{ _id: 1, username: 1, profile_pic: 1 }"),
+                projection.getValue().toBsonDocument());
     }
 
     @Test

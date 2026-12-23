@@ -3,6 +3,7 @@ package it.adrian.code.repository;
 import com.mongodb.client.MongoCollection;
 import com.mongodb.client.MongoDatabase;
 import com.mongodb.client.model.Filters;
+import com.mongodb.client.model.Projections;
 import com.mongodb.client.model.Updates;
 import it.adrian.code.util.IdGenerator;
 import org.bson.Document;
@@ -11,6 +12,7 @@ import org.springframework.stereotype.Repository;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
+import java.util.Set;
 
 /**
  * MongoDB persistence for the {@code userData} collection: accounts, profile,
@@ -50,6 +52,14 @@ public class UserRepository {
      */
     public Optional<Document> findById(String userId) {
         return Optional.ofNullable(users.find(Filters.eq("_id", userId)).first());
+    }
+
+    /** Only the account fields needed for author attribution in a page. */
+    public List<Document> findAuthorProfiles(Set<String> ids) {
+        if (ids.isEmpty()) return List.of();
+        return users.find(Filters.in("_id", ids))
+                .projection(Projections.include("_id", "username", "profile_pic"))
+                .into(new ArrayList<>());
     }
 
     /***
