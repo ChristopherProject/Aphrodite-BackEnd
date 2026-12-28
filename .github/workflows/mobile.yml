@@ -40,7 +40,9 @@ jobs:
         working-directory: mobile/android
         run: |
           gradle --no-daemon :app:assembleDebug
-          unzip -p app/build/outputs/apk/debug/app-debug.apk assets/garden.js | cmp - ../shared/garden.js
+          for asset in garden.js alerts.js; do
+            unzip -p app/build/outputs/apk/debug/app-debug.apk "assets/$asset" | cmp - "../shared/$asset"
+          done
 
   ios:
     # Keep simulator builds available when the hosted ARM pool cannot schedule jobs.
@@ -59,5 +61,7 @@ jobs:
           xcodegen generate
           xcodebuild -quiet -project Aphrodite.xcodeproj -scheme Aphrodite \
             -configuration Debug -destination 'generic/platform=iOS Simulator' \
-            -derivedDataPath DerivedData CODE_SIGNING_ALLOWED=NO build
-          cmp DerivedData/Build/Products/Debug-iphonesimulator/Aphrodite.app/garden.js ../shared/garden.js
+            -derivedDataPath DerivedData CODE_SIGNING_ALLOWED=NO SWIFT_TREAT_WARNINGS_AS_ERRORS=YES build
+          for asset in garden.js alerts.js; do
+            cmp "DerivedData/Build/Products/Debug-iphonesimulator/Aphrodite.app/$asset" "../shared/$asset"
+          done

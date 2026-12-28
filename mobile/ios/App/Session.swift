@@ -77,10 +77,19 @@ final class Session: NSObject, ObservableObject, WKNavigationDelegate, WKUIDeleg
         guard allowed(browser.url), !browser.isLoading, let alertScript else { return "web" }
         let args: [String: Any] = ["site": origin, "action": action, "provider": provider,
                                    "value": value, "expires": expires, "mode": mode]
-        let reply = try? await browser.callAsyncJavaScript(
-            "return await (\(alertScript))(site, action, provider, value, expires, mode)",
-            arguments: args, in: nil, in: .page)
-        return reply as? String ?? "error"
+        // Use the completion explicitly. The overload with a default nil handler
+        // returns Void, which would discard the result from the alert adapter.
+        return await withCheckedContinuation { reply in
+            browser.callAsyncJavaScript(
+                "return await (\(alertScript))(site, action, provider, value, expires, mode)",
+                arguments: args, in: nil, in: .page
+            ) { result in
+                switch result {
+                case .success(let status as String): reply.resume(returning: status)
+                default: reply.resume(returning: "error")
+                }
+            }
+        }
     }
 
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {

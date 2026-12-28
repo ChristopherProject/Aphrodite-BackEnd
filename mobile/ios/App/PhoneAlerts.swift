@@ -7,9 +7,10 @@ import WebKit
 
 /// Keep WebRTC, the session and all signaling inside the app-bound page.
 /// The system UI receives a generic display name and an opaque call reference.
+/// PushKit and CallKit both register their delegate on the main queue.
 @MainActor
 final class PhoneAlerts: NSObject, UIApplicationDelegate, UNUserNotificationCenterDelegate,
-                         PKPushRegistryDelegate, CXProviderDelegate {
+                         @preconcurrency PKPushRegistryDelegate, @preconcurrency CXProviderDelegate {
     lazy var session: Session = {
         let session = Session()
         session.onReady = { [weak self] in self?.refresh() }
@@ -23,7 +24,7 @@ final class PhoneAlerts: NSObject, UIApplicationDelegate, UNUserNotificationCent
     private var pushRegistry: PKPushRegistry?
     private let controller = CXCallController()
     private lazy var calls: CXProvider = {
-        let config = CXProviderConfiguration(localizedName: "Aphrodite")
+        let config = CXProviderConfiguration()
         config.maximumCallGroups = 1
         config.maximumCallsPerCallGroup = 1
         config.supportedHandleTypes = [.generic]
@@ -220,13 +221,14 @@ final class PhoneAlerts: NSObject, UIApplicationDelegate, UNUserNotificationCent
                 let state = await command("state", ring)
                 guard current === ring else { return }
                 if ["connecting", "in-call", "reconnecting"].contains(state) {
+                    ring.connected = true
                     if !ring.answering {
                         // This device accepted via the existing browser controls.
                         ring.answering = true
                         let action = CXAnswerCallAction(call: ring.uuid)
-                        controller.request(CXTransaction(action: action)) { _ in }
+                        try? await controller.request(CXTransaction(action: action))
+                        guard current === ring else { return }
                     }
-                    ring.connected = true
                 } else if ring.connected && state == "waiting" {
                     finish(ring, .remoteEnded)
                     return
