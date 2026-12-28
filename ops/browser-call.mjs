@@ -122,7 +122,29 @@ try {
     await bob.page.locator('#callHistoryBtn').click();
     await bob.page.locator('.call-history li strong').filter({ hasText: alice.username }).waitFor();
     assert.equal(await bob.page.locator('.call-history li.is-missed').count(), 0);
-    console.log('WEBRTC_OK', JSON.stringify({ caller, receiver, presentation: true, settings: true, history: true, closed: true }));
+
+    // Leave the site entirely before the first offer. Reopen the link that
+    // a system notification would target, without contacting a push provider.
+    await bob.page.goto('about:blank');
+    const firstOffer = alice.page.waitForResponse(r => r.url().endsWith('/web/signaling/send'));
+    await alice.page.locator('#chatList .contact').hover();
+    await alice.page.locator('#chatList [data-call-mode=audio]').click();
+    assert.equal((await (await firstOffer).json()).ok, true);
+    await bob.page.goto(bob.origin + '/chat#calls', { waitUntil: 'domcontentloaded' });
+    await bob.page.locator('.call-overlay[data-state="incoming"] #acceptBtn').waitFor();
+    assert.equal(await bob.page.locator('.call-history').isVisible(), false);
+    await alice.page.locator('#hangupBtn').click();
+    await bob.page.locator('.call-overlay.open').waitFor({ state: 'hidden' });
+    await bob.page.locator('#callHistoryBtn').click();
+    await bob.page.locator('.history-filters button').last().click();
+    const missed = bob.page.locator('.call-history li.is-missed').filter({ hasText: alice.username });
+    await missed.waitFor();
+    assert.equal(await bob.page.locator('.call-history li').count(), 1);
+    await missed.locator('button').first().click();
+    await alice.page.locator('.call-overlay[data-state="incoming"] #rejectBtn').click();
+    await Promise.all(pages.map(page => page.locator('.call-overlay.open').waitFor({ state: 'hidden' })));
+    console.log('WEBRTC_OK', JSON.stringify({ caller, receiver, presentation: true, settings: true,
+        history: true, closed: true, lateJoin: true, missed: true, redial: true }));
 } finally {
     await browser.close();
 }

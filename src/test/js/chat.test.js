@@ -278,3 +278,18 @@ test('a long disconnect does not eagerly read the whole backlog', async () => {
     await ui.olderMessages.onclick();
     assert.match(ui.messages.firstElementChild.html, /text 850/);
 });
+
+test('quoted replies and reaction counts survive a full history render', async () => {
+    const message = {
+        ...row(2),
+        reply_to: { ...row(1), message: 'A <quiet> day' },
+        reactions: { alice: '👍', bob: '👍' }
+    };
+    const ui = client(() => Response.json({ items: [message], hasMore: false }));
+    await ui.select('bob');
+    await settle();
+    assert.equal(ui.messages.children.length, 1);
+    const html = ui.messages.children[0].html;
+    assert.match(html, /<blockquote>.*A &lt;quiet&gt; day<\/blockquote>/);
+    assert.match(html, /class="reaction-bar"[\s\S]*?aria-pressed="true">👍 2<\/button>/);
+});

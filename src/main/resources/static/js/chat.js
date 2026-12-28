@@ -24,6 +24,7 @@
 
     SecretChat.init(window.APHRODITE.meId).then(({ privateKey }) => { secretPrivateKey = privateKey; }).catch(console.error);
 
+    let secretFileTarget = null;
     const secretFileInput = document.createElement('input');
     secretFileInput.type = 'file';
     secretFileInput.hidden = true;
@@ -32,12 +33,14 @@
     secretFileInput.addEventListener('change', async () => {
         const file = secretFileInput.files && secretFileInput.files[0];
         secretFileInput.value = '';
-        if (!file || !secretMode || !activePeerId || !secretPrivateKey) return;
+        const recipient = secretFileTarget;
+        secretFileTarget = null;
+        if (!file || !secretMode || !recipient || activePeerId !== recipient || !secretPrivateKey) return;
         try {
-            await SecretChat.sendSecretMedia(window.APHRODITE.meId, activePeerId, file, secretPrivateKey);
-            loadMessages();
-        } catch (e) {
-            console.error('Secret media failed', e);
+            await SecretChat.sendSecretMedia(window.APHRODITE.meId, recipient, file, secretPrivateKey);
+            if (secretMode && activePeerId === recipient) loadMessages();
+        } catch {
+            if (secretMode && activePeerId === recipient) showError('ui.direct.uploadFailed');
         }
     });
 
@@ -77,7 +80,11 @@
     });
 
     secretToggle.addEventListener('click', toggleSecretMode);
-    attach.addEventListener('click', () => secretFileInput.click());
+    attach.addEventListener('click', () => {
+        if (!secretMode || !activePeerId || !secretPrivateKey) return;
+        secretFileTarget = activePeerId;
+        secretFileInput.click();
+    });
 
     function updateChatHeader() {
         chatHeader.hidden = false;
