@@ -44,6 +44,17 @@ jobs:
             unzip -p app/build/outputs/apk/debug/app-debug.apk "assets/$asset" | cmp - "../shared/$asset"
           done
 
+      - name: Build an unsigned Android release bundle for a disposable hostname
+        working-directory: mobile/android
+        run: |
+          gradle --no-daemon -PaphroditeHost=ci.aphrodite.invalid -PaphroditeVersion=0.2.0 -PaphroditeBuild=17 :app:bundleRelease
+          bundle=app/build/outputs/bundle/release/app-release.aab
+          unzip -tq "$bundle"
+          for asset in garden.js alerts.js; do
+            unzip -p "$bundle" "base/assets/$asset" | cmp - "../shared/$asset"
+          done
+          unzip -p "$bundle" 'base/dex/*.dex' | grep -aF 'ci.aphrodite.invalid' >/dev/null
+
   ios:
     # Keep simulator builds available when the hosted ARM pool cannot schedule jobs.
     runs-on: macos-15-intel
@@ -65,3 +76,19 @@ jobs:
           for asset in garden.js alerts.js; do
             cmp "DerivedData/Build/Products/Debug-iphonesimulator/Aphrodite.app/$asset" "../shared/$asset"
           done
+      - name: Compile the unsigned iOS device release and verify its embedded configuration
+        working-directory: mobile/ios
+        run: |
+          xcodebuild -quiet -project Aphrodite.xcodeproj -scheme Aphrodite \
+            -configuration Release -destination 'generic/platform=iOS' \
+            -derivedDataPath DerivedData CODE_SIGNING_ALLOWED=NO SWIFT_TREAT_WARNINGS_AS_ERRORS=YES \
+            APHRODITE_HOST=ci.aphrodite.invalid APHRODITE_APS=production \
+            MARKETING_VERSION=0.2.0 CURRENT_PROJECT_VERSION=17 build
+          app=DerivedData/Build/Products/Release-iphoneos/Aphrodite.app
+          for asset in garden.js alerts.js; do
+            cmp "$app/$asset" "../shared/$asset"
+          done
+          test "$(plutil -extract AphroditeHost raw "$app/Info.plist")" = ci.aphrodite.invalid
+          test "$(plutil -extract WKAppBoundDomains.0 raw "$app/Info.plist")" = ci.aphrodite.invalid
+          test "$(plutil -extract CFBundleShortVersionString raw "$app/Info.plist")" = 0.2.0
+          test "$(plutil -extract CFBundleVersion raw "$app/Info.plist")" = 17

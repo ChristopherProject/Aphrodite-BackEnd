@@ -70,6 +70,44 @@ class BetaPolicyTest {
     }
 
     @Test @EnabledIfEnvironmentVariable(named="APHRODITE_INTEGRATION",matches="true")
+    void pauseDuringSignupKeepsExistingAccountsAvailableWithoutBackfillingDeclarations() throws Exception {
+        try (var client = MongoClients.create("mongodb://127.0.0.1:27017/?serverSelectionTimeoutMS=5000")) {
+            var db = client.getDatabase("aphrodite_test_"+UUID.randomUUID());
+            try {
+                var users = new UserRepository(db);
+                var pending = new PendingRegistrationRepository(db);
+                var mail = mock(MailService.class);
+                var settings = new AphroditeProperties();
+                var passwords = new PasswordService();
+                var sessions = mock(RefreshTokenService.class);
+                var garden = new GardenSurvey(db, invites);
+                var oldId = users.createUser("existing", "+390001111", passwords.hash("test-only"));
+                var before = new RegistrationService(pending, garden, invites,
+                        new BetaPolicy(profile("public"), invites), users, passwords, mail, new SmsService(settings),
+                        sessions, new RateLimiter(), settings);
+                var id = before.start("someone", "test-only", "+39", "0002222", "next@example.test",
+                        OtpChannel.EMAIL, null, "v1", true, true);
+                var otp = ArgumentCaptor.forClass(String.class);
+                verify(mail).sendOtp(eq("next@example.test"), eq("someone"), otp.capture());
+
+                // Restart the services on the same database with admissions paused.
+                var paused = new RegistrationService(pending, garden, invites,
+                        new BetaPolicy(profile("paused"), invites), users, passwords, mail, new SmsService(settings),
+                        sessions, new RateLimiter(), settings);
+                assertThrows(ApiException.class, () -> paused.confirm(id, otp.getValue()));
+                assertFalse(users.existsByUsername("someone"));
+                verifyNoInteractions(sessions);
+                when(sessions.issueNew(eq("existing"), eq(oldId), anyString(), eq("user")))
+                        .thenReturn(new AuthTokens("test-access", "test-refresh"));
+                var auth = new AuthService(users, passwords, mock(TwoFactorService.class), sessions,
+                        new RateLimiter(), settings);
+                assertEquals("ok", auth.login("existing", "test-only").get("state"));
+                assertFalse(users.findById(oldId).orElseThrow().containsKey("beta_agreement"));
+            } finally { db.drop(); }
+        }
+    }
+
+    @Test @EnabledIfEnvironmentVariable(named="APHRODITE_INTEGRATION",matches="true")
     void signupStoresMinimalVersionedReceiptOnAccountAndExportsIt() throws Exception {
         try (var client = MongoClients.create("mongodb://127.0.0.1:27017/?serverSelectionTimeoutMS=5000")) {
             var db = client.getDatabase("aphrodite_test_"+UUID.randomUUID());

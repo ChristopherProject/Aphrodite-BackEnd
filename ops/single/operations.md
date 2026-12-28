@@ -22,9 +22,9 @@ journalctl -u aphrodite-monitor.service --since '15 minutes ago'
 
 A successful sample prints aggregate response and error counts and
 `VPS_HEALTHY`. Any failure exits nonzero. A completed sample with problems
-lists the affected checks after `VPS_ALERT`. Assign an on-call operator,
-route failed units to your approved alert channel and test that route
-before opening registration. The timer only writes locally. A VPS outage
+lists the affected checks after `VPS_ALERT`. Assign an on-call operator and
+test the approved alert channel before opening registration. The timer
+writes locally by default. A VPS outage
 also stops this monitor. Check public reachability from an independent
 device and plan for a host outage.
 
@@ -52,6 +52,29 @@ The wrapper invalidates the corresponding local freshness marker on
 attempt and sets it on success. Updating the repository configuration
 also requires a new save and check. Only a separate restore rehearsal
 can confirm recoverability.
+
+## Optional email on failure and recovery
+
+The timer service runs `notify-health.sh` after each sample. Mail is off by
+default. To enable it, first configure a local sendmail-compatible relay
+for the service account. Store relay credentials in the mailer's private
+configuration. With the new unit installed and reloaded, create
+`/etc/aphrodite/monitor.recipient` with mode 0600. Put one plain, approved
+email address on a single line. Use the same private `VPS_HOME` as the
+monitor if overriding the default path. No second application host is needed.
+
+The first failed sample, including a timeout, submits a fixed notice to
+`sendmail -i -t`. Further failures stay silent until the first passing
+sample submits a recovery notice. No request or journal data is forwarded.
+The local `monitor.alerted` marker changes only after successful handoff.
+If handoff fails, the unit records `VPS_NOTIFICATION_FAILED` and retries
+on the next matching sample. Local acceptance cannot prove inbox delivery.
+Validate the relay and recipient on staging and check the mail queue.
+
+Remove `monitor.recipient` to stop mail. Clear `monitor.alerted` while
+delivery is disabled if changing recipients. Running `monitor.sh` by
+itself never sends mail. The isolated test uses a dummy mailer with no
+access to the system mail command.
 
 ## Compatible app updates
 

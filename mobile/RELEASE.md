@@ -33,6 +33,11 @@ operator details, language, the registration mode and the support address.
 | Terms and community rules | `/terms` and `/rules` |
 | Current registration state | `/web/beta` |
 
+The mobile CI workflow compiles an unsigned Android release bundle and an
+unsigned iOS device release with the reserved test hostname `ci.aphrodite.invalid`.
+It verifies the embedded adapters and host without uploading packages. These
+checks do not exercise signing, push delivery or physical phones.
+
 ## Build on the appropriate machine
 
 Use a clean checkout. Set `OUTPUT` to an existing private directory outside

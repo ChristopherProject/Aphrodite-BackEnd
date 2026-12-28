@@ -166,3 +166,43 @@ for fault in fail-candidate bad-mode; do
 done
 [[ $(wc -l <changes) = 6 ]]
 echo 'VPS_OPERATIONS_OK status privacy backup stale interrupted policy rollback'
+
+# Isolate delivery completely, even when the host happens to have a mailer.
+mkdir mailbin
+for tool in env timeout stat flock rm; do ln -s "/usr/bin/$tool" "mailbin/$tool"; done
+cat >mailbin/sendmail <<'MOCK'
+#!/bin/bash
+[[ $* = '-i -t' && -z ${PRIVATE_FIELD:-} ]] || exit 2
+if [[ -e fail-mail ]]; then echo 'private-mailer-diagnostic' >&2; exit 1; fi
+while IFS= read -r line; do printf '%s\n' "$line"; done >>outbox
+MOCK
+chmod +x mailbin/sendmail
+notify() {
+    SERVICE_RESULT=$1 PRIVATE_FIELD=private-canary PATH="$VPS_HOME/mailbin" /bin/bash "$here/notify-health.sh"
+}
+notify exit-code
+[[ ! -e outbox ]]
+printf 'staff@example.test\nBcc: extra@example.test\n' >monitor.recipient
+reject notify exit-code
+[[ ! -e outbox ]]
+echo 'staff@example.test' >monitor.recipient
+notify success
+[[ ! -e outbox ]]
+touch fail-mail
+reject notify exit-code
+[[ ! -e monitor.alerted && ! -e outbox && $(cat out) = VPS_NOTIFICATION_FAILED ]]
+rm fail-mail
+notify timeout
+notify exit-code
+[[ -e monitor.alerted && $(grep -c '^Subject:' outbox) = 1 ]]
+touch fail-mail
+reject notify success
+[[ -e monitor.alerted ]]
+rm fail-mail
+notify success
+notify success
+[[ ! -e monitor.alerted && $(grep -c '^Subject:' outbox) = 2 ]]
+grep -q '^Subject: Aphrodite checks failed$' outbox
+grep -q '^Subject: Aphrodite checks recovered$' outbox
+if grep -q 'private\|VPS_ALERT\|HTTP' outbox; then exit 1; fi
+echo 'VPS_NOTIFICATION_OK opt_in deduplicated retry recovery'
