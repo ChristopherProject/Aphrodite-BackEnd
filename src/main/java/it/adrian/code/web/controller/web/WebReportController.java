@@ -18,8 +18,9 @@ public class WebReportController {
     @PostMapping("/web/reports")
     public Map<String, Boolean> submit(@AuthUser AuthenticatedUser caller, @RequestParam String kind,
             @RequestParam String target, @RequestParam(defaultValue = "") String context,
-            @RequestParam String reason, @RequestParam(defaultValue = "") String detail) {
-        reports.submit(caller.userId(), kind, target, context, reason, detail);
+            @RequestParam String reason, @RequestParam(defaultValue = "") String detail,
+            @RequestParam(defaultValue = "false") boolean consent, @RequestParam(defaultValue = "") String excerpt) {
+        reports.submit(caller.userId(), kind, target, context, reason, detail, consent, excerpt);
         return Map.of("ok", true);
     }
 

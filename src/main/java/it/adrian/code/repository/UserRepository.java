@@ -187,6 +187,10 @@ public class UserRepository {
         return userId;
     }
 
+    public void initialInterests(String id, List<String> topics) {
+        users.updateOne(Filters.eq("_id",id), Updates.set("garden_interests", topics));
+    }
+
     /***
      *
      * @param username account username (unique on database).

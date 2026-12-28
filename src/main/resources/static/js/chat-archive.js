@@ -1,0 +1,212 @@
+// Per-record recovery for ordinary messages. No device private key or backup code goes over HTTP.
+window.ChatArchive = (owner, t, recover) => {
+    'use strict';
+    if (window.DevicePrivacy?.shared) return;
+    const C = window.SecretChatCrypto;
+    const format = 'aphrodite-history-1';
+    const name = 'history.chat-v1.' + owner;
+    const limit = 50000;
+    let cached;
+
+    // "Forget this device" erases both kinds of key. The local copy uses its own
+    // non-exportable key. Imports merge atomically, including across simultaneous tabs.
+    function record(replacement, expected) {
+        return new Promise((resolve, reject) => {
+            const req = indexedDB.open('aphrodite_secret_keys', 1);
+            req.onupgradeneeded = () => req.result.createObjectStore('identity');
+            req.onerror = req.onblocked = () => reject(new Error('Storage unavailable'));
+            req.onsuccess = () => {
+                const db = req.result;
+                const tx = db.transaction('identity', replacement ? 'readwrite' : 'readonly');
+                const store = tx.objectStore('identity');
+                const row = store.get(name);
+                row.onsuccess = () => {
+                    if (!replacement) return;
+                    if (row.result?.revision !== expected) return tx.abort();
+                    store.put(replacement, name);
+                };
+                tx.oncomplete = () => { db.close(); resolve(row.result); };
+                tx.onabort = () => { db.close(); reject(new Error('Storage conflict')); };
+            };
+        });
+    }
+
+    function validKey(value) {
+        return typeof value === 'string' && value.length === 44 && C.base64ToBytes(value).length === 32;
+    }
+
+    async function unpack(body, key) {
+        if (body?.format !== format || typeof body.iv !== 'string' || body.iv.length !== 16 ||
+            typeof body.ciphertext !== 'string' || body.ciphertext.length > 8 * 1024 * 1024) throw Error();
+        const data = await C.decryptJson(key, body.iv, body.ciphertext);
+        if (data?.owner !== owner || data.format !== format || !Array.isArray(data.keys) ||
+            !data.keys.length || data.keys.length > limit) throw Error();
+        const result = new Map();
+        for (const pair of data.keys) {
+            if (!Array.isArray(pair) || pair.length !== 2 ||
+                !validKey(pair[0]) || !validKey(pair[1]) || result.has(pair[0])) throw Error();
+            result.set(pair[0], pair[1]);
+        }
+        return result;
+    }
+
+    async function pack(keys, key) {
+        if (!keys.size || keys.size > limit) throw Error();
+        return {format, ...await C.encryptJson(key, {owner, format, keys:[...keys]})};
+    }
+
+    async function lookup(id) {
+        cached ||= record().then(row => row ? unpack(row, row.key) : new Map())
+            .catch(error => { cached = null; throw error; });
+        const value = (await cached).get(id);
+        return value && C.importRawKey(value);
+    }
+
+    async function merge(body, code) {
+        if (!validKey(code)) throw Error();
+        const incoming = await unpack(body, await C.importRawKey(code));
+        const old = await record();
+        const merged = old ? await unpack(old, old.key) : new Map();
+        for (const [id, value] of incoming) {
+            if (merged.has(id) && merged.get(id) !== value) throw Error();
+            merged.set(id, value);
+        }
+        const key = await crypto.subtle.generateKey({name:'AES-GCM', length:256}, false, ['encrypt','decrypt']);
+        await record({...await pack(merged, key), key, revision:crypto.randomUUID()}, old?.revision);
+        cached = null;
+        return incoming.size;
+    }
+
+    const card = document.getElementById('chatKeyTransfer');
+    if (!card || !window.crypto?.subtle || !C || !window.nacl) return lookup;
+    function add(parent, tag, text, props = {}) {
+        const node = Object.assign(document.createElement(tag), {textContent:text}, props);
+        parent.append(node);
+        return node;
+    }
+
+    const label = t('Chiavi della cronologia', 'History keys', 'Ключи истории');
+    const invalid = t('Impossibile importare. Controlla account, file, codice e spazio disponibile.',
+        'Import failed. Check the account, file, code and available storage.',
+        'Ошибка импорта. Проверьте аккаунт, файл, код и свободное место.');
+    const exported = t('Chiavi salvate', 'Keys exported', 'Ключей сохранено');
+    const skipped = t('Messaggi non disponibili', 'Unavailable messages', 'Недоступных сообщений');
+    const restored = t('Chiavi importate. Riapri le chat per leggere lo storico.',
+        'Keys imported. Reopen chats to read restored history.',
+        'Ключи импортированы. Откройте чаты заново, чтобы увидеть историю.');
+    const working = t('Preparazione…', 'Working…', 'Подготовка…');
+    const tooMany = t('Troppe chiavi per un singolo archivio.', 'Too many keys for one archive.',
+        'Слишком много ключей для одного архива.');
+    const empty = t('Nessuna chiave disponibile.', 'No accessible keys.', 'Нет доступных ключей.');
+    const errorText = t('Esportazione non riuscita. Controlla la rete e riprova.',
+        'Export failed. Check your connection and try again.',
+        'Ошибка экспорта. Проверьте соединение и повторите попытку.');
+
+    const panel = add(card, 'details', '', {id:'chatKeyPanel'});
+    add(panel, 'summary', label);
+    const box = add(panel, 'div', '', {className:'profile-form'});
+    add(box, 'p', t(
+        'Prima di cambiare dispositivo salva le chiavi dei messaggi che puoi leggere nelle chat e nei gruppi. Sono esclusi messaggi a scadenza, chat segrete e canali. Non vengono copiati i messaggi né le chiavi del dispositivo.',
+        'Before switching devices, save keys for readable chat and group messages. Expiring messages, secret chats and channels are excluded. Messages and device keys are never copied.',
+        'Перед сменой устройства сохраните ключи доступных сообщений и групп. Исчезающие сообщения, секретные чаты и каналы исключены. Сообщения и ключи устройства не копируются.'), {className:'muted'});
+    add(box, 'p', t(
+        'Conserva il file e il codice separatamente. Entrambi servono per importare le chiavi con lo stesso account. Ripeti il salvataggio per i nuovi messaggi.',
+        'Store the file and code separately. Import requires both on the same account. Export again for newer messages.',
+        'Храните файл и код отдельно. Для импорта нужны оба и тот же аккаунт. Повторите экспорт для новых сообщений.'));
+    const save = add(box, 'button', t('Esporta chiavi', 'Export keys', 'Экспорт ключей'),
+        {id:'chatExport', type:'button', className:'primary'});
+    const codeLabel = add(box, 'label', t('Codice di recupero', 'Recovery code', 'Код восстановления'), {hidden:true});
+    const code = add(codeLabel, 'input', '', {readOnly:true, id:'chatExportCode', autocomplete:'off', dir:'ltr'});
+    code.onclick = () => code.select();
+    const file = add(add(box, 'label', t('File delle chiavi', 'Keys file', 'Файл ключей')), 'input', '',
+        {type:'file', id:'chatImportFile', accept:'.json,application/json'});
+    const secret = add(add(box, 'label', t('Codice da importare', 'Code to import', 'Код для импорта')), 'input', '',
+        {type:'password', id:'chatImportCode', autocomplete:'off', maxLength:48, dir:'ltr'});
+    const restore = add(box, 'button', t('Importa chiavi', 'Import keys', 'Импорт ключей'),
+        {id:'chatImport', type:'button', className:'primary'});
+    const status = add(box, 'output', '', {id:'chatTransferStatus'});
+    status.setAttribute('role','status');
+    card.hidden = false;
+    let active;
+    const wipe = () => {
+        active?.abort();
+        code.value = secret.value = file.value = status.textContent = '';
+        codeLabel.hidden = true;
+    };
+    panel.ontoggle = () => { if (!panel.open) wipe(); };
+    window.addEventListener('pagehide', wipe);
+    if (location.hash === '#chatKeyTransfer') {
+        panel.open = true;
+        card.scrollIntoView();
+    }
+    const begin = () => {
+        status.dataset.error = 'false';
+        status.textContent = working;
+        save.disabled = restore.disabled = true;
+        active = new AbortController();
+        return active.signal;
+    };
+    const finish = () => {
+        save.disabled = restore.disabled = false;
+        active = null;
+    };
+    const showError = text => {
+        status.dataset.error = 'true';
+        status.textContent = text;
+    };
+
+    save.onclick = async () => {
+        wipe();
+        const signal = begin();
+        try {
+            const keys = new Map();
+            let cursor = '', unavailable = 0;
+            do {
+                const response = await fetch('/web/chat/window' + cursor, {cache:'no-store', signal});
+                if (!response.ok) throw Error();
+                const page = await response.json();
+                if (!Array.isArray(page.items)) throw Error();
+                const results = await Promise.allSettled(page.items.map(recover));
+                for (const result of results) {
+                    if (result.status === 'rejected') unavailable++;
+                    else if (result.value) keys.set(...result.value);
+                }
+                if (signal.aborted) return;
+                if (keys.size > limit) return showError(tooMany);
+                status.textContent = working + ' ' + keys.size;
+                if (!page.hasMore) break;
+                const next = '?' + new URLSearchParams({before:page.before, beforeId:page.beforeId});
+                if (!page.before || !page.beforeId || next === cursor) throw Error();
+                cursor = next;
+            } while (!signal.aborted);
+            if (!keys.size) return showError(empty);
+            const key = await C.generateAesKey();
+            const body = await pack(keys, key);
+            const recovery = await C.exportRawKey(key);
+            if (signal.aborted) return;
+            const url = URL.createObjectURL(new Blob([JSON.stringify(body)], {type:'application/json'}));
+            const link = Object.assign(document.createElement('a'), {href:url, download:'aphrodite-history-keys.json'});
+            document.body.append(link);
+            link.click();
+            link.remove();
+            setTimeout(() => URL.revokeObjectURL(url), 30000);
+            code.value = recovery;
+            codeLabel.hidden = false;
+            status.textContent = exported + ' · ' + keys.size + (unavailable ? ' · ' + skipped + ' ' + unavailable : '');
+        } catch { if (!signal.aborted) showError(errorText); }
+        finally { finish(); }
+    };
+    restore.onclick = async () => {
+        const signal = begin();
+        try {
+            const source = file.files[0];
+            if (!source || source.size > 8 * 1024 * 1024) throw Error();
+            const data = JSON.parse(await source.text());
+            if (signal.aborted) return;
+            const count = await merge(data, secret.value.trim());
+            if (!signal.aborted) status.textContent = restored + ' (' + count + ')';
+        } catch { if (!signal.aborted) showError(invalid); }
+        finally { file.value = secret.value = ''; finish(); }
+    };
+    return lookup;
+};

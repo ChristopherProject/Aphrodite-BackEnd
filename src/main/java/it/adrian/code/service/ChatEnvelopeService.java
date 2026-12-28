@@ -43,6 +43,7 @@ public class ChatEnvelopeService {
     }
 
     public record Device(String user, String key) {}
+    public record Recipients(List<Device> devices, int unavailable) {}
 
     public static boolean encrypted(String text) {
         return text != null && text.startsWith(PREFIX);
@@ -68,9 +69,13 @@ public class ChatEnvelopeService {
     }
 
     public List<Device> directory(String actor, String kind, String target) {
+        return recipients(actor, kind, target).devices();
+    }
+
+    public Recipients recipients(String actor, String kind, String target) {
         if ("direct".equals(kind)) {
             if (!privacy.canMessage(actor, target, false)) throw ApiException.forbidden("conversation unavailable");
-            return devices(actor.equals(target) ? Set.of(actor) : Set.of(actor, target));
+            return devices(actor.equals(target) ? Set.of(actor) : Set.of(actor, target), actor, true);
         }
         if (!"group".equals(kind)) throw ApiException.badRequest("unknown conversation type");
         var room = room(target);
@@ -78,13 +83,13 @@ public class ChatEnvelopeService {
         return members(room, actor);
     }
 
-    private List<Device> members(Document room, String actor) {
+    private Recipients members(Document room, String actor) {
         var ids = Set.copyOf(room.getList("members", String.class, List.of()));
         if (!ids.contains(actor)) throw ApiException.forbidden("not a room member");
-        return devices(ids);
+        return devices(ids, actor, false);
     }
 
-    private List<Device> devices(Set<String> ids) {
+    private Recipients devices(Set<String> ids, String actor, boolean requireEveryone) {
         var missing = new HashSet<>(ids);
         var result = new HashSet<Device>();
         for (var row : sessions.find(and(in("user_id", ids), exists("chat_public"), RefreshTokenRepository.live()))
@@ -94,14 +99,19 @@ public class ChatEnvelopeService {
             missing.remove(device.user());
             if (result.size() > MAX_DEVICES) throw conflict("too many encryption devices");
         }
-        if (!missing.isEmpty()) throw conflict("recipient device unavailable");
-        return result.stream().sorted(Comparator.comparing(Device::user).thenComparing(Device::key)).toList();
+        // A dormant group member must not stall every other member. The caller can never
+        // choose which available devices to skip. Offline devices with live sessions still count.
+        if (missing.contains(actor) || (requireEveryone && !missing.isEmpty())) {
+            throw conflict("recipient device unavailable");
+        }
+        return new Recipients(result.stream().sorted(Comparator.comparing(Device::user)
+                .thenComparing(Device::key)).toList(), missing.size());
     }
 
     public void requireGroup(String actor, String groupId, String wire) {
         var room = room(groupId);
         if (room.getBoolean("is_channel", false)) return;
-        validate(wire, "group", actor, groupId, members(room, actor));
+        validate(wire, "group", actor, groupId, members(room, actor).devices());
     }
 
     public void requireDirect(String actor, String peer, String wire) {

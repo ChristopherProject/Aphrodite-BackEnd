@@ -47,8 +47,9 @@ one selection per member.
 
 ## Storage and rollout
 
-- [New group content is encrypted on the client](chat-encryption.md). Each
-  participant must have a registered device before anyone can send. A new
+- [New group content is encrypted on the client](chat-encryption.md). The
+  sender is warned when a member has no registered active device. That member
+  cannot read messages sent during the gap. A new
   member can see previous encrypted records but cannot open their content.
   Channels keep the existing server-readable format.
 - Deploy matching application and frontend versions on every replica. No

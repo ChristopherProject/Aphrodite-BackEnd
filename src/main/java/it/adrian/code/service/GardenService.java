@@ -1,0 +1,278 @@
+package it.adrian.code.service;
+
+import com.mongodb.client.MongoCollection;
+import com.mongodb.client.MongoDatabase;
+import com.mongodb.client.model.Indexes;
+import com.mongodb.client.model.UpdateOptions;
+import it.adrian.code.repository.GroupRepository;
+import it.adrian.code.signaling.RealtimeNotifier;
+import it.adrian.code.web.exception.ApiException;
+import org.bson.Document;
+import org.bson.conversions.Bson;
+import org.bson.types.ObjectId;
+import org.springframework.http.HttpStatus;
+import org.springframework.scheduling.annotation.Scheduled;
+import org.springframework.stereotype.Service;
+
+import java.time.*;
+import java.util.*;
+
+import static com.mongodb.client.model.Filters.*;
+import static com.mongodb.client.model.Projections.include;
+import static com.mongodb.client.model.Updates.*;
+import static it.adrian.code.repository.CollectionNames.*;
+
+/** Each occurrence is one ordinary encrypted room. The members array is also the seat ledger. */
+@Service
+public class GardenService {
+    static final long DAY = 86_400_000L;
+    static final int NOTICE = 15 * 60_000;
+    private static final Set<String> TOPICS = Set.of("gaming","art","coding","music","film","books","sport","other");
+    private static final Set<String> INTENTS = Set.of("", "friends", "collab", "both");
+    private final MongoCollection<Document> rooms, users, activity;
+    private final GroupRepository groups;
+    private final SocialService social;
+    private final RestrictionService restrictions;
+    private final RateLimiter rate;
+    private final RealtimeNotifier events;
+    private final GardenSurvey surveys;
+
+    public GardenService(MongoDatabase db, GroupRepository groups, SocialService social, RestrictionService restrictions,
+                         RateLimiter rate, RealtimeNotifier events, GardenSurvey surveys) {
+        this.rooms = db.getCollection(GROUPS);
+        this.users = db.getCollection(USERS);
+        this.activity = db.getCollection("activity");
+        this.groups = groups;
+        this.social = social;
+        this.restrictions = restrictions;
+        this.rate = rate;
+        this.events = events;
+        this.surveys = surveys;
+        rooms.createIndex(Indexes.ascending("garden.start", "garden.end"));
+        rooms.createIndex(Indexes.ascending("members", "garden.end"));
+    }
+
+    public record Profile(List<String> interests, String intent) {}
+    public record Plan(String title, String task, String interest, long start, int duration, int capacity,
+                       boolean micOptional, int weeks, String zone) {}
+    public record Person(String id, String username, String intent, boolean attended, String contact) {}
+    public record Event(String id, String title, String task, String interest, long start, int duration, int capacity,
+                        int remaining, boolean micOptional, String series, String hostId, String host, boolean joined,
+                        boolean attended, boolean remind, boolean cancelled, List<Person> people) {}
+    public record Overview(List<String> interests, String intent, List<Event> events, GardenSurvey.Question survey) {}
+
+    static List<String> topics(List<String> values) {
+        if (values == null || values.size() > TOPICS.size()
+                || values.stream().anyMatch(v -> v == null || !TOPICS.contains(v)))
+            throw ApiException.badRequest("invalid interests");
+        return values.stream().distinct().toList();
+    }
+
+    private static ApiException missing() { return ApiException.notFound("event unavailable"); }
+    private static ApiException conflict() { return new ApiException(HttpStatus.CONFLICT, "event changed or full"); }
+    static List<String> ids(Document row, String key) { return row.getList(key, String.class, List.of()); }
+    static boolean blocked(Document a, Document b) {
+        return a == null || b == null || ids(a,"enemies").contains(b.getString("_id"))
+                || ids(b,"enemies").contains(a.getString("_id"));
+    }
+    private static String intent(Document user) { return Objects.toString(user.get("garden_intent"),""); }
+    private static String relationship(Document me, Document peer) {
+        String id = peer.getString("_id");
+        if (ids(me, "friends").contains(id))
+            return ids(peer, "friends").contains(me.getString("_id")) ? "mutual" : "sent";
+        return ids(me, "contact_requests").contains(id) ? "received" : "none";
+    }
+
+    private Map<String, Document> profiles(Set<String> ids) {
+        var result = new HashMap<String, Document>();
+        for (var user : users.find(and(in("_id", ids), ne("banned",true), exists("deleting",false)))
+                .projection(include("username","garden_intent","garden_interests","friends","enemies","contact_requests"))) {
+            result.put(user.getString("_id"), user);
+        }
+        return result;
+    }
+
+    public Profile profile(String me, String peer) {
+        var batch = profiles(new HashSet<>(List.of(me, peer)));
+        Document user = batch.get(peer);
+        if (blocked(batch.get(me), user)) throw missing();
+        return new Profile(me.equals(peer) ? ids(user, "garden_interests") : List.of(), intent(user));
+    }
+
+    public void preferences(String me, Profile profile) {
+        if (profile.intent() == null || !INTENTS.contains(profile.intent())) throw ApiException.badRequest("invalid intent");
+        users.updateOne(eq("_id", me), combine(set("garden_intent", profile.intent()),
+                set("garden_interests", topics(profile.interests()))));
+    }
+
+    public Overview overview(String me) {
+        long now = System.currentTimeMillis();
+        var rows = new LinkedHashMap<String,Document>();
+        for (var room : rooms.find(and(eq("members",me), gt("garden.end", now - 30 * DAY)))
+                .sort(Indexes.ascending("garden.start")).limit(500)) rows.put(room.getString("_id"), room);
+        var available = and(gt("garden.end",now), ne("garden.cancelled",true), ne("members",me),
+                ne("garden.removed",me));
+        for (var room : rooms.find(available).sort(Indexes.ascending("garden.start")).limit(250))
+            rows.put(room.getString("_id"), room);
+        var keys = new HashSet<String>();
+        keys.add(me);
+        for (var room : rows.values()) keys.addAll(ids(room,"members"));
+        var people = profiles(keys);
+        var self = people.get(me);
+        if (self == null) throw missing();
+        var cards = new ArrayList<Event>();
+        for (var row : rows.values()) {
+            Document data = row.get("garden", Document.class);
+            String owner = row.getString("owner_id");
+            Document host = people.get(owner);
+            List<String> members = ids(row, "members");
+            boolean joined = members.contains(me);
+            if (blocked(self, host) || !joined &&
+                    members.stream().anyMatch(id -> blocked(self, people.get(id)))) continue;
+            var roster = new ArrayList<Person>();
+            if (joined) for (String id : members) {
+                var person = people.get(id);
+                if (!blocked(self, person)) roster.add(new Person(id, person.getString("username"), intent(person),
+                        ids(data,"attended").contains(id), relationship(self, person)));
+            }
+            int capacity = data.getInteger("capacity");
+            cards.add(new Event(row.getString("_id"), row.getString("name"), row.getString("description"),
+                    data.getString("interest"), data.getLong("start"), data.getInteger("duration"), capacity,
+                    Math.max(0, capacity - members.size()), data.getBoolean("micOptional"), data.getString("series"),
+                    owner, host.getString("username"), joined, joined && ids(data,"attended").contains(me),
+                    joined && ids(data,"remind").contains(me), data.getBoolean("cancelled",false), roster));
+        }
+        cards.sort(Comparator.comparingLong(Event::start));
+        return new Overview(ids(self,"garden_interests"), intent(self), cards, surveys.question(me, now));
+    }
+
+    private static String checked(String value, int limit) {
+        if (value == null || value.isBlank() || value.length() > limit) throw ApiException.badRequest("invalid event text");
+        return value.strip();
+    }
+
+    static List<Long> occurrences(Plan plan, long now) {
+        if (plan.interest() == null || !TOPICS.contains(plan.interest()) || plan.capacity() < 2 || plan.capacity() > 12
+                || plan.duration() < 15 || plan.duration() > 240 || plan.start() <= now || plan.start() > now + 180 * DAY
+                || plan.weeks() < 1 || plan.weeks() > 8 || plan.zone() == null || plan.zone().length() > 80)
+            throw ApiException.badRequest("invalid event parameters");
+        try {
+            var local = Instant.ofEpochMilli(plan.start()).atZone(ZoneId.of(plan.zone()));
+            var starts = new ArrayList<Long>();
+            for (int i = 0; i < plan.weeks(); i++) starts.add(local.plusWeeks(i).toInstant().toEpochMilli());
+            return starts;
+        } catch (DateTimeException badZone) { throw ApiException.badRequest("invalid time zone"); }
+    }
+
+    public String create(String me, Plan plan) {
+        restrictions.assertAllowed(me, RestrictionService.RESTRICT_POST);
+        String title = checked(plan.title(),100), task = checked(plan.task(),500);
+        long now = System.currentTimeMillis();
+        var times = occurrences(plan, now);
+        if (!rate.tryAcquire("garden-create:" + me, 6, 3_600_000)) throw ApiException.tooMany("try again later");
+        String series = new ObjectId().toHexString();
+        List<Document> batch = new ArrayList<>();
+        for (long start : times) {
+            var data = new Document("series", series).append("interest",plan.interest()).append("start", start)
+                    .append("end", start + plan.duration() * 60_000L).append("duration",plan.duration())
+                    .append("capacity",plan.capacity()).append("micOptional",plan.micOptional())
+                    .append("remind", List.of(me)).append("attended", List.of());
+            batch.add(new Document("_id", new ObjectId().toHexString()).append("owner_id",me)
+                    .append("members",List.of(me)).append("writers",List.of(me)).append("is_channel",false)
+                    .append("name",title).append("description",task).append("garden", data).append("created_at",now/1000));
+        }
+        try { rooms.insertMany(batch); }
+        catch (com.mongodb.MongoException error) {
+            rooms.deleteMany(and(eq("garden.series",series),eq("owner_id",me)));
+            throw error;
+        }
+        String id = batch.get(0).getString("_id");
+        events.notifyRoom(id, true, null);
+        return id;
+    }
+
+    private Document room(String id) {
+        Document row = rooms.find(and(eq("_id", id),exists("garden"))).first();
+        if (row == null) throw missing();
+        return row;
+    }
+
+    public void join(String me, String id) {
+        var room = room(id);
+        var members = ids(room,"members");
+        if (members.contains(me)) return;
+        var keys = new HashSet<>(members);
+        keys.add(me);
+        var batch = profiles(keys);
+        if (members.stream().anyMatch(member -> blocked(batch.get(me), batch.get(member)))) throw missing();
+        var data = room.get("garden", Document.class);
+        if (members.size() >= data.getInteger("capacity")) throw conflict();
+        // Compare the entire roster checked for blocks, not just its length.
+        Bson free = and(eq("_id",id),eq("members",members),ne("garden.removed",me),
+                gt("garden.end",System.currentTimeMillis()),ne("garden.cancelled",true));
+        if (rooms.updateOne(free, combine(addToSet("members",me),addToSet("writers",me),addToSet("garden.remind",me)))
+                .getModifiedCount() != 1) {
+            if (ids(room(id),"members").contains(me)) return;
+            throw conflict();
+        }
+        events.notifyRoom(id, true, null);
+    }
+
+    public void leave(String me, String id) {
+        room(id);
+        if (!groups.removeMember(id, me)) throw conflict();
+        events.notifyRoom(id, true, me);
+    }
+
+    private static Bson joined(String me, String id) {
+        return and(eq("_id",id),exists("garden"),ne("garden.cancelled",true),eq("members",me));
+    }
+
+    public void cancel(String me, String id) {
+        var before = rooms.findOneAndUpdate(and(joined(me,id), eq("owner_id",me),gt("garden.end",System.currentTimeMillis())),
+                combine(set("garden.cancelled",true),unset("garden.remind")));
+        if (before == null) throw missing();
+        for (var user : ids(before,"members")) alert(before, user, "gardenCancelled");
+        events.notifyRoom(id,true,null);
+    }
+
+    public void attend(String me, String id) {
+        long now = System.currentTimeMillis();
+        if (rooms.updateOne(and(joined(me,id),lte("garden.start",now+NOTICE),gt("garden.end",now)),
+                addToSet("garden.attended",me)).getMatchedCount() == 0) throw conflict();
+    }
+
+    public void contact(String me, String id, String peer) {
+        if (peer == null || peer.isBlank() || peer.equals(me)) throw missing();
+        var together = and(joined(me,id),eq("members",peer),all("garden.attended",me,peer),
+                gt("garden.end",System.currentTimeMillis()-30*DAY));
+        if (rooms.find(together).projection(include("_id")).first() == null || social.eitherBlocked(me, peer)) throw missing();
+        social.addFriend(me,peer);
+    }
+
+    public void reminder(String me, String id, boolean enabled) {
+        if (rooms.updateOne(and(joined(me,id), gt("garden.start",System.currentTimeMillis())),
+                enabled ? addToSet("garden.remind",me) : pull("garden.remind",me)).getMatchedCount() == 0) throw conflict();
+        if (!enabled) activity.deleteOne(and(eq("owner",me),eq("kind","garden"),eq("room",id)));
+    }
+
+    private void alert(Document room, String user, String kind) {
+        String actor = room.getString("owner_id"), id = room.getString("_id");
+        if (!actor.equals(user) && social.eitherBlocked(user, actor)) return;
+        var key = new Document("owner",user).append("actor",actor).append("room",id).append("kind",kind);
+        var item = new Document(key).append("eventId",new ObjectId().toHexString())
+                .append("time",new Date()).append("channel",false).append("seen",false);
+        if (activity.updateOne(eq("_id",key), new Document("$setOnInsert",item),
+                new UpdateOptions().upsert(true)).getUpsertedId() != null) events.activity(user);
+    }
+
+    @Scheduled(fixedDelay = 30000)
+    public void reminders() {
+        long now = System.currentTimeMillis();
+        for (var room : rooms.find(and(lte("garden.start", now+NOTICE),gt("garden.start",now),
+                ne("garden.cancelled",true),exists("garden.remind.0")))) {
+            for (var id : ids(room.get("garden",Document.class),"remind"))
+                if (ids(room,"members").contains(id)) alert(room,id,"garden");
+        }
+    }
+}

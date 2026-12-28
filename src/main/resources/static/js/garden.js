@@ -1,0 +1,478 @@
+(() => {
+    'use strict';
+    const get = id => document.getElementById(id);
+    const t = (key, ...args) => window.t('ui.garden.' + key, ...args);
+    const {when, visible, following, localStamp, calendarFile} = window.GardenModel;
+    const base = '/web/garden';
+    const me = window.APHRODITE.meId;
+    const zone = Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC';
+    const locale = document.documentElement.lang;
+    const date = new Intl.DateTimeFormat(locale, {weekday:'short', day:'numeric', month:'short'});
+    const clock = new Intl.DateTimeFormat(locale, {hour:'2-digit', minute:'2-digit'});
+    const options = get('gardenPrefs'), create = get('gardenCreate'), survey = get('gardenSurvey');
+    const detail = get('gardenDetail'), results = get('gardenEvents'), status = get('gardenStatus');
+    const filters = get('gardenFilters'), tune = get('gardenTune');
+    const params = new URLSearchParams(location.search);
+    let calendar = params.get('view') === 'calendar';
+    let initial = true, topic = '', current, state, pending = false, revision = 0;
+
+    function el(tag, label, style) {
+        const node = document.createElement(tag);
+        if (style) node.className = style;
+        if (label != null) node.textContent = label;
+        return node;
+    }
+    function button(label, action, style = 'garden-button') {
+        const node = el('button', label, style);
+        node.type = 'button';
+        node.dataset.action = action;
+        return node;
+    }
+    function link(label, target, style) {
+        const node = el('a', label, style);
+        node.href = target;
+        return node;
+    }
+    function notice(area, message = '') {
+        area.querySelector('[role=status]').textContent = message;
+    }
+    function fail(error) {
+        return error.status === 409 ? t('changed') : error.status === 403 ? t('denied')
+            : error.status === 404 ? t('gone') : error.status === 400 ? t('invalid') : window.t('ui.error.generic');
+    }
+    async function request(url, method = 'GET', body) {
+        const opts = {method, cache:'no-store', redirect:'error'};
+        if (body !== undefined) {
+            opts.headers = {'Content-Type':'application/json'};
+            opts.body = JSON.stringify(body);
+        }
+        const res = await fetch(url, opts);
+        if (!res.ok) throw Object.assign(new Error('Garden request failed'), {status:res.status});
+        const data = await res.json();
+        if (data.ok === false) throw new Error('Rejected');
+        return data;
+    }
+
+    // Ignore slow background reads that overlap a change. Leave forms and dialogs intact.
+    async function load() {
+        const stamp = ++revision;
+        const data = await request(base);
+        if (stamp !== revision) return;
+        state = data;
+        status.textContent = '';
+        get('gardenRetry').hidden = true;
+        tune.disabled = false;
+        render();
+        if (initial) {
+            initial = false;
+            if (params.get('event')) show(params.get('event'));
+            else if (params.get('view') === 'preferences') preferences();
+        }
+    }
+
+    async function refresh() {
+        try { await load(); }
+        catch (error) {
+            status.textContent = fail(error);
+            get('gardenRetry').hidden = false;
+        }
+    }
+
+    async function change(control, area, url, data, complete) {
+        if (pending) return;
+        pending = true;
+        revision++;
+        control.disabled = true;
+        notice(area);
+        try {
+            const response = await request(url, 'POST', data);
+            await complete(response);
+        } catch (error) {
+            notice(area, fail(error));
+            if (error.status === 409 || error.status === 404) await refresh();
+        } finally {
+            pending = false;
+            control.disabled = false;
+        }
+    }
+
+    function reason(event) {
+        if (event.hostId === me) return t('organizer');
+        if (event.joined) return t(event.attended ? 'attended' : 'reserved');
+        if (state.interests.includes(event.interest)) return t('match');
+        if (new Date(event.start).toDateString() === new Date().toDateString()) return t('today');
+        return t('open');
+    }
+
+    function timing(event, now) {
+        const time = el('time', date.format(event.start) + ' · ' + clock.format(event.start) +
+            ' · ' + t('minutes', event.duration));
+        time.dateTime = new Date(event.start).toISOString();
+        const line = el('div', null, 'garden-time');
+        const phase = when(event, now);
+        if (phase !== 'upcoming') line.append(el('strong', t(phase), 'garden-phase ' + phase));
+        line.append(time);
+        return line;
+    }
+
+    function places(event) {
+        const line = el('div', null, 'garden-seats');
+        const label = event.remaining === 0 ? t('full') : event.remaining === 1 ? t('lastSeat') : t('seats', event.remaining);
+        const icons = el('span', null, 'garden-dots');
+        icons.setAttribute('aria-hidden', 'true');
+        for (let i = 0; i < event.capacity; i++)
+            icons.append(el('i', null, i < event.capacity - event.remaining ? 'taken' : ''));
+        line.append(icons, el('span', label));
+        return line;
+    }
+
+    function tag(event) {
+        return el('span', t(event.interest), 'garden-tag tag-' + event.interest);
+    }
+
+    function card(event, now) {
+        const article = el('article', null, 'garden-card');
+        article.dataset.eventId = event.id;
+        const eyebrow = el('div', null, 'garden-brow');
+        eyebrow.append(tag(event), el('small', reason(event)));
+        const footer = el('footer');
+        const action = button(t('details') + ' →', 'open', 'garden-open');
+        action.setAttribute('aria-label', t('details') + ' · ' + event.title);
+        const hint = event.cancelled || when(event, now) === 'ended' ? t('closed') : null;
+        footer.append(hint ? el('span', hint) : places(event), action);
+        article.append(eyebrow, timing(event, now), el('h3', event.title), el('p', event.task, 'garden-preview'),
+            el('small', '@' + event.host + ' · ' + t(event.micOptional ? 'silent' : 'voice')), footer);
+        return article;
+    }
+
+    function render() {
+        get('gardenExplore').setAttribute('aria-pressed', String(!calendar));
+        get('gardenCalendar').setAttribute('aria-pressed', String(calendar));
+        filters.hidden = calendar;
+        for (const chip of filters.children) chip.setAttribute('aria-pressed', String(chip.dataset.slug === topic));
+        if (!state) return;
+        const check = state.survey;
+        get('gardenCheck').hidden = !check || check.answered;
+        if (check && !check.answered) get('gardenQuestion').textContent = t('day' + check.day);
+        const now = Date.now();
+        const list = visible(state.events, state.interests, topic, calendar, now);
+        const cards = document.createDocumentFragment();
+        if (!list.length) {
+            const empty = el('section', null, 'garden-empty');
+            empty.append(el('h2', t(calendar ? 'noPlans' : 'noEvents')),
+                el('p', t(calendar ? 'calendarHint' : topic ? 'tryAll' : 'first')),
+                button(t(calendar ? 'explore' : topic ? 'all' : 'host'), calendar || topic ? 'explore' : 'host'));
+            cards.append(empty);
+        }
+        let section = '', grid;
+        for (const event of list) {
+            const group = calendar ? ['ended','cancelled'].includes(when(event, now)) ? 'past' : 'next' : 'discover';
+            if (group !== section) {
+                section = group;
+                grid = el('div', null, 'garden-grid');
+                cards.append(el('h2', t(group), 'garden-section'), grid);
+            }
+            grid.append(card(event, now));
+        }
+        results.replaceChildren(cards);
+    }
+
+    function view(mine) {
+        calendar = mine;
+        topic = '';
+        history.replaceState(null, '', mine ? '/garden?view=calendar' : '/garden');
+        render();
+        if (!pending) refresh();
+    }
+    get('gardenExplore').onclick = () => view(false);
+    get('gardenCalendar').onclick = () => view(true);
+    get('gardenRetry').onclick = refresh;
+    filters.onclick = e => {
+        const chip = e.target.closest('button');
+        if (!chip) return;
+        topic = chip.dataset.slug;
+        render();
+    };
+    results.onclick = e => {
+        const control = e.target.closest('button');
+        if (!control) return;
+        if (control.dataset.action === 'explore') view(false);
+        if (control.dataset.action === 'host') newEvent();
+        if (control.dataset.action === 'open') show(control.closest('article').dataset.eventId);
+    };
+
+    function newEvent() {
+        const fields = create.elements;
+        const now = Date.now();
+        create.reset();
+        fields.interest.value = topic || state?.interests[0] || 'gaming';
+        fields.start.min = localStamp(new Date(now + 60000));
+        fields.start.max = localStamp(new Date(now + 180 * 86400000));
+        fields.start.value = localStamp(new Date(Math.ceil((now + 1800000) / 1800000) * 1800000));
+        get('gardenZone').textContent = zone;
+        notice(create);
+        get('gardenNew').showModal();
+    }
+    get('gardenHost').onclick = newEvent;
+    create.onsubmit = e => {
+        e.preventDefault();
+        const fields = create.elements;
+        const start = new Date(fields.start.value);
+        const title = fields.namedItem('title').value.trim(), task = fields.task.value.trim();
+        if (!title || !task || +start <= Date.now() || localStamp(start) !== fields.start.value)
+            return notice(create, t('invalid'));
+        change(create.querySelector('[type=submit]'), create, base + '/events', {
+            title, task, interest:fields.interest.value, start:+start, zone,
+            duration:fields.duration.valueAsNumber, capacity:fields.capacity.valueAsNumber,
+            weeks:fields.weeks.valueAsNumber, micOptional:fields.micOptional.checked
+        }, async result => {
+            get('gardenNew').close();
+            topic = '';
+            await refresh();
+            if (state?.events.some(row => row.id === result.id)) show(result.id);
+            else status.textContent = t('created');
+        });
+    };
+
+    function preferences() {
+        if (!state) return;
+        for (const box of options.querySelectorAll('[name=interests]')) box.checked = state.interests.includes(box.value);
+        options.elements.intent.value = state.intent || '';
+        notice(options);
+        get('gardenOptions').showModal();
+    }
+    tune.disabled = true;
+    tune.onclick = preferences;
+    options.onsubmit = e => {
+        e.preventDefault();
+        const data = new FormData(options);
+        change(options.querySelector('[type=submit]'), options, base + '/profile',
+            {interests:data.getAll('interests'), intent:data.get('intent')}, async () => {
+                get('gardenOptions').close();
+                topic = '';
+                await refresh();
+            });
+    };
+    get('gardenOptions').onclose = () => {
+        if (params.get('view') === 'preferences') history.replaceState(null, '', '/garden');
+    };
+
+    function report(kind, id) {
+        const node = button(window.t('ui.action.report'), 'report', 'link');
+        node.dataset.reportKind = kind;
+        node.dataset.reportId = id;
+        return node;
+    }
+
+    function person(peer, event) {
+        const row = el('div', null, 'garden-person');
+        row.dataset.peer = peer.id;
+        const identity = link('@' + peer.username, '/profile/' + encodeURIComponent(peer.id), 'garden-name');
+        if (peer.attended) identity.append(el('small', t('checked')));
+        if (peer.intent) identity.append(el('small', t(peer.intent)));
+        const actions = el('div', null, 'garden-actions');
+        if (peer.contact === 'mutual') actions.append(link(t('chat'), '/chat?peer=' + encodeURIComponent(peer.id), 'garden-button'));
+        else if (event.attended && peer.attended && !event.cancelled) {
+            if (peer.contact === 'sent') actions.append(el('small', t('pending')));
+            else if (peer.contact === 'received') actions.append(button(t('accept'), 'connect'), button(t('decline'), 'decline', 'link'));
+            else actions.append(button(t('keep'), 'connect'));
+        }
+        actions.append(report('user', peer.id), button(window.t('ui.action.block'), 'block', 'link garden-remove'));
+        row.append(identity, actions);
+        return row;
+    }
+
+    function show(id, reset = true) {
+        const event = state.events.find(row => row.id === id);
+        if (!event) {
+            if (detail.open) detail.close();
+            status.textContent = t('gone');
+            return;
+        }
+        current = event;
+        const now = Date.now(), phase = when(event, now);
+        const active = phase === 'live' || phase === 'opening';
+        const done = phase === 'ended' || event.cancelled;
+        const mine = me === event.hostId;
+        const body = get('gardenBody');
+        detail.dataset.phase = phase;
+        detail.dataset.id = id;
+        get('gardenDetailTitle').textContent = event.title;
+        const creator = el('div', null, 'garden-brow');
+        creator.append(tag(event), link('@' + event.host, '/profile/' + encodeURIComponent(event.hostId)));
+        body.replaceChildren(creator, timing(event, now),
+            el('p', t(event.micOptional ? 'silent' : 'voice') + ' · ' + zone, 'garden-note'),
+            el('h3', t('mission')), el('p', event.task, 'garden-task'));
+        if (!done) body.append(places(event));
+        const actions = el('div', null, 'garden-actions');
+        if (!event.joined && !done && event.remaining > 0) {
+            body.append(el('p', t('bookingHint'), 'garden-note'));
+            actions.append(button(t('book'), 'reserve', 'primary'));
+        }
+        if (event.joined && !done) {
+            if (active) actions.append(button(t('enter'), 'join', 'primary'));
+            else body.append(el('p', t('door'), 'garden-note'));
+            if (event.start > now) {
+                const remind = button(t(event.remind ? 'reminderOn' : 'reminderOff'), 'remind');
+                remind.setAttribute('aria-pressed', String(event.remind));
+                actions.append(remind, button(t('export'), 'export', 'link'));
+            }
+        }
+        if (actions.childElementCount) body.append(actions);
+        const next = event.joined && following(state.events, event, now);
+        if (next) {
+            const later = el('div', null, 'garden-repeat');
+            later.append(el('h3', t('another')), timing(next, now), button(t(next.joined ? 'seeNext' : 'repeat'), 'repeat'));
+            body.append(later);
+        }
+        const attendees = event.joined ? event.people.filter(peer => peer.id !== me) : [];
+        if (event.joined && !event.cancelled) {
+            body.append(el('h3', t('people')), el('p', t(attendees.length ? 'intro' : 'waiting'), 'garden-note'));
+            for (const peer of attendees) body.append(person(peer, event));
+        }
+        const manage = el('div', null, 'garden-actions');
+        if (!mine) manage.append(report('garden', id));
+        if (event.joined && !done) manage.append(button(t(mine ? 'cancel' : 'leave'), mine ? 'cancel' : 'leave', 'link garden-remove'));
+        body.append(manage);
+        notice(detail);
+        if (!detail.open) detail.showModal();
+        if (reset) detail.scrollTop = 0;
+    }
+
+    function exportFile(event) {
+        const url = new URL('/garden', location.href);
+        url.searchParams.set('event', event.id);
+        const file = new Blob([calendarFile(event, url.href, Date.now())], {type:'text/calendar;charset=utf-8'});
+        const temp = URL.createObjectURL(file);
+        const download = link('', temp);
+        download.download = 'open-garden.ics';
+        detail.append(download);
+        download.click();
+        download.remove();
+        setTimeout(() => URL.revokeObjectURL(temp), 30000);
+    }
+
+    detail.onclick = event => {
+        const control = event.target.closest('button[data-action]');
+        if (!control || !current || pending) return;
+        const action = control.dataset.action;
+        const row = current, peer = control.closest('[data-peer]')?.dataset.peer;
+        const path = base + '/events/' + encodeURIComponent(row.id) + '/';
+        const update = async () => {
+            await refresh();
+            if (detail.open && current?.id === row.id) show(row.id, false);
+        };
+        switch (action) {
+            case 'reserve':
+                return change(control, detail, path + 'join', undefined, update);
+            case 'leave':
+            case 'cancel':
+                if (window.confirm(t(action + 'Prompt'))) change(control, detail, path + action, undefined, async () => {
+                    detail.close();
+                    await refresh();
+                });
+                break;
+            case 'join':
+                return change(control, detail, path + 'attend', undefined, () => {
+                    location.assign('/groups?room=' + encodeURIComponent(row.id));
+                });
+            case 'remind':
+                return change(control, detail, path + 'reminder', {enabled:!row.remind}, update);
+            case 'export':
+                return exportFile(row);
+            case 'repeat': {
+                const next = following(state.events, row, Date.now());
+                if (next) show(next.id);
+                else notice(detail, t('changed'));
+                break;
+            }
+            case 'connect':
+                return change(control, detail, path + 'contact', {peer}, update);
+            case 'decline':
+                return change(control, detail, '/web/friends/requests/' + encodeURIComponent(peer) + '/dismiss', undefined, update);
+            case 'block':
+                if (window.confirm(t('blockPrompt'))) change(control, detail, '/web/enemies/add/' + encodeURIComponent(peer), undefined, async () => {
+                    detail.close();
+                    await refresh();
+                });
+                break;
+        }
+    };
+    detail.onclose = () => {
+        current = null;
+        if (params.get('event')) history.replaceState(null, '', calendar ? '/garden?view=calendar' : '/garden');
+    };
+
+    get('gardenAnswer').onclick = () => {
+        const {day, people} = state.survey;
+        get('gardenResearchTitle').textContent = t('day' + day);
+        survey.dataset.day = String(day);
+        const choices = get('gardenPeople');
+        choices.replaceChildren();
+        for (const peer of people) {
+            const label = el('label', null, 'garden-line');
+            const input = el('input');
+            input.type = 'checkbox';
+            input.name = 'people';
+            input.value = peer.id;
+            label.append(input, document.createTextNode('@' + peer.username));
+            choices.append(label);
+        }
+        notice(survey);
+        get('gardenResearch').showModal();
+    };
+    survey.onsubmit = e => {
+        e.preventDefault();
+        const people = new FormData(survey).getAll('people');
+        if (!people.length && !window.confirm(t('none'))) return;
+        change(survey.querySelector('[type=submit]'), survey, base + '/survey',
+            {day:Number(survey.dataset.day), people}, async () => {
+                get('gardenResearch').close();
+                await refresh();
+                status.textContent = t('thanks');
+            });
+    };
+    get('gardenResearch').onclose = () => get('gardenPeople').replaceChildren();
+
+    const totals = get('gardenTotals');
+    if (totals) totals.ontoggle = async () => {
+        if (!totals.open) return;
+        const list = totals.querySelector('dl');
+        list.replaceChildren();
+        notice(totals, window.t('ui.feed.loading'));
+        try {
+            const data = await request('/web/admin/garden');
+            list.replaceChildren();
+            for (const key of ['enrolled', 'mature', 'both', 'mutual'])
+                list.append(el('dt', t(key === 'both' ? 'bothWaves' : key)), el('dd', data[key]));
+            notice(totals);
+        } catch (error) { notice(totals, fail(error)); }
+    };
+
+    function start() {
+        for (const close of document.querySelectorAll('.garden-dialog [data-close]'))
+            close.onclick = () => close.closest('dialog').close();
+        for (const value of ['', ...Array.from(create.elements.interest.options, item => item.value)]) {
+            const chip = button(t(value || 'all'), 'filter');
+            chip.dataset.slug = value;
+            filters.append(chip);
+        }
+        const sync = async () => {
+            if (document.hidden || pending || document.querySelector('.garden-dialog[open]:not(#gardenDetail)')) return;
+            const before = current;
+            await refresh();
+            if (!detail.open || before !== current || pending) return;
+            const newer = state.events.find(row => row.id === before.id);
+            if (!newer || when(newer, Date.now()) !== detail.dataset.phase ||
+                JSON.stringify(before) !== JSON.stringify(newer)) show(before.id, false);
+        };
+        document.addEventListener('visibilitychange', sync);
+        document.addEventListener('aphrodite-contact-requests', sync);
+        window.addEventListener('online', sync);
+        window.addEventListener('pageshow', event => { if (event.persisted) sync(); });
+        setInterval(sync, 45000);
+        refresh();
+    }
+    if (window.aphroditeI18nReady) start();
+    else document.addEventListener('i18n-ready', start, {once:true});
+})();

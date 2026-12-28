@@ -1,0 +1,162 @@
+package it.adrian.code.service;
+
+import com.mongodb.client.MongoClient;
+import com.mongodb.client.MongoClients;
+import com.mongodb.client.MongoDatabase;
+import it.adrian.code.repository.GroupRepository;
+import it.adrian.code.repository.UserRepository;
+import it.adrian.code.signaling.RealtimeNotifier;
+import it.adrian.code.web.exception.ApiException;
+import org.bson.Document;
+import org.junit.jupiter.api.*;
+import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
+
+import java.time.ZonedDateTime;
+import java.util.*;
+import java.util.concurrent.*;
+
+import static com.mongodb.client.model.Filters.*;
+import static com.mongodb.client.model.Updates.*;
+import static it.adrian.code.repository.CollectionNames.*;
+import static it.adrian.code.service.GardenService.DAY;
+import static org.junit.jupiter.api.Assertions.*;
+import static org.mockito.Mockito.mock;
+
+@EnabledIfEnvironmentVariable(named="APHRODITE_INTEGRATION", matches="true")
+class GardenIntegrationTest {
+    private MongoClient client;
+    private MongoDatabase db;
+    private GardenService garden;
+    private GardenSurvey survey;
+    private GroupRepository groups;
+    private SocialService social;
+    private final long now = System.currentTimeMillis();
+
+    @BeforeEach void open() {
+        client = MongoClients.create("mongodb://127.0.0.1:27017/?serverSelectionTimeoutMS=5000");
+        db = client.getDatabase("aphrodite_test_"+UUID.randomUUID());
+        groups = new GroupRepository(db);
+        var users = new UserRepository(db);
+        var notifier = mock(RealtimeNotifier.class);
+        social = new SocialService(users,mock(UserService.class),notifier);
+        survey = new GardenSurvey(db);
+        garden = new GardenService(db,groups,social,new RestrictionService(users),new RateLimiter(),notifier,survey);
+        for (String id : List.of("a","b","c","d")) {
+            db.getCollection(USERS).insertOne(new Document("_id",id).append("username","user"+id));
+            survey.enroll(id,now);
+        }
+    }
+
+    @AfterEach void close() {
+        try { db.drop(); } finally { client.close(); }
+    }
+
+    private String create(int seats, int weeks) {
+        return garden.create("a", new GardenService.Plan("Playtest","Find the door","gaming",
+                now+300_000,30,seats,true,weeks,"Europe/Rome"));
+    }
+
+    @Test void weeklyTimesSurviveDstAndInterestsStayPrivate() {
+        var local = ZonedDateTime.parse("2027-03-25T21:00:00+01:00[Europe/Rome]");
+        long start = local.toInstant().toEpochMilli();
+        var dates = GardenService.occurrences(new GardenService.Plan("Test","Task","art",start,45,4,true,2,"Europe/Rome"),start-DAY);
+        assertEquals(local.plusWeeks(1).toInstant().toEpochMilli(),dates.get(1).longValue());
+        garden.preferences("a",new GardenService.Profile(List.of("art","gaming","art"),"both"));
+        assertEquals(List.of("art","gaming"),garden.overview("a").interests());
+        assertEquals(new GardenService.Profile(List.of(),"both"), garden.profile("b","a"));
+        assertThrows(ApiException.class, () -> create(1,1));
+        assertThrows(ApiException.class, () -> create(4,9));
+        String first = create(3,3);
+        var rows = garden.overview("b").events();
+        assertEquals(3,rows.size());
+        assertEquals(1,rows.stream().map(GardenService.Event::series).distinct().count());
+        assertEquals(first,rows.get(0).id());
+        assertTrue(rows.get(0).people().isEmpty());
+        garden.join("b",first);
+        garden.join("b",first);
+        assertEquals(1,garden.overview("b").events().get(0).remaining());
+        assertThrows(ApiException.class,() -> garden.attend("b",rows.get(1).id()));
+        assertThrows(ApiException.class,() -> garden.cancel("b",first));
+        garden.reminder("b",first,false);
+        garden.reminders();
+        assertEquals(0,db.getCollection("activity").countDocuments(eq("owner","b")));
+        garden.reminder("b",first,true);
+        garden.reminders();
+        garden.reminders();
+        assertEquals(1,db.getCollection("activity").countDocuments(eq("owner","b")));
+        garden.cancel("a",first);
+        assertTrue(garden.overview("b").events().get(0).cancelled());
+        assertThrows(ApiException.class, () -> garden.join("c", first));
+    }
+
+    @Test void onlyOneCallerGetsTheLastSeatAndRemovedMemberCannotRejoin() throws Exception {
+        String id = create(2,1);
+        var pool = Executors.newFixedThreadPool(2);
+        var barrier = new CyclicBarrier(2);
+        try {
+            var pending = new ArrayList<Future<Boolean>>();
+            for (String user : List.of("b","c")) pending.add(pool.submit(() -> {
+                barrier.await(10,TimeUnit.SECONDS);
+                try { garden.join(user,id); return true; }
+                catch (ApiException conflict) { return false; }
+            }));
+            assertNotEquals(pending.get(0).get(), pending.get(1).get());
+        } finally { pool.shutdownNow(); }
+        var members = groups.memberIds(id);
+        assertEquals(2,members.size());
+        assertFalse(groups.addMember(groups.findById(id).orElseThrow(),"d","a"));
+        assertTrue(groups.removeMember(id,members.get(1),"a"));
+        assertThrows(ApiException.class, () -> garden.join(members.get(1),id));
+        garden.join("d",id);
+        garden.leave("d",id);
+        assertEquals(List.of("a"),groups.memberIds(id));
+    }
+
+    @Test void contactsAreIndependentOfReservationsAndRequireBothParticipants() {
+        String id = create(4,1);
+        social.block("c","a");
+        assertThrows(ApiException.class, () -> garden.join("c",id));
+        assertTrue(garden.overview("c").events().isEmpty());
+        garden.join("b",id);
+        garden.attend("a",id);
+        assertThrows(ApiException.class, () -> garden.contact("a",id,"b"));
+        garden.attend("b",id);
+        garden.contact("a",id,"b");
+        assertFalse(social.areFriends("a","b"));
+        assertEquals(1,social.contactRequestCount("b"));
+        social.dismissContact("b","a");
+        assertTrue(garden.overview("b").events().get(0).joined());
+        assertEquals("none",garden.overview("b").events().get(0).people().get(0).contact());
+        garden.contact("b",id,"a");
+        assertTrue(social.areFriends("a","b"));
+        social.block("a","b");
+        assertThrows(ApiException.class, () -> garden.contact("b",id,"a"));
+    }
+
+    @Test void doubleReciprocityCountsEachPersonOnceAndExpiresNames() {
+        String id = create(4,1);
+        for (String user : List.of("a","b","c")) {
+            garden.join(user,id);
+            garden.attend(user,id);
+        }
+        assertNull(survey.question("a",now));
+        long first = now + 7 * DAY, second = now + 30 * DAY;
+        assertThrows(ApiException.class, () -> survey.answer("a",new GardenSurvey.Answer(7,List.of("d")),first));
+        for (int day : List.of(7,30)) {
+            long time = day == 7 ? first : second;
+            survey.answer("a",new GardenSurvey.Answer(day,List.of("b","c")),time);
+            survey.answer("b",new GardenSurvey.Answer(day,List.of("a")),time);
+            survey.answer("c",new GardenSurvey.Answer(day,day == 7 ? List.of("a") : List.of()),time);
+            assertNull(survey.question("a",time));
+        }
+        assertEquals(4,survey.totals().enrolled());
+        assertEquals(3,survey.totals().both());
+        assertEquals(2,survey.totals().mutual());
+        survey.prune(now + 45 * DAY);
+        assertEquals(0,db.getCollection(GardenSurvey.STUDY).countDocuments(or(exists("wave7"),exists("wave30"))));
+        assertEquals(2,survey.totals().mutual());
+        GardenSurvey.erase(db,"b");
+        assertEquals(3,survey.totals().enrolled());
+        assertEquals(0,db.getCollection(GROUPS).countDocuments(eq("garden.attended","b")));
+    }
+}

@@ -1,5 +1,21 @@
 // profile.js — biography update, photo upload, friend / enemy management.
 (function () {
+    const intent = document.getElementById('gardenIntent');
+    async function showIntent() {
+        const subject = intent.dataset.peer || window.APHRODITE.meId;
+        try {
+            const response = await fetch('/web/garden/profile/' + encodeURIComponent(subject), { cache: 'no-store' });
+            if (!response.ok) return;
+            const data = await response.json();
+            if (!['friends', 'collab', 'both'].includes(data.intent)) return;
+            intent.textContent = window.t('ui.garden.' + data.intent);
+            intent.hidden = false;
+        } catch { /* The optional profile badge can stay hidden while offline. */ }
+    }
+    if (intent) {
+        if (window.aphroditeI18nReady) showIntent();
+        else document.addEventListener('i18n-ready', showIntent, {once:true});
+    }
     const bioForm = document.getElementById('bioForm');
     if (bioForm) {
         bioForm.addEventListener('submit', async e => {

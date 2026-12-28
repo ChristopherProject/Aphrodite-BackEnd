@@ -1,0 +1,8 @@
+<fieldset class="garden-interests">
+    <legend><spring:message code="ui.garden.interests"/></legend>
+    <c:forEach var="slug" items="gaming,art,coding,music,film,books,sport,other">
+        <label><input type="checkbox" name="interests" value="${slug}">
+            <span><spring:message code="ui.garden.${slug}"/></span>
+        </label>
+    </c:forEach>
+</fieldset>

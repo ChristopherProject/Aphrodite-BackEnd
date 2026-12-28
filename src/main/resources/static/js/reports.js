@@ -17,7 +17,7 @@
     dialog.setAttribute('aria-labelledby', 'reportTitle');
     document.body.append(dialog);
 
-    function show(kind, target, context) {
+    function show(kind, target, context, text) {
         const form = element('form');
         const title = element('h2', window.t('ui.action.report') + ' · ' + t(kind));
         title.id = 'reportTitle';
@@ -44,12 +44,29 @@
         submit.type = 'submit';
         actions.append(cancel, submit);
         form.append(title, element('p',t('explain'),'muted'), label, detail, issue, actions);
+        const consent = element('input');
+        consent.type = 'checkbox';
+        consent.name = 'consent';
+        if (typeof text === 'string' && text.trim()) {
+            const review = element('label',t('evidence'));
+            review.prepend(consent);
+            const excerpt = element('blockquote',text);
+            excerpt.hidden = true;
+            consent.onchange = () => { excerpt.hidden = !consent.checked; };
+            form.insertBefore(review, issue);
+            form.insertBefore(excerpt, issue);
+        }
         dialog.replaceChildren(form);
+        dialog.onclose = () => dialog.replaceChildren();
         dialog.showModal();
         form.onsubmit = async e => {
             e.preventDefault();
             submit.disabled = true;
             const body = new URLSearchParams({kind, target, context, reason:select.value, detail:detail.value});
+            if (consent.checked) {
+                body.set('consent','true');
+                body.set('excerpt',text);
+            }
             try {
                 const res = await fetch('/web/reports', {method:'POST', body});
                 if (!res.ok || !(await res.json()).ok) throw new Error();
@@ -76,7 +93,7 @@
         const target = button.dataset.reportId || button.dataset.id || line?.dataset.id;
         const context = button.dataset.reportContext || line?.dataset.peer ||
             button.closest('.post-card')?.dataset.postId || '';
-        if (target && !dialog.open) show(kind, target, context);
+        if (target && !dialog.open) show(kind, target, context, event.reportText);
     });
 
     const admin = document.getElementById('reportQueue');
@@ -95,7 +112,9 @@
                 const res = await fetch(path, {cache:'no-store'});
                 if (!res.ok) throw new Error();
                 const data = await res.json();
-                subject.replaceChildren(element('p', data.text || ''));
+                subject.replaceChildren();
+                if (data.encrypted) subject.append(element('strong', t(data.supplied ? 'evidenceGiven' : 'evidenceNone')));
+                if (data.text) subject.append(element('p', data.text));
                 const url = window.APHRODITE_SAFE_URL.safeMediaUrl(data.media);
                 if (url) {
                     const link = element('a',t('open'),'link');

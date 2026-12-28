@@ -146,11 +146,12 @@ public class WebAuthController {
                                              @RequestParam("country_code") String countryCode,
                                              @RequestParam String number,
                                              @RequestParam(value = "email", required = false) String email,
-                                             @RequestParam(value = "channel", required = false) String channel) {
+                                             @RequestParam(value = "channel", required = false) String channel,
+                                             @RequestParam(defaultValue = "") String interests) {
         Map<String, Object> body = new LinkedHashMap<>();
         try {
-            String challenge = registration.start(username, password, countryCode, number, email,
-                    it.adrian.code.service.OtpChannel.from(channel));
+            String challenge = registration.startWithInterests(username, password, countryCode, number, email,
+                    it.adrian.code.service.OtpChannel.from(channel), interests);
             body.put("ok", true);
             body.put("challenge_id", challenge);
         } catch (ApiException ex) {
@@ -167,10 +168,11 @@ public class WebAuthController {
                                                HttpServletResponse response) {
         Map<String, Object> body = new LinkedHashMap<>();
         try {
-            AuthTokens tokens = registration.confirm(challengeId, otpCode);
+            var result = registration.confirmWeb(challengeId, otpCode);
+            AuthTokens tokens = result.tokens();
             installTokens(response, tokens.authToken(), tokens.refreshToken());
             body.put("ok", true);
-            body.put("redirect", "/chat");
+            body.put("redirect", result.hasInterests() ? "/garden" : "/chat");
             enrichWithChain(tokens.authToken(), tokens.refreshToken(), body);
         } catch (ApiException ex) {
             body.put("ok", false);

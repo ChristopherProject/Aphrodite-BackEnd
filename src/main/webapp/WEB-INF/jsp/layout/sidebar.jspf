@@ -4,6 +4,13 @@
 <aside class="sidebar">
     <a class="brand" href="/chat" aria-label="Aphrodite"><svg class="icon" aria-hidden="true"><use href="#i-shell"/></svg></a>
     <nav class="sidebar-nav">
+        <a href="/garden" id="gardenLink" class="nav-link${nav == '/garden' ? ' active' : ''}"
+           title="<spring:message code='ui.garden.explore'/>" aria-label="<spring:message code='ui.garden.explore'/>">
+            <svg class="icon" aria-hidden="true" viewBox="0 0 24 24">
+                <circle cx="12" cy="12" r="9.5"/>
+                <path d="m16.5 7.5-2.7 6.3-6.3 2.7 2.7-6.3Z"/>
+            </svg>
+        </a>
         <a href="/chat" class="nav-link${nav == '/chat' ? ' active' : ''}"
            title="<spring:message code='ui.menu.chat'/>" aria-label="<spring:message code='ui.menu.chat'/>">
             <c:choose>

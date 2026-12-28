@@ -1,0 +1,8 @@
+.gradle/
+.kotlin/
+build/
+DerivedData/
+*.xcodeproj/
+*.xcworkspace/
+*.xcuserstate
+local.properties

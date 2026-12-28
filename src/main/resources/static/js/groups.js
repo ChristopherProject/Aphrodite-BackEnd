@@ -92,6 +92,7 @@
 
     function openRoom(opener, focusId) {
         closeRoom();
+        if (get('e2eeStatus')) get('e2eeStatus').hidden = true;
         const id = opener.dataset.groupId;
         active = {
             id, opener, focusId, channel, base: '/web/groups/' + encodeURIComponent(id),
@@ -223,6 +224,8 @@
             report.dataset.reportKind = 'room';
             report.dataset.reportId = row._id;
             report.dataset.reportContext = active.id;
+            if (row.encrypted && !row.locked && !row.file && !row.expires_at)
+                report.addEventListener('click', event => { event.reportText = row.message; });
             node.append(report);
         }
         return node;

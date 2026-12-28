@@ -115,6 +115,37 @@ class RoomActionsIntegrationTest {
     }
 
     @Test
+    void dormantGroupMembersDoNotBlockMessagesButEveryAvailableDeviceIsRequired() {
+        var sessions = new RefreshTokenRepository(db);
+        var directory = new ChatEnvelopeService(db, new GroupRepository(db), mock(PrivacyService.class));
+        var controller = new it.adrian.code.web.controller.web.WebChatKeysController(directory);
+        var alice = new AuthenticatedUser("a", "Alice", "user");
+        groups.addMember("a", room, "c");
+        sessions.issue("a", "one", 900, "browser");
+        sessions.issue("b", "two", 900, "browser");
+        directory.publish("a", "one", sampleBytes(32, 1));
+        directory.publish("b", "two", sampleBytes(32, 2));
+        var response = controller.directory(alice, "group", room);
+        assertEquals("1", response.getHeaders().getFirst("X-Aphrodite-Unavailable-Members"));
+        assertEquals(List.of("a","b"), response.getBody().stream().map(ChatEnvelopeService.Device::user).toList());
+        String early = envelope(directory);
+        directory.requireGroup("a", room, early);
+        assertThrows(ApiException.class, () -> directory.directory("c", "group", room));
+        assertThrows(ApiException.class, () -> directory.directory("d", "group", room));
+
+        sessions.issue("c", "three", 900, "browser");
+        directory.publish("c", "three", sampleBytes(32, 3));
+        assertEquals(0, directory.recipients("a", "group", room).unavailable());
+        assertThrows(ApiException.class, () -> directory.requireGroup("a", room, early));
+        String all = envelope(directory);
+        directory.requireGroup("a", room, all);
+        sessions.revokeFamily("c", "three");
+        assertThrows(ApiException.class, () -> directory.requireGroup("a", room, all));
+        assertEquals(1, directory.recipients("a", "group", room).unavailable());
+        directory.requireGroup("a", room, envelope(directory));
+    }
+
+    @Test
     void browserAndRestGroupSendsRequireCurrentDevicesAfterJoinAndLeave() {
         var sessions = new RefreshTokenRepository(db);
         var directory = new ChatEnvelopeService(db, new GroupRepository(db), mock(PrivacyService.class));
