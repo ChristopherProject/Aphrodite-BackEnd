@@ -57,12 +57,17 @@ test('Android checks package, version, host and release mode before returning an
 test('iOS distribution requires the expected host, app-bound domain, identifiers and signed entitlements',()=>{
     const app = plan('ios',fixture);
     const info={AphroditeHost:app.host,WKAppBoundDomains:[app.host],CFBundleIdentifier:app.id,
+        CFBundleIcons:{CFBundlePrimaryIcon:{CFBundleIconName:'AppIcon'}},
         CFBundleVersion:app.build,CFBundleShortVersionString:app.version};
+    const privacy={NSPrivacyAccessedAPITypes:[{NSPrivacyAccessedAPIType:'NSPrivacyAccessedAPICategoryUserDefaults',
+        NSPrivacyAccessedAPITypeReasons:['CA92.1']}]};
     const rights={'aps-environment':'production','com.apple.developer.team-identifier':app.team};
-    checkIos(app,info,rights);
-    for (const key of Object.keys(info)) assert.throws(()=>checkIos(app,{...info,[key]:''},rights));
+    checkIos(app,info,rights,privacy);
+    assert.throws(()=>checkIos(app,info,rights,{}));
+    assert.throws(()=>checkIos(app,info,rights,{NSPrivacyAccessedAPITypes:[]}));
+    for (const key of Object.keys(info)) assert.throws(()=>checkIos(app,{...info,[key]:''},rights,privacy));
     for (const value of [{'get-task-allow':true},{'aps-environment':'development'},{'com.apple.developer.team-identifier':'other'}])
-        assert.throws(()=>checkIos(app,info,{...rights,...value}));
+        assert.throws(()=>checkIos(app,info,{...rights,...value},privacy));
 });
 test('both adapters must match their tested bytes',()=>{
     const read = name=>readFileSync(new URL('../shared/'+name,import.meta.url));

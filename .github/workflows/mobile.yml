@@ -88,6 +88,9 @@ jobs:
           for asset in garden.js alerts.js; do
             cmp "$app/$asset" "../shared/$asset"
           done
+          test -s "$app/Assets.car"
+          test "$(plutil -extract CFBundleIcons.CFBundlePrimaryIcon.CFBundleIconName raw "$app/Info.plist")" = AppIcon
+          test "$(plutil -extract NSPrivacyAccessedAPITypes.0.NSPrivacyAccessedAPITypeReasons.0 raw "$app/PrivacyInfo.xcprivacy")" = CA92.1
           test "$(plutil -extract AphroditeHost raw "$app/Info.plist")" = ci.aphrodite.invalid
           test "$(plutil -extract WKAppBoundDomains.0 raw "$app/Info.plist")" = ci.aphrodite.invalid
           test "$(plutil -extract CFBundleShortVersionString raw "$app/Info.plist")" = 0.2.0

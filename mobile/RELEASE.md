@@ -38,6 +38,12 @@ unsigned iOS device release with the reserved test hostname `ci.aphrodite.invali
 It verifies the embedded adapters and host without uploading packages. These
 checks do not exercise signing, push delivery or physical phones.
 
+The iOS asset catalog uses the Android Garden launcher artwork. The
+[privacy manifest](ios/PrivacyInfo.xcprivacy) covers the app's local
+native notification preference under Apple's [required reason for UserDefaults](https://developer.apple.com/documentation/technotes/tn3183-adding-required-reason-api-entries-to-your-privacy-manifest).
+Review the privacy report from the actual archive, the embedded site's data
+flows and store disclosures together before submission.
+
 ## Build on the appropriate machine
 
 Use a clean checkout. Set `OUTPUT` to an existing private directory outside

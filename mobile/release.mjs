@@ -95,11 +95,17 @@ function ios(config, work) {
     run('codesign',['--verify','--strict',app],cwd);
     const signed = run('codesign',['--display','--entitlements','-',app],cwd);
     const rights = JSON.parse(run('plutil',['-convert','json','-o','-','-'],cwd,signed));
-    checkIos(config,info,rights);
+    const privacy = JSON.parse(run('plutil',['-convert','json','-o','-',join(app,'PrivacyInfo.xcprivacy')],cwd));
+    checkIos(config,info,rights,privacy);
     compareAdapters(name=>readFileSync(join(app,name)));
     return archive;
 }
-export function checkIos(config, info, rights) {
+export function checkIos(config, info, rights, privacy) {
+    requireValue(info.CFBundleIcons?.CFBundlePrimaryIcon?.CFBundleIconName === 'AppIcon' &&
+        privacy?.NSPrivacyAccessedAPITypes?.some(entry =>
+            entry.NSPrivacyAccessedAPIType === 'NSPrivacyAccessedAPICategoryUserDefaults' &&
+            entry.NSPrivacyAccessedAPITypeReasons?.includes('CA92.1')),
+        'Missing iOS app icon or preference declaration.');
     requireValue(info.AphroditeHost === config.host && info.WKAppBoundDomains?.length === 1 &&
         info.WKAppBoundDomains[0] === config.host && info.CFBundleIdentifier === config.id &&
         info.CFBundleVersion === config.build && info.CFBundleShortVersionString === config.version,
