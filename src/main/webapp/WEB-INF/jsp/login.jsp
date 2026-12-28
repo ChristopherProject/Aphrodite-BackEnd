@@ -5,6 +5,8 @@
     <svg class="icon auth-mark" aria-hidden="true"><use href="#i-shell"/></svg>
     <h1><spring:message code="ui.login.title"/></h1>
     <p id="loginStatus" role="status" hidden></p>
+    <label class="shared-login"><input type="checkbox" id="sharedLogin"><span></span></label>
+    <script src="/js/device.js"></script>
     <form id="loginForm" action="/web/login" method="post">
         <label><spring:message code="ui.label.username"/>
             <input type="text" name="username" autocomplete="username" required autofocus>

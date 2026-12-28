@@ -40,6 +40,16 @@ test('push notices contain generic localized labels and open only internal chat 
     assert.deepEqual(sw.opened, ['https://app.example.org/chat?peer=alice', 'https://app.example.org/chat#calls']);
 });
 
+test('sign-in notifications are generic and open only the fixed device history page', async () => {
+    const sw = worker();
+    await sw.push({kind:'login',lang:'en',peer:'private',device:'private'});
+    assert.equal(sw.notices[0].body, 'New sign-in to your account');
+    assert.equal(JSON.stringify(sw.notices[0]).includes('private'), false);
+    await sw.click(sw.notices[0].data);
+    await sw.click({target:'https://example.net/settings#signInHistory'});
+    assert.deepEqual(sw.opened, ['https://app.example.org/settings#signInHistory']);
+});
+
 test('a notification focuses the existing chat and selects the right peer', async () => {
     const events = [];
     const sw = worker([{ url: 'https://app.example.org/chat',

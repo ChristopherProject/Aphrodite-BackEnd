@@ -58,6 +58,18 @@ public class LocalAssets {
     }
 
     public String store(byte[] data, String owner, String ext, String contentType, String kind, String peer) {
+        return write(bucket, data, owner, ext, contentType, kind, peer);
+    }
+
+    static String importObject(MongoDatabase db, byte[] data, String owner, String ext, String kind) {
+        String type = TYPES.get(ext);
+        if (type == null || "enc".equals(ext)) throw ApiException.badRequest("unsupported import type");
+        it.adrian.code.util.MediaMagicValidator.assertMatches(data, type);
+        return write(GridFSBuckets.create(db, BUCKET), data, owner, ext, type, kind, null);
+    }
+
+    private static String write(GridFSBucket bucket, byte[] data, String owner, String ext, String contentType,
+                                String kind, String peer) {
         String type = contentType.split(";", 2)[0].trim().toLowerCase(Locale.ROOT);
         if ("image/jpg".equals(type)) type = "image/jpeg";
         if (!type.equals(TYPES.get(ext)) || data.length == 0 || data.length > 50 * 1024 * 1024)

@@ -62,7 +62,7 @@ public class RefreshTokenService {
         }
         String access = jwt.issue(username, userId, hashedPassword, role, family);
         tokens.signedIn(userId, family, device(agent));
-        if (events != null) events.loginChanged(userId);
+        if (events != null) events.loginChanged(userId, family);
         return new AuthTokens(access, refresh);
     }
 
@@ -89,8 +89,10 @@ public class RefreshTokenService {
     }
 
     public void revoke(String presentedRefresh) {
+        // The caller clears local state before leaving. Keep its stream alive
+        // through the response to avoid racing cleanup with the expiry redirect.
         tokens.findByToken(presentedRefresh).ifPresent(row ->
-                revokeSession(row.getString("user_id"), row.getString("family_id")));
+                revoke(row.getString("user_id"), row.getString("family_id")));
     }
 
     public Optional<String> familyIdForRefreshToken(String refreshToken, String owner) {
@@ -112,6 +114,12 @@ public class RefreshTokenService {
     }
 
     public boolean revokeSession(String owner, String family) {
+        if (!revoke(owner, family)) return false;
+        if (events != null) events.devicesChanged(owner);
+        return true;
+    }
+
+    private boolean revoke(String owner, String family) {
         if (family == null || !tokens.revokeFamily(owner, family)) return false;
         chainRatchet.invalidateByFamilyId(family);
         return true;
@@ -125,8 +133,9 @@ public class RefreshTokenService {
         if (!tokens.active(owner, current)) throw ApiException.unauthorized("invalid session");
         int count = 0;
         for (String id : tokens.others(owner, current)) {
-            if (revokeSession(owner, id)) count++;
+            if (revoke(owner, id)) count++;
         }
+        if (count > 0 && events != null) events.devicesChanged(owner);
         return count;
     }
 

@@ -1,4 +1,4 @@
-// One disposable synthetic account, two independent Chromium profiles, two local
+// One disposable synthetic account, isolated Chromium profiles, two local
 // replicas. The only email reader is the test stack's loopback Mailpit instance.
 import assert from 'node:assert/strict';
 import { randomInt, randomUUID } from 'node:crypto';
@@ -66,6 +66,47 @@ async function toggle(page, enable) {
     await page.locator('#sessionList [data-current=true]').waitFor();
 }
 
+// A pristine browser makes it possible to assert that the shared session
+// never creates a persistent outbox. Only inspect the fixture's own flags.
+async function sharedBrowser(browser) {
+    const page = await profile(browser);
+    await page.goto(second + '/login', { waitUntil: 'domcontentloaded' });
+    await page.locator('#sharedLogin').check();
+    await form(page, '#loginForm', { username, password: replacement });
+    await page.waitForURL(second + '/chat', { waitUntil: 'domcontentloaded' });
+    const flags = (await page.context().cookies(second))
+        .filter(({name}) => ['aphrodite_session', 'aphrodite_refresh'].includes(name))
+        .map(({name, expires, httpOnly}) => [name, expires, httpOnly]).sort();
+    assert.deepEqual(flags, [['aphrodite_refresh', -1, true], ['aphrodite_session', -1, true]]);
+    assert.equal(await page.locator('#keepOffline').isDisabled(), true);
+    const state = await page.evaluate(async () => {
+        const owner = window.APHRODITE.meId;
+        const local = window.AphroditeLocal;
+        const input = document.createElement('textarea');
+        local.enable(true);
+        local.bind(input, 'fixture');
+        input.value = 'Synthetic draft';
+        input.dispatchEvent(new Event('input'));
+        local.remember('fixture', 'Test', [{id:'test', from:owner, text:'Synthetic preview', time:'1'}]);
+        // Use the real store selector and a local transport stub. No message is sent.
+        const queue = new window.DirectOutbox(owner, () => {}, undefined, async () => ({ok:false}));
+        await queue.put('fixture', 'Synthetic pending text', null, {});
+        return {
+            shared:window.DevicePrivacy.shared, offline:local.enabled(), queued:(await queue.list()).length,
+            persistent:['owner','enabled','drafts','history'].some(key => localStorage.getItem('aphrodite.read.' + key) !== null),
+            database:(await indexedDB.databases()).some(db => db.name === 'aphrodite-direct-outbox')
+        };
+    });
+    assert.deepEqual(state, {shared:true, offline:false, queued:1, persistent:false, database:false});
+    await page.reload({waitUntil:'domcontentloaded'});
+    assert.equal(await page.evaluate(async () => {
+        const queue = new window.DirectOutbox(window.APHRODITE.meId, () => {});
+        return window.DevicePrivacy.shared && !(await queue.list()).length && !window.AphroditeLocal.enabled();
+    }), true);
+    console.log('SHARED_BROWSER_OK session_cookies no_snapshots no_drafts memory_outbox reload');
+    return page;
+}
+
 const browser = await chromium.launch();
 try {
     const a = await profile(browser);
@@ -130,8 +171,7 @@ try {
     console.log('SESSION_SECURITY_OK label limits login_notice history recovery_codes end_others');
     await toggle(a, false);
 
-    const data = a.locator('.security-card details');
-    await data.first().locator('summary').click();
+    await a.locator('details:has(#exportForm) summary').click();
     const download = a.waitForEvent('download');
     await form(a, '#exportForm', { password });
     const archive = JSON.parse(await readFile(await (await download).path(), 'utf8'));
@@ -146,15 +186,14 @@ try {
     await form(b, '#resetForm', { otp_code: await code(), new_password: replacement });
     await b.locator('#loginForm').waitFor();
     assert.equal((await a.request.get(first + '/web/account/sessions')).status(), 401);
-    await form(b, '#loginForm', { username, password: replacement });
-    await b.waitForURL(second + '/chat', { waitUntil: 'domcontentloaded' });
-    await b.goto(second + '/settings', { waitUntil: 'domcontentloaded' });
-    await b.locator('details.erase-account summary').click();
-    await form(b, '#deleteForm', { confirmation: username, password: replacement });
-    await b.waitForURL(second + '/login', { waitUntil: 'domcontentloaded' });
-    assert.equal((await b.request.get(second + '/web/account/current')).status(), 401);
-    await form(b, '#loginForm', { username, password: replacement });
-    await b.locator('#loginStatus.error').waitFor();
+    const shared = await sharedBrowser(browser);
+    await shared.goto(second + '/settings', { waitUntil: 'domcontentloaded' });
+    await shared.locator('details.erase-account summary').click();
+    await form(shared, '#deleteForm', { confirmation: username, password: replacement });
+    await shared.waitForURL(second + '/login', { waitUntil: 'domcontentloaded' });
+    assert.equal((await shared.request.get(second + '/web/account/current')).status(), 401);
+    await form(shared, '#loginForm', { username, password: replacement });
+    await shared.locator('#loginStatus.error').waitFor();
     console.log('ACCOUNT_OK otp_login enable_disable sessions revoke export recovery delete');
 } finally {
     await browser.close();

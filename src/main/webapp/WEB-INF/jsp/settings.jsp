@@ -5,6 +5,7 @@
     <section class="profile-pane">
         <header class="panel-header"><spring:message code="ui.menu.settings"/></header>
         <%@ include file="layout/privacy.jspf" %>
+        <section class="profile-card security-card" id="deviceSettings"></section>
         <div class="profile-card" id="appearanceSettings">
             <h3><spring:message code="ui.style.title"/></h3>
             <div class="profile-form">

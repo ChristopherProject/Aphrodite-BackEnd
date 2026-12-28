@@ -34,6 +34,7 @@ class WebPushServiceTest {
         assertEquals("", service.publicKey());
         service.message(new WebPushService.DirectMessage("recipient", "author"));
         service.requestReceived(new WebPushService.ContactRequest("recipient", "sender"));
+        service.signedIn(new WebPushService.SignIn("recipient", "private"));
         verifyNoInteractions(state);
         assertThrows(IllegalStateException.class, () ->
                 new WebPushService(db, state, json, "mailto:admin@example.org", "", ""));
@@ -41,6 +42,8 @@ class WebPushServiceTest {
 
     @Test
     void contactRequestsRevealNoIdentityAndExistingDirectLinksKeepThePeer() {
+        assertEquals(Map.of("kind", "login", "lang", "it"),
+                WebPushService.payload(WebPushService.Kind.LOGIN, "private", "it"));
         assertEquals(Map.of("kind", "request", "lang", "it"),
                 WebPushService.payload(WebPushService.Kind.REQUEST, "private", "it"));
         assertEquals(Map.of("kind", "message", "peer", "recipient", "lang", "en"),

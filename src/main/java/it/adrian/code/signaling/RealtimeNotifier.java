@@ -91,8 +91,13 @@ public class RealtimeNotifier implements ApplicationEventPublisherAware {
         deliver(user, JsonNodeFactory.instance.objectNode().put("type", "activity"));
     }
 
-    public void loginChanged(String user) {
+    public void devicesChanged(String user) {
         deliver(user, JsonNodeFactory.instance.objectNode().put("type", "login-change"));
+    }
+
+    public void loginChanged(String user, String newFamily) {
+        devicesChanged(user);
+        enqueue(new WebPushService.SignIn(user, newFamily));
     }
 
     public void notifyTyping(String from, String to, boolean typing) {

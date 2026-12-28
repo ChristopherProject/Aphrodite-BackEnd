@@ -48,11 +48,14 @@ public class StorageService {
      * @param extension file extension to append to the object key (jpg/png/mp4)
      * @param contentType the HTTP Content-Type for the uploaded object
      * @param folder logical folder under the bucket (photo/video/profile_pic/...)
-     * @return the publicly accessible URL of the uploaded object.
+     * @return the authenticated local path or legacy public URL.
      */
     public String upload(InputStream input, String userId, String extension, String contentType, String folder) {
         try {
-            return upload(input.readAllBytes(), userId, extension, contentType, folder);
+            int limit = 50 * 1024 * 1024;
+            byte[] data = input.readNBytes(limit + 1);
+            if (data.length > limit) throw ApiException.badRequest("attachment too large");
+            return upload(data, userId, extension, contentType, folder);
         } catch (IOException e) {
             log.error("Media upload read failed");
             throw ApiException.internal("media upload failed");
@@ -66,7 +69,7 @@ public class StorageService {
      * @param extension file extension to append to the object key
      * @param contentType the HTTP Content-Type for the uploaded object
      * @param folder logical folder under the bucket
-     * @return the publicly accessible URL of the uploaded object.
+     * @return the authenticated local path or legacy public URL.
      */
     public String upload(byte[] bytes, String userId, String extension, String contentType, String folder) {
         if (isLocal()) return assets.store(bytes, userId, extension, contentType, folder, null);

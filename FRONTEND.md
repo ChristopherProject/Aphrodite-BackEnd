@@ -132,13 +132,21 @@ Expiration cannot remove copies a recipient has already saved elsewhere.
 
 ### Secret chats
 
-The lock button switches to **Secret chat**. The browser encrypts messages
-and attachments before sending. History and the pending outbox use IndexedDB.
-The client also syncs an encrypted history backup automatically using a key
-provided by the server. It can restore that history on another signed-in device.
-Reopening secret mode retries pending messages. Search scans the secret
-messages displayed on this device. The client keeps secret unread IDs locally
-and skips direct-message read receipts and typing updates in this mode.
+Use the lock in a direct conversation for end-to-end encrypted texts and attachments.
+On a personal device, open the safety bar to verify the other person's QR code
+or compare the full code. A changed identity blocks sending until verified.
+Only one browser per account is active for secret chat. Moving that identity
+requires renewed verification. Pending encrypted messages stay on their original
+device and are never forwarded automatically to a changed key.
+
+For optional personal backups, open the safety bar. Keep the generated recovery
+key separate from the server. Provide it to restore a snapshot on a new browser.
+Read the [device guide](ops/device-privacy.md) before upgrading older backups.
+Ordinary chats, groups and the feed remain server-readable.
+
+Settings includes a local screen lock with PIN or a registered passkey, shared
+computer mode and automatic deletion rules. See the [linked devices guide](ops/security-controls.md)
+and [privacy controls](ops/privacy.md) for user-specific exceptions and sign-in history.
 
 ## Groups and channels
 
@@ -269,7 +277,7 @@ styles, the web manifest and `sw.js` live in
 | Authentication | `register.js`, `login.js` and `qr-login.js` handle sign-up, login and recovery. `refresh.js` renews the session. `auth.js` checks session continuity and handles sign-out. `settings.js` manages verification, sessions, export and deletion. |
 | Contacts | `people.js` provides account lookup and recipient selection. `contact-requests.js` updates the badge and opens the request list. |
 | Direct messages | `inbox.js` renders contacts, `direct.js` handles receipts and preferences, and `chat-history.js` reconciles pages. Load `direct-outbox.js` before `chat-tools.js` and `chat.js` for retries, scheduling, folders, global search and the composer. |
-| Secret chats | `secret-chat.js` uses `secret-chat-store.js`, `secret-chat-crypto.js` and `secret-chat-backup.js` to store, encrypt and sync history. |
+| Secret chats | `secret-chat.js` uses `secret-chat-store.js`, `secret-chat-crypto.js` and `secret-chat-backup.js` for authenticated encryption, local history and explicit snapshots. |
 | Social | `layout/room.jspf`, `layout/room-row.jspf` and `groups.js` serve groups and channels. `feed.js` manages the timeline and `stories.js` the story viewer. `reports.js` handles submissions and moderation. |
 | Calls and push | Load `call-devices.js` and `call-history.js` before `call.js`. `room-video.js` handles group calls. `pwa.js` registers `/sw.js` and manages installation and push subscriptions. |
 

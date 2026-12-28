@@ -23,6 +23,10 @@ public class AphroditeApplication extends SpringBootServletInitializer {
     }
 
     public static void main(String[] args) {
+        if (args.length == 1 && "--import-local-media".equals(args[0])) {
+            it.adrian.code.service.LegacyMediaImport.runOffline();
+            return;
+        }
         SpringApplication.run(AphroditeApplication.class, args);
     }
 }

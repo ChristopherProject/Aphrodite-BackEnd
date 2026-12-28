@@ -65,7 +65,8 @@ public class QrChallengeRepository {
      * @return the document, if still alive.
      */
     public Optional<Document> findById(String challengeId) {
-        return Optional.ofNullable(challenges.find(Filters.eq("_id", challengeId)).first());
+        return Optional.ofNullable(challenges.find(Filters.and(Filters.eq("_id", challengeId),
+                Filters.gt("expires_at", new Date()))).first());
     }
 
     /***
@@ -74,26 +75,28 @@ public class QrChallengeRepository {
      * @param nonce nonce from the QR (must match the stored one to prevent
      *              an attacker from approving by id alone)
      * @param userId user id of the approver (authenticated)
+     * @param session linked device session that approved the sign-in
      * @return true if the challenge moved from pending → approved exactly once.
      */
-    public boolean approve(String challengeId, String nonce, String userId) {
+    public boolean approve(String challengeId, String nonce, String userId, String session) {
         UpdateResult res = challenges.updateOne(
                 Filters.and(
                         Filters.eq("_id", challengeId),
                         Filters.eq("nonce", nonce),
+                        Filters.gt("expires_at", new Date()),
                         Filters.eq("status", STATUS_PENDING)),
                 Updates.combine(
                         Updates.set("status", STATUS_APPROVED),
                         Updates.set("approved_user_id", userId),
+                        Updates.set("approved_session", session),
                         Updates.set("approved_at", TimeUtil.nowSeconds())));
         return res.getModifiedCount() == 1;
     }
 
-    /***
-     *
-     * @param challengeId challenge to delete after the originator redeemed it
-     */
-    public void delete(String challengeId) {
-        challenges.deleteOne(Filters.eq("_id", challengeId));
+    /** Claim the approval before issuing a session, including concurrent polling on another node. */
+    public Optional<Document> claim(String challengeId) {
+        return Optional.ofNullable(challenges.findOneAndDelete(Filters.and(
+                Filters.eq("_id", challengeId), Filters.eq("status", STATUS_APPROVED),
+                Filters.gt("expires_at", new Date()))));
     }
 }

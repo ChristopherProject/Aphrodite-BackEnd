@@ -143,7 +143,7 @@ window.SecretUI = (() => {
                     } catch { out.textContent = t.error; }
                 };
             }
-        } catch { node('p', t.unavailable); }
+        } catch { if (id === generation) node('p', t.unavailable); }
         if (id !== generation) return;
         node('h3', t.backup);
         node('p', t.info);

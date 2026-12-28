@@ -43,12 +43,14 @@ public class MessageRepository {
 
     private final MongoCollection<Document> messages;
     private final MongoCollection<Document> documents;
+    private final MongoCollection<Document> users;
     private final ObjectProvider<MessageCryptoService> cryptoProvider;
     private final GroupRepository groups;
 
     public MessageRepository(MongoDatabase database, ObjectProvider<MessageCryptoService> cryptoProvider,
                              GroupRepository groups) {
         this.messages = database.getCollection(CollectionNames.MESSAGES);
+        this.users = database.getCollection(CollectionNames.USERS);
         this.documents = database.getCollection("direct_documents");
         this.cryptoProvider = cryptoProvider;
         this.groups = groups;
@@ -201,6 +203,11 @@ public class MessageRepository {
                 .append("group_id", groupId)
                 .append("message", encryptIfPossible(content))
                 .append("timestamp", timestamp);
+        if (groupId == null && !grantAsset && origin == null && cryptoProvider.getIfAvailable() != null) {
+            var sender = users.find(Filters.eq("_id", fromId)).projection(Projections.include("retention")).first();
+            Date expiry = it.adrian.code.service.DataRetention.expiry(sender, new Date(), 0);
+            if (expiry != null) doc.append("expires_at", expiry);
+        }
         if (grantAsset) doc.append("asset_path", content);
         if (origin != null) doc.append("forwarded_from", origin);
         if (quote != null) doc.append("reply_to", quote);

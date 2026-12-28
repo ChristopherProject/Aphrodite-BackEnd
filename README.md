@@ -1,24 +1,42 @@
 # Aphrodite Backend
 
-Spring Boot 3 backend for a Telegram/WhatsApp-style messenger with an
-Instagram/Twitter-style feed bolted on. Built as a personal exercise —
-fewer freebies, more handwritten code (custom AES-CBC + Base64 JWT
-envelope, HTTP and Server-Sent Events for WebRTC signaling).
+A self-hosted messenger with direct chats, groups, channels, an activity feed
+and WebRTC calls. The web client and API ship together in a single Java application.
 
-## Status
+## Single-server deployment
 
-**Active development.** Work resumed after a brief pause; the v2 rewrite
-on this branch is current and getting iterated on.
+Use the [single VPS guide](ops/single/README.md) to prepare DNS, TLS, SMTP
+and the private site configuration. Start the entire site from the project root.
+
+```sh
+sh ops/single/start.sh
+```
+
+Nginx serves HTTPS. One JVM hosts the client and API. Private MongoDB stores data
+and files using GridFS. Coturn relays calls on the same host. Group video supports
+six participants in this configuration. The server is a single point of failure.
+Keep encrypted snapshots off the host and schedule a write pause for consistent backups.
+
+The local development Compose project is separate. Redis, LiveKit, R2 and
+[redundant infrastructure](ops/ha/README.md) remain available for other deployments.
+The [storage migration](ops/single/README.md) needs the original keyring.
+Back up existing data before switching profiles.
+
+## Account controls
+
+- [Privacy settings and exceptions](ops/privacy.md)
+- [Session limits, sign-in notifications and recovery codes](ops/security-controls.md)
+- [Secret chat, screen lock, shared computers and retention](ops/device-privacy.md)
 
 ## Stack
 
 - **Runtime**: Spring Boot 3.2.12, Java 17, WAR (embedded Tomcat + Jasper)
 - **Persistence**: MongoDB 4.4+ (computed projections for feed and comment pages)
-- **Media**: Cloudflare R2 (S3-compatible)
+- **Media**: GridFS on a single VPS or S3-compatible storage for legacy deployments
 - **Realtime**: SSE updates for direct chats, HTTP POST and SSE for WebRTC signaling.
   [Optional Redis relays](BACKEND.md#direct-chat-across-instances) distribute persisted chat notifications and WebRTC signaling across instances.
 - **Auth**: custom JWT + rotating refresh tokens with reuse detection,
-  opt-in 2FA (email/SMS), QR passwordless login, BCrypt password storage
+  passkeys, opt-in 2FA (authenticator/email/SMS), QR login, BCrypt password storage
   (legacy SHA-256 verified and lazily migrated)
 - **Mail/SMS**: JavaMailSender + Twilio (with a `noop` fallback)
 
@@ -149,7 +167,8 @@ java -jar target/aphrodite-backend-2.0.0.war
 Run the browser logic tests with Node.js 20+ using `node --test src/test/js/*.test.js`.
 They use simulated HTTP responses and DOM elements and need no npm packages.
 
-Prereqs: JDK 17, Maven 3.9+, a reachable MongoDB 4.4+, Cloudflare R2 credentials,
+For a standalone WAR, run `sh ops/browser-libs.sh` before packaging to include browser dependencies.
+This deployment example uses JDK 17, Maven 3.9+, a reachable MongoDB 4.4+, Cloudflare R2 credentials,
 SMTP for OTP delivery (and optionally Twilio for SMS). Full env-var list in
 [BACKEND.md → Configuration](BACKEND.md#configuration-applicationyml--env-override).
 

@@ -23,9 +23,18 @@ if [ ! -e "$home/keys" ]; then
     root=$(openssl rand -hex 32)
     user=$(openssl rand -hex 32)
     turn=$(openssl rand -hex 32)
-    # The existing token and message codec requires precisely 32 ASCII bytes.
-    key=$(openssl rand -hex 16)
-    totp=$(openssl rand -hex 32)
+    if [ -e "$home/import-keys" ]; then
+        # A restore or migration must retain the original app keys. All other secrets are fresh.
+        key=$(cat "$home/import-keys/key")
+        totp=$(cat "$home/import-keys/totp")
+        for value in "$key" "$totp"; do
+            case "$value" in *[!A-Za-z0-9_+=./-]*) fail "Invalid import key encoding" ;; esac
+            [ "${#value}" -ge 32 ] || fail "An imported key is too short"
+        done
+    else
+        key=$(openssl rand -hex 16)
+        totp=$(openssl rand -hex 32)
+    fi
     printf '%s' "$key" > "$work/key"
     printf '%s' "$totp" > "$work/totp"
     printf '{"uri":"mongodb://aphrodite:%s@mongo:27017/?authSource=aphrodite"}\n' "$user" > "$work/mongo.json"

@@ -18,6 +18,8 @@ import org.springframework.beans.factory.support.DefaultListableBeanFactory;
 
 import java.io.ByteArrayInputStream;
 import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.Date;
 import java.util.List;
 import java.util.UUID;
@@ -36,7 +38,7 @@ class LocalAssetsIntegrationTest {
     private LocalAssets assets;
     private MediaService media;
     private StorageService storage;
-    private MessageCryptoService crypto;
+    private CryptoService crypto;
 
     @BeforeEach
     void prepare() {
@@ -52,8 +54,8 @@ class LocalAssetsIntegrationTest {
         assets = new LocalAssets(db, privacy, social);
         storage = new StorageService(null, props, assets);
         var beans = new DefaultListableBeanFactory();
-        crypto = new MessageCryptoService(new CryptoService(props));
-        beans.registerSingleton("crypto", crypto);
+        crypto = new CryptoService(props);
+        beans.registerSingleton("crypto", new MessageCryptoService(crypto));
         messages = new MessageRepository(db, beans.getBeanProvider(MessageCryptoService.class), new GroupRepository(db));
         media = new MediaService(storage, messages, events, privacy, mock(RestrictionService.class));
         for (String id : List.of("a", "b", "c")) {
@@ -125,6 +127,33 @@ class LocalAssetsIntegrationTest {
         assertTrue(LocalAssets.purgeBatch(db, "b"));
         assertEquals(0, db.getCollection("local_assets.files").countDocuments());
         assertEquals(0, db.getCollection("local_assets.chunks").countDocuments());
+    }
+
+    @Test
+    void offlineImportValidatesOwnershipAndIsRestartable(@org.junit.jupiter.api.io.TempDir Path files) throws IOException {
+        String base = "https://media.example.org/";
+        String pngKey = "photo/a/" + UUID.randomUUID() + ".png";
+        String avatarKey = "profile_pic/a/" + UUID.randomUUID() + ".png";
+        for (String key : List.of(pngKey, avatarKey)) {
+            Files.createDirectories(files.resolve(key).getParent());
+            Files.write(files.resolve(key), PNG);
+        }
+        var accounts = db.getCollection("userData");
+        accounts.updateOne(eq("_id", "a"), set("profile_pic", base + avatarKey));
+        String message = messages.insertMessage("a", "b", base + pngKey, "2026-01-01 10:00:00");
+        String unrelated = messages.insertMessage("c", "b", base + pngKey, "2026-01-01 10:00:00");
+        db.getCollection("groups").insertOne(new Document("_id", "b"));
+        db.getCollection("messages").insertOne(new Document("_id", "old-room")
+                .append("from", "a").append("to", "b").append("message", base + pngKey));
+        var importer = new LegacyMediaImport(db, crypto, files, base);
+        assertEquals(2, importer.run());
+        assertEquals(0, importer.run());
+        String path = messages.findById(message).orElseThrow().getString("message");
+        assertArrayEquals(PNG, read("b", path));
+        assertArrayEquals(PNG, read("a", accounts.find(eq("_id", "a")).first().getString("profile_pic")));
+        assertEquals(base + pngKey, messages.findById(unrelated).orElseThrow().getString("message"));
+        assertFalse(db.getCollection("messages").find(eq("_id", "old-room")).first().containsKey("asset_path"));
+        assertTrue(Files.exists(files.resolve(pngKey)));
     }
 
     @Test

@@ -24,7 +24,13 @@
     function purge() {
         for (const key of ['history','drafts','owner','enabled']) write(key, null);
     }
-    if (localStorage.getItem('aphrodite.shared') === '1') { purge(); return; }
+    if (localStorage.getItem('aphrodite.shared') === '1') {
+        purge();
+        if (me) window.AphroditeLocal = {
+            enabled:() => false, enable:() => false, clear(){}, bind(){}, remember(){}, forget(){}, purge
+        };
+        return;
+    }
     if (root && localStorage.getItem('aphrodite.guard.' + read('owner'))) return;
     if (root) {
         const list = document.createElement('section');

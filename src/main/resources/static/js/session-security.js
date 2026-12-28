@@ -17,7 +17,7 @@
     }
     function interact(event) {
         const now = Date.now();
-        if (!event.isTrusted || document.hidden || now - last < 30000) return;
+        if (!event.isTrusted || document.hidden || window.DevicePrivacy?.locked || now - last < 30000) return;
         last = now;
         request('active', {}).catch(error => {
             if (error.status === 401) document.dispatchEvent(new Event('aphrodite-disconnected'));

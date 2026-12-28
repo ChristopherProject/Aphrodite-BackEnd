@@ -52,6 +52,51 @@ try {
     await send(a, 'Private across replicas');
     await b.locator('.bubble.other.secret').filter({hasText:'Private across replicas'}).waitFor();
     console.log('SECRET_OK two_replicas one_recipient');
+    for (const page of [a,b]) {
+        await page.locator('#safetyCheck').click();
+        await page.locator('#safetyCode').waitFor();
+    }
+    assert.equal(await a.locator('#safetyCode').textContent(), await b.locator('#safetyCode').textContent());
+    const image = await b.locator('#safetyQr').getAttribute('src');
+    await a.locator('#readSafetyQr').setInputFiles({name:'qr.gif', mimeType:'image/gif',
+        buffer:Buffer.from(image.split(',')[1], 'base64')});
+    await a.locator('#safetyCheck[data-status="verified"]').waitFor();
+    await b.locator('#confirmIdentity').click();
+    await b.locator('#safetyCheck[data-status="verified"]').waitFor();
+    await a.locator('#safetyCheck').click();
+    await a.locator('#generateRecovery').click();
+    const key = await a.locator('#snapshotKey').textContent();
+    await a.locator('#snapshotSaved').check();
+    const sent = a.waitForResponse(r => r.url().endsWith('/web/secret-chat/backup') && r.request().method()==='PUT');
+    await a.locator('#createSnapshot').click();
+    const snapshot = await sent;
+    assert.ok(snapshot.ok());
+    const data = snapshot.request().postData();
+    assert.ok(!data.includes(key) && !data.includes('Private across replicas'));
+    await a.locator('#secretPanel output:not(:empty)').waitFor();
+    await a.locator('#secretPanel .close-device').click();
+    await a.locator('#safetyCheck').click();
+    await a.locator('#restoreKey').fill(key);
+    await a.locator('#restoreSnapshot').click();
+    await a.locator('#secretPanel output:not(:empty)').waitFor();
+    assert.equal(await a.locator('#restoreKey').count(), 0, 'restored encrypted local history');
+    await a.locator('#secretPanel .close-device').click();
+    await a.locator('#safetyCheck').click();
+    a.once('dialog', d => d.accept());
+    const removed = a.waitForResponse(r => r.request().method() === 'DELETE' && r.url().includes('secret-chat/backup'));
+    await a.locator('#removeSnapshot').click();
+    assert.ok((await removed).ok());
+    await a.locator('#secretPanel .close-device').click();
+    // Simulate enrollment on a second disposable browser for the same synthetic owner.
+    await a.evaluate(async () => {
+        const next = nacl.box.keyPair();
+        await fetch('/web/secret-chat/keys', {method:'POST', headers:{'Content-Type':'application/json'},
+            body:JSON.stringify({publicKey:'box1:' + SecretChatCrypto.bytesToBase64(next.publicKey)})});
+    });
+    await send(b, 'Hold for identity check');
+    await b.locator('#safetyCheck[data-status="changed"]').waitFor();
+    assert.equal(await b.locator('#messageInput').inputValue(), 'Hold for identity check');
+    console.log('TRUST_OK qr_scan manual_compare key_change encrypted_snapshot restore delete');
     await b.waitForFunction(() => !!navigator.serviceWorker?.controller);
     await b.context().setOffline(true);
     await b.reload({waitUntil:'domcontentloaded'});

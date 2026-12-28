@@ -26,3 +26,9 @@ Thumbs.db
 
 # Flutter client (repo separato: ChristopherProject/Aphrodite-FrontEnd)
 Aphrodite-FrontEnd/
+
+# Local WAR build dependencies from ops/browser-libs.sh
+/src/main/resources/static/js/nacl-fast.min.js
+/src/main/resources/static/js/qrcode.js
+/src/main/resources/static/js/jsQR.js
+/src/main/resources/static/js/livekit-client.umd.js

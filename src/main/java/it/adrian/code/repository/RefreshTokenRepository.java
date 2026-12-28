@@ -74,9 +74,14 @@ public class RefreshTokenRepository {
     public Optional<String> rotate(String oldToken, long ttlSeconds) {
         String next = randomToken();
         long now = TimeUtil.nowSeconds();
+        // Freeze the idle deadline of legacy sessions before updating their refresh time.
+        var fallback = new Document("$add", List.of("$refreshed_at", DEFAULT_IDLE));
+        var rotation = new Document("token", next).append("refreshed_at", now)
+                .append("expires_at", new Date((now + ttlSeconds) * 1000))
+                .append("idle_until", new Document("$ifNull", List.of("$idle_until", fallback)))
+                .append("active_at", new Document("$ifNull", List.of("$active_at", "$refreshed_at")));
         Document old = tokens.findOneAndUpdate(and(eq("token", oldToken), live()),
-                combine(set("token", next), set("refreshed_at", now),
-                        set("expires_at", new Date((now + ttlSeconds) * 1000))));
+                List.of(new Document("$set", rotation)));
         if (old == null) return Optional.empty();
         // Keep the consumed value only until its original TTL, for replay detection.
         tokens.insertOne(new Document("token", oldToken).append("revoked", true)
@@ -169,7 +174,7 @@ public class RefreshTokenRepository {
 
     public boolean revokeFamily(String owner, String familyId) {
         boolean changed = tokens.updateMany(and(eq("user_id", owner), eq("family_id", familyId),
-                eq("revoked", false)), set("revoked", true)).getModifiedCount() > 0;
+                eq("revoked", false)), combine(set("revoked", true), unset("alias"), unset("device"))).getModifiedCount() > 0;
         push.deleteMany(and(eq("owner", owner), or(eq("family_id", familyId), eq("family_id", null))));
         return changed;
     }

@@ -321,7 +321,10 @@ public class WebAuthController {
         Cookie cookie = new Cookie(name, value == null ? "" : value);
         cookie.setHttpOnly(true);
         cookie.setPath("/");
-        cookie.setMaxAge(ttlSeconds);
+        var attrs = org.springframework.web.context.request.RequestContextHolder.getRequestAttributes();
+        boolean shared = attrs instanceof org.springframework.web.context.request.ServletRequestAttributes current
+                && "1".equals(readCookie(current.getRequest(), "aphrodite_shared"));
+        cookie.setMaxAge(shared && ttlSeconds > 0 ? -1 : ttlSeconds);
         cookie.setSecure(props.getSecurity().isCookieSecure());
         String sameSite = props.getSecurity().getCookieSameSite();
         if (sameSite != null && !sameSite.isBlank()) {
