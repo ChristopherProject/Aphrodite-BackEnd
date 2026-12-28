@@ -1,6 +1,7 @@
 package it.adrian.code.web.controller.api;
 
 import it.adrian.code.service.UserService;
+import it.adrian.code.service.RefreshTokenService;
 import it.adrian.code.web.dto.ChangePasswordRequest;
 import it.adrian.code.web.exception.ApiException;
 import it.adrian.code.web.security.AuthUser;
@@ -28,6 +29,7 @@ import java.util.Map;
 public class UserController {
 
     private final UserService users;
+    private final RefreshTokenService sessions;
 
     /***
      *
@@ -65,6 +67,7 @@ public class UserController {
         boolean ok = users.changePassword(caller.username(), body.current_password(), body.new_password());
         Map<String, Object> response = new LinkedHashMap<>();
         if (ok) {
+            sessions.revokeAllForUser(caller.userId());
             response.put("success", "password was changed for account " + caller.username());
         } else {
             response.put("error", "invalid current password or user not found");

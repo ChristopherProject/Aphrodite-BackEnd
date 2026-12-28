@@ -5,6 +5,7 @@ import it.adrian.code.service.GroupService;
 import it.adrian.code.web.security.AuthUser;
 import it.adrian.code.web.security.AuthenticatedUser;
 import lombok.RequiredArgsConstructor;
+import org.bson.Document;
 import org.springframework.stereotype.Controller;
 import org.springframework.ui.Model;
 import org.springframework.web.bind.annotation.DeleteMapping;
@@ -37,7 +38,7 @@ public class WebGroupController {
      */
     @GetMapping("/groups")
     public String view(@AuthUser AuthenticatedUser caller, Model model) {
-        model.addAttribute("groups", groups.myGroups(caller.userId(), false));
+        model.addAttribute("groups", groups.directory(caller.userId(), false));
         model.addAttribute("kind", "group");
         return "groups";
     }
@@ -50,9 +51,23 @@ public class WebGroupController {
      */
     @GetMapping("/channels")
     public String channelsView(@AuthUser AuthenticatedUser caller, Model model) {
-        model.addAttribute("groups", groups.myGroups(caller.userId(), true));
+        model.addAttribute("groups", groups.directory(caller.userId(), true));
         model.addAttribute("kind", "channel");
         return "channels";
+    }
+
+    @GetMapping("/web/groups")
+    @ResponseBody
+    public List<Document> directory(@AuthUser AuthenticatedUser caller, @RequestParam boolean channel) {
+        return groups.directory(caller.userId(), channel);
+    }
+
+    @DeleteMapping("/web/groups/{groupId}/membership")
+    @ResponseBody
+    public Map<String, Object> leave(@AuthUser AuthenticatedUser caller, @PathVariable String groupId,
+                                     @RequestParam(required = false) String successor) {
+        groups.leave(caller.userId(), groupId, successor);
+        return Map.of("ok", true);
     }
 
     /***
@@ -93,8 +108,9 @@ public class WebGroupController {
     public GroupService.Page history(@AuthUser AuthenticatedUser caller, @PathVariable String groupId,
                                      @RequestParam(required = false) String before,
                                      @RequestParam(required = false) String beforeId,
-                                     @RequestParam(defaultValue = "false") boolean revisions) {
-        return groups.page(caller.userId(), groupId, before, beforeId, revisions);
+                                     @RequestParam(defaultValue = "false") boolean revisions,
+                                     @RequestParam(required = false) String messageId) {
+        return groups.page(caller.userId(), groupId, before, beforeId, revisions, messageId);
     }
 
     @GetMapping("/web/groups/{groupId}/members")

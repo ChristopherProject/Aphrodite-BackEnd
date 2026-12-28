@@ -8,6 +8,8 @@
         <header class="inbox">
             <div class="inbox-title">
                 <h1><spring:message code='ui.title.app'/></h1>
+                <button type="button" class="icon-btn" id="searchEverywhere" title="<spring:message code='ui.direct.global'/>" aria-label="<spring:message code='ui.direct.global'/>"><svg class="icon" aria-hidden="true"><use href="#i-search"/></svg></button>
+                <button type="button" class="icon-btn" id="manageFolders" title="<spring:message code='ui.direct.folders'/>" aria-label="<spring:message code='ui.direct.folders'/>"><svg class="icon" aria-hidden="true"><use href="#i-folder"/></svg></button>
                 <button type="button" class="icon-btn" id="newChat" aria-pressed="false" title="<spring:message code='ui.chat.new'/>" aria-label="<spring:message code='ui.chat.new'/>"><svg class="icon" aria-hidden="true"><use href="#i-write"/></svg></button>
             </div>
             <label class="contact-search">
@@ -20,6 +22,7 @@
                 <button type="button" data-filter="online" aria-pressed="false"><spring:message code='ui.label.online'/></button>
                 <button type="button" data-filter="archived" aria-pressed="false" title="<spring:message code='ui.direct.archived'/>" aria-label="<spring:message code='ui.direct.archived'/>"><svg class="icon" aria-hidden="true"><use href="#i-archive"/></svg></button>
             </div>
+            <div class="filters" id="folderTabs" hidden></div>
             <div class="choose-contact"><spring:message code='ui.chat.choose'/></div>
             <div id="findContact" hidden></div>
         </header>
@@ -90,19 +93,73 @@
         <button id="olderMessages" type="button" class="link" hidden><spring:message code='ui.chat.older'/></button>
         <div class="messages" id="messages"></div>
         <div id="chatStatus" role="status" hidden></div>
+        <div id="pendingTexts" hidden aria-live="polite"></div>
+        <button id="sendPlan" class="link" type="button" hidden></button>
         <div id="quoteDraft" hidden><span></span><button type="button" class="icon-btn" id="cancelQuote" title="<spring:message code='ui.action.cancel'/>" aria-label="<spring:message code='ui.action.cancel'/>"><svg class="icon" aria-hidden="true"><use href="#i-close"/></svg></button></div>
         <footer class="composer" id="composer" hidden>
             <button type="button" class="icon-btn" id="stickerBtn" aria-expanded="false" aria-controls="stickerPicker" title="<spring:message code='ui.chat.sticker'/>" aria-label="<spring:message code='ui.chat.sticker'/>"><svg class="icon" aria-hidden="true"><use href="#i-smile"/></svg></button>
             <button type="button" class="icon-btn" id="secretAttachBtn" hidden title="<spring:message code='ui.chat.attach'/>" aria-label="<spring:message code='ui.chat.attach'/>"><svg class="icon" aria-hidden="true"><use href="#i-attach"/></svg></button>
             <button type="button" class="icon-btn" id="attachBtn" title="<spring:message code='ui.chat.attach'/>" aria-label="<spring:message code='ui.chat.attach'/>"><svg class="icon" aria-hidden="true"><use href="#i-attach"/></svg></button>
-            <input id="attachment" type="file" accept="image/jpeg,image/png,video/mp4,audio/mpeg,audio/mp4,audio/webm,audio/ogg" hidden>
-            <input type="text" id="messageInput" placeholder="<spring:message code='ui.label.compose_placeholder'/>" aria-label="<spring:message code='ui.label.compose_placeholder'/>" autocomplete="off">
+            <input id="attachment" type="file" accept="image/jpeg,image/png,video/mp4,audio/mpeg,audio/mp4,audio/webm,audio/ogg,.pdf,.zip,.txt,.csv" hidden>
+            <input type="text" id="messageInput" maxlength="4096" placeholder="<spring:message code='ui.label.compose_placeholder'/>" aria-label="<spring:message code='ui.label.compose_placeholder'/>" autocomplete="off">
+            <button type="button" class="icon-btn" id="planBtn" title="<spring:message code='ui.direct.plan'/>" aria-label="<spring:message code='ui.direct.plan'/>"><svg class="icon" aria-hidden="true"><use href="#i-clock"/></svg></button>
             <button type="button" class="icon-btn" id="voiceBtn" title="<spring:message code='ui.action.voice'/>" aria-label="<spring:message code='ui.action.voice'/>"><svg class="icon" aria-hidden="true"><use href="#i-mic"/></svg></button>
             <button type="button" class="icon-btn" id="sendBtn" title="<spring:message code='ui.action.send'/>" aria-label="<spring:message code='ui.action.send'/>"><svg class="icon" aria-hidden="true"><use href="#i-send"/></svg></button>
             <div class="sticker-picker" id="stickerPicker"></div>
         </footer>
     </section>
 </main>
+<dialog class="chat-dialog" id="planDialog" aria-labelledby="planTitle">
+    <form>
+        <h2 id="planTitle"><spring:message code="ui.direct.plan"/></h2>
+        <label><spring:message code="ui.direct.schedule"/>
+            <input id="sendAt" type="datetime-local" step="1">
+        </label>
+        <small><spring:message code="ui.direct.when"/></small>
+        <label><spring:message code="ui.direct.expire"/>
+            <select id="lifetime">
+                <option value="0"><spring:message code="ui.direct.keep"/></option>
+                <option value="10">10 s</option>
+                <option value="60">1 min</option>
+                <option value="3600">1 h</option>
+                <option value="86400">24 h</option>
+                <option value="604800"><spring:message code="ui.direct.week"/></option>
+            </select>
+        </label>
+        <small><spring:message code="ui.direct.lifetimeHint"/></small>
+        <div class="dialog-actions">
+            <button type="reset" class="link"><spring:message code="ui.direct.clear"/></button>
+            <button type="button" class="link" data-close><spring:message code="ui.action.cancel"/></button>
+            <button type="submit" class="primary"><spring:message code="ui.direct.apply"/></button>
+        </div>
+    </form>
+</dialog>
+<dialog class="chat-dialog" id="folderDialog" aria-labelledby="folderTitle">
+    <form>
+        <h2 id="folderTitle"><spring:message code="ui.direct.folders"/></h2>
+        <select id="folderPicker" aria-label="<spring:message code='ui.direct.folders'/>"></select>
+        <input id="folderName" type="text" maxlength="40" required aria-label="<spring:message code='ui.direct.folderName'/>" placeholder="<spring:message code='ui.direct.folderName'/>">
+        <div id="folderMembers"></div>
+        <small role="alert"></small>
+        <div class="dialog-actions">
+            <button type="button" class="link" id="deleteFolder"><spring:message code="ui.action.delete"/></button>
+            <button type="button" class="link" data-close><spring:message code="ui.action.cancel"/></button>
+            <button type="submit" class="primary"><spring:message code="ui.direct.save"/></button>
+        </div>
+    </form>
+</dialog>
+<dialog class="chat-dialog" id="globalDialog" aria-labelledby="globalTitle">
+    <h2 id="globalTitle"><spring:message code="ui.direct.global"/></h2>
+    <form>
+        <input type="search" required maxlength="200" placeholder="<spring:message code='ui.direct.globalHint'/>" aria-label="<spring:message code='ui.direct.globalHint'/>">
+        <div class="dialog-actions">
+            <button type="button" class="link" data-close><spring:message code="ui.action.cancel"/></button>
+            <button type="submit" class="primary"><spring:message code="ui.action.search"/></button>
+        </div>
+    </form>
+    <div id="globalMatches" aria-live="polite"></div>
+    <button id="globalMore" type="button" class="link" hidden><spring:message code="ui.direct.more"/></button>
+</dialog>
 <dialog id="editDialog" aria-labelledby="editTitle">
     <form method="dialog">
         <h2 id="editTitle"><spring:message code='ui.action.edit'/></h2>
@@ -121,6 +178,8 @@
 <script src="/js/people.js"></script>
 <script src="/js/inbox.js"></script>
 <script src="/js/direct.js"></script>
+<script src="/js/direct-outbox.js"></script>
+<script src="/js/chat-tools.js"></script>
 <script src="/js/chat.js"></script>
 </body>
 </html>

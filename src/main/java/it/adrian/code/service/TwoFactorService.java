@@ -7,21 +7,17 @@ import it.adrian.code.util.IdGenerator;
 import it.adrian.code.web.exception.ApiException;
 import jakarta.mail.MessagingException;
 import lombok.RequiredArgsConstructor;
-import lombok.extern.slf4j.Slf4j;
 import org.bson.Document;
 import org.springframework.stereotype.Service;
 
-/**
- * Opt-in second-factor for login. When a user enables 2FA from /settings
- * their successful password check produces a {@code pending_logins} challenge
- * and an OTP delivered via the chosen channel; the JWT is only issued after
- * the OTP is verified.
- */
-@Slf4j
+import java.util.Locale;
+import java.util.Objects;
+
+/** Bind each one-time code to one operation. Policy changes require proof
+ * of the new destination on enable and of the existing channel on disable. */
 @Service
 @RequiredArgsConstructor
 public class TwoFactorService {
-
     private final UserRepository users;
     private final PendingLoginRepository pending;
     private final PasswordService passwords;
@@ -31,89 +27,94 @@ public class TwoFactorService {
     private final RateLimiter rateLimiter;
     private final AphroditeProperties props;
 
-    /***
-     *
-     * @param userId account id
-     * @return true when the user opted into 2FA on login.
-     */
     public boolean isEnabled(String userId) {
-        return Boolean.TRUE.equals(users.getTwoFactor(userId).getBoolean("enabled"));
+        return users.getTwoFactor(userId).getBoolean("enabled", false);
     }
 
-    /***
-     *
-     * @param userId account id
-     * @return preferred OTP channel ({@link OtpChannel#EMAIL} default).
-     */
     public OtpChannel preferredChannel(String userId) {
         return OtpChannel.from(users.getTwoFactor(userId).getString("channel"));
     }
 
-    /***
-     *
-     * @param userId target account
-     * @param enabled true to enable 2FA, false to disable
-     * @param channel preferred OTP channel ("email" or "sms")
-     */
-    public void configure(String userId, boolean enabled, String channel) {
-        users.setTwoFactor(userId, enabled, OtpChannel.from(channel).name().toLowerCase());
+    public boolean smsAvailable() {
+        var settings = props.getSms();
+        return "twilio".equalsIgnoreCase(settings.getProvider()) &&
+                !settings.getAccountSid().isBlank() && !settings.getAuthToken().isBlank() &&
+                !settings.getFromNumber().isBlank();
     }
 
-    /***
-     *
-     * @param user the freshly password-authenticated user document
-     * @return challenge id to be redeemed at {@code /api/login/2fa}.
-     */
+    public String startConfiguration(Document account, String session, boolean enable, String channel) {
+        String owner = account.getString("_id");
+        if (session == null || enable == isEnabled(owner)) throw ApiException.badRequest("refresh settings");
+        if (enable && !"sms".equals(channel) && !"email".equals(channel)) {
+            throw ApiException.badRequest("invalid channel");
+        }
+        return send(account, enable ? OtpChannel.from(channel) : preferredChannel(owner), session, enable);
+    }
+
+    public boolean finishConfiguration(String user, String session, String challenge, String code) {
+        Document request = redeem(challenge, code, user, session);
+        boolean enabled = request.getBoolean("enabled");
+        String channel = request.getString("channel");
+        if (isEnabled(user) == enabled) throw ApiException.badRequest("refresh settings");
+        users.setTwoFactor(user, enabled, channel);
+        users.verifyContact(user, channel);
+        pending.invalidate(user);
+        return enabled;
+    }
+
     public String startChallenge(Document user) {
-        String otp = IdGenerator.generateOtpCode();
-        String userId = user.getString("_id");
-        String challengeId = pending.create(userId, passwords.hash(otp), props.getJwt().getLogin2faTtlSeconds());
-        OtpChannel channel = preferredChannel(userId);
-        try {
-            if (channel == OtpChannel.SMS) {
-                sms.send(user.getString("number"), "Aphrodite login code: " + otp);
-            } else {
-                String email = user.getString("recovery_email");
-                if (email == null || email.isBlank()) {
-                    pending.consume(challengeId);
-                    throw ApiException.badRequest("no email on file for 2FA delivery");
-                }
-                mail.sendOtp(email, user.getString("username"), otp);
-            }
-        } catch (MessagingException e) {
-            log.error("2FA OTP delivery failed", e);
-            pending.consume(challengeId);
-            throw ApiException.internal("Cannot deliver 2FA code, please try again.");
-        }
-        return challengeId;
+        return send(user, preferredChannel(user.getString("_id")), null, true);
     }
 
-    /***
-     *
-     * @param challengeId challenge id returned by {@link #startChallenge}
-     * @param otpCode plaintext OTP from email or SMS
-     * @return fresh access + refresh tokens for the user.
-     * @throws ApiException 401 on missing/expired challenge or wrong OTP.
-     */
+    private String send(Document account, OtpChannel via, String session, boolean enable) {
+        var limits = props.getRateLimit();
+        String owner = account.getString("_id");
+        String key = (session == null ? "login-otp:" : "settings-otp:") + owner;
+        if (!rateLimiter.tryAcquire(key, limits.getOtpSendMaxAttempts(), limits.getOtpSendWindowMs())) {
+            throw ApiException.tooMany("try again later");
+        }
+        String recipient = account.getString(via == OtpChannel.EMAIL ? "recovery_email" : "number");
+        if (recipient == null || recipient.isBlank() || (via == OtpChannel.SMS && !smsAvailable())) {
+            throw ApiException.badRequest("delivery unavailable");
+        }
+        String code = IdGenerator.generateOtpCode();
+        String id = pending.create(owner, passwords.hash(code), props.getJwt().getLogin2faTtlSeconds(),
+                via.name().toLowerCase(Locale.ROOT), session, enable);
+        try {
+            if (via == OtpChannel.SMS) sms.send(recipient, "Aphrodite verification code: " + code);
+            else mail.sendOtp(recipient, account.getString("username"), code);
+            return id;
+        } catch (MessagingException | RuntimeException e) {
+            pending.consume(id);
+            throw ApiException.internal("delivery failed");
+        }
+    }
+
+    private Document redeem(String challenge, String code, String user, String session) {
+        var limits = props.getRateLimit();
+        String key = "2fa-verify:" + challenge;
+        if (!rateLimiter.tryAcquire(key, limits.getOtpVerifyMaxAttempts(), limits.getOtpVerifyWindowMs())) {
+            throw ApiException.tooMany("try again later");
+        }
+        Document request = pending.findById(challenge)
+                .filter(row -> (user == null ? "login" : "configure").equals(row.getString("purpose")))
+                .filter(row -> user == null || user.equals(row.getString("user_id")))
+                .filter(row -> Objects.equals(session, row.getString("session_id")))
+                .orElseThrow(() -> ApiException.unauthorized("challenge expired"));
+        if (!passwords.verify(code, request.getString("otp_hash")) || !pending.consume(challenge)) {
+            throw ApiException.unauthorized("invalid code");
+        }
+        rateLimiter.reset(key);
+        return request;
+    }
+
     public AuthTokens redeemChallenge(String challengeId, String otpCode) {
-        AphroditeProperties.RateLimit limits = props.getRateLimit();
-        String rateKey = "2fa-verify:" + challengeId;
-        if (!rateLimiter.tryAcquire(rateKey,
-                limits.getOtpVerifyMaxAttempts(), limits.getOtpVerifyWindowMs())) {
-            throw ApiException.tooMany("too many OTP attempts on this challenge");
-        }
-        Document doc = pending.findById(challengeId)
-                .orElseThrow(() -> ApiException.unauthorized("login challenge not found or expired"));
-        if (!passwords.verify(otpCode, doc.getString("otp_hash"))) {
-            throw ApiException.unauthorized("invalid OTP code");
-        }
-        rateLimiter.reset(rateKey);
-        pending.consume(challengeId);
-        String userId = doc.getString("user_id");
-        Document user = users.findById(userId)
-                .orElseThrow(() -> ApiException.unauthorized("user no longer exists"));
-        String role = user.getString("role") == null ? "user" : user.getString("role");
-        return refreshTokens.issueNew(user.getString("username"), userId,
-                user.getString("hash_password"), role);
+        Document request = redeem(challengeId, otpCode, null, null);
+        String owner = request.getString("user_id");
+        Document user = users.findById(owner)
+                .filter(row -> !row.getBoolean("banned", false) && !row.containsKey("deleting") && isEnabled(owner))
+                .orElseThrow(() -> ApiException.unauthorized("unavailable account"));
+        return refreshTokens.issueNew(user.getString("username"), owner,
+                user.getString("hash_password"), user.getString("role") == null ? "user" : user.getString("role"));
     }
 }

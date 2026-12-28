@@ -245,7 +245,10 @@
             ? `<div class="forwarded">${window.t('ui.label.forwarded_from')} ${escapeHtml(m.forwarded_from.username || m.forwarded_from.user_id)}</div>`
             : '';
         const id = escapeHtml(m._id);
-        const buttons = ['reply', 'forward', ...(mine ? ['edit', 'delete'] : [])].map(action =>
+        const available = m.expires_at ? [] : m.document_size ? ['reply'] : ['reply', 'forward'];
+        if (mine && !m.document_size && !m.expires_at) available.push('edit');
+        available.push(mine ? 'delete' : 'report');
+        const buttons = available.map(action =>
             `<button data-action="${action}" data-id="${id}">${window.t('ui.action.' + action)}</button>`).join('');
         const emoji = ['❤️', '👍', '😂', '😮', '😢', '🙏', '🔥', '👏', '👎', '😍', '🎉', '😄'];
         const mineReaction = m.reactions?.[meId];
@@ -261,7 +264,12 @@
         const quote = parent ? `<blockquote><svg class="icon" aria-hidden="true"><use href="#i-reply"/></svg>${escapeHtml(parent.message)}</blockquote>` : '';
         const sent = mine ? '<span class="receipt" role="img"><svg class="icon" aria-hidden="true"><use href="#i-check"/></svg><svg class="icon" aria-hidden="true"><use href="#i-check"/></svg></span>' : '';
         const time = escapeHtml(window.inbox?.time(m.timestamp) ?? m.timestamp ?? '');
-        return `<div class="message-line"><div class="bubble ${mine ? 'me' : 'other'}">${fwd}${quote}${renderBody(m.message || '')}<span class="meta" title="${escapeHtml(m.timestamp || '')} UTC">${time}${sent}</span>${summary ? `<div class="reaction-bar">${summary}</div>` : ''}
+        const body = m.document_size
+            ? `<a class="chat-document" download href="/web/chat/document/${encodeURIComponent(m._id)}"><svg class="icon" aria-hidden="true"><use href="#i-attach"/></svg>${escapeHtml(m.message)} · ${Math.ceil(m.document_size / 1024)} KB</a>`
+            : renderBody(m.message || '');
+        const lifetime = m.expires_at
+            ? `<small class="chat-expiry"><svg class="icon" aria-hidden="true"><use href="#i-clock"/></svg>${window.t('ui.direct.expires')} ${escapeHtml(new Date(m.expires_at).toLocaleString())}</small>` : '';
+        return `<div class="message-line" data-id="${id}" data-peer="${escapeHtml(activePeerId)}"><div class="bubble ${mine ? 'me' : 'other'}">${fwd}${quote}${body}${lifetime}<span class="meta" title="${escapeHtml(m.timestamp || '')} UTC">${time}${sent}</span>${summary ? `<div class="reaction-bar">${summary}</div>` : ''}
             <details class="message-menu">
                 <summary class="icon-btn" aria-label="${window.t('ui.chat.actions')}"><svg class="icon" aria-hidden="true"><use href="#i-more"/></svg></summary>
                 ${actions}
@@ -323,6 +331,9 @@
             if (secretMode) {
                 await SecretChat.sendSecretMessage(window.APHRODITE.meId, activePeerId, text, secretPrivateKey);
                 if (target === key()) loadMessages();
+            } else if (window.ChatTools) {
+                if (!await window.ChatTools.send(activePeerId, text, replyTo)) return;
+                if (target === key() && replyTo && panel?.replyId() === replyTo) panel.setQuote(null);
             } else {
                 const result = await submit('/web/chat/' + activePeerId + '/send', {
                     method: 'POST', body: new URLSearchParams(replyTo ? { message: text, replyTo } : { message: text })

@@ -1,10 +1,13 @@
 package it.adrian.code.repository;
 
 import com.mongodb.MongoException;
+import com.mongodb.MongoWriteException;
 import com.mongodb.client.MongoCollection;
 import com.mongodb.client.MongoDatabase;
 import com.mongodb.client.model.Filters;
 import com.mongodb.client.model.Indexes;
+import com.mongodb.client.model.IndexOptions;
+import com.mongodb.client.model.FindOneAndDeleteOptions;
 import com.mongodb.client.model.Projections;
 import com.mongodb.client.model.Sorts;
 import com.mongodb.client.model.Updates;
@@ -20,10 +23,12 @@ import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.stereotype.Repository;
 
 import java.util.ArrayList;
+import java.util.Date;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.concurrent.TimeUnit;
 
 /**
  * MongoDB persistence for the {@code messages} collection: direct and group
@@ -37,17 +42,20 @@ import java.util.Optional;
 public class MessageRepository {
 
     private final MongoCollection<Document> messages;
+    private final MongoCollection<Document> documents;
     private final ObjectProvider<MessageCryptoService> cryptoProvider;
     private final GroupRepository groups;
 
     public MessageRepository(MongoDatabase database, ObjectProvider<MessageCryptoService> cryptoProvider,
                              GroupRepository groups) {
         this.messages = database.getCollection(CollectionNames.MESSAGES);
+        this.documents = database.getCollection("direct_documents");
         this.cryptoProvider = cryptoProvider;
         this.groups = groups;
         try {
             messages.createIndex(Indexes.compoundIndex(Indexes.ascending("from", "to", "group_id"),
                     Indexes.descending("timestamp", "_id")));
+            messages.createIndex(Indexes.ascending("expires_at"), new IndexOptions().expireAfter(0L, TimeUnit.SECONDS));
         } catch (MongoException e) {
             log.warn("Could not ensure the direct chat history index", e);
         }
@@ -67,8 +75,19 @@ public class MessageRepository {
      * @return the raw message document with the body decrypted, if present.
      */
     public Optional<Document> findById(String messageId) {
-        Document doc = messages.find(Filters.eq("_id", messageId)).first();
+        Document doc = messages.find(Filters.and(Filters.eq("_id", messageId), live())).first();
         return Optional.ofNullable(doc).map(this::decryptDoc);
+    }
+
+    // MongoDB's TTL monitor is asynchronous. All reads and mutations enforce the deadline themselves.
+    static Bson live() {
+        return Filters.or(Filters.exists("expires_at", false),
+                Filters.expr(new Document("$gt", List.of("$expires_at", "$$NOW"))));
+    }
+
+    public Document removeExpired() {
+        return messages.findOneAndDelete(Filters.lte("expires_at", new Date()),
+                new FindOneAndDeleteOptions().projection(Projections.include("_id", "from", "to")));
     }
 
     /***
@@ -106,13 +125,52 @@ public class MessageRepository {
 
     /** A quoted reply is a normal message, with an encrypted, bounded excerpt of its parent. */
     public String insertQuoted(String from, String to, String content, String timestamp, Document parent) {
+        return insert(from, to, content, timestamp, null, null, quote(parent));
+    }
+
+    private Document quote(Document parent) {
         String text = parent.getString("message");
         if (text == null) text = "";
         int length = text.codePointCount(0, text.length());
         if (length > 180) text = text.substring(0, text.offsetByCodePoints(0, 180)) + "…";
-        Document quote = new Document("_id", parent.getString("_id"))
+        return new Document("_id", parent.getString("_id"))
                 .append("from", parent.getString("from")).append("message", encryptIfPossible(text));
-        return insert(from, to, content, timestamp, null, null, quote);
+    }
+
+    /** A delivery retry uses the same server-issued message ID even after a worker restarts. */
+    public boolean insertDelivery(String id, String from, String peer, String encrypted, Document parent, Date expires) {
+        Document row = new Document("_id", id).append("from", from).append("to", peer)
+                .append("group_id", null).append("timestamp", TimeUtil.nowFormatted()).append("message", encrypted);
+        if (parent != null) row.append("reply_to", quote(parent));
+        if (expires != null) row.append("expires_at", expires);
+        try {
+            messages.insertOne(row);
+            return true;
+        } catch (MongoWriteException duplicate) {
+            if (duplicate.getCode() != 11000) throw duplicate;
+            return false;
+        }
+    }
+
+    /** Keep private document bytes out of history projections and the public media bucket. */
+    public String insertDocument(String from, String peer, String name, byte[] bytes) {
+        String id = new ObjectId().toHexString();
+        documents.insertOne(new Document("_id", id).append("from", from).append("to", peer)
+                .append("data", new org.bson.types.Binary(bytes)));
+        try {
+            messages.insertOne(new Document("_id", id).append("from", from).append("to", peer)
+                    .append("group_id", null).append("timestamp", TimeUtil.nowFormatted())
+                    .append("document_size", bytes.length).append("message", encryptIfPossible(name)));
+        } catch (MongoWriteException failed) {
+            documents.deleteOne(Filters.eq("_id", id));
+            throw failed;
+        }
+        return id;
+    }
+
+    public Optional<byte[]> documentBytes(String user, String id) {
+        return Optional.ofNullable(documents.find(directParent(id, user)).first())
+                .map(row -> row.get("data", org.bson.types.Binary.class).getData());
     }
 
     private String insert(String fromId, String toId, String content, String timestamp,
@@ -167,7 +225,7 @@ public class MessageRepository {
     /** Only the searchable body and metadata, not nested replies or attachments. */
     public List<Document> searchWindow(String user, String peer, String before, String beforeId, int limit) {
         if (limit <= 0) throw new IllegalArgumentException("Expected a positive window");
-        var fields = Projections.include("_id", "from", "to", "timestamp", "message");
+        var fields = Projections.include("_id", "from", "to", "timestamp", "message", "expires_at");
         var result = new ArrayList<Document>();
         for (Document row : messages.find(pageQuery(user, peer, before, beforeId, true))
                 .projection(fields).sort(Sorts.descending("timestamp", "_id")).limit(limit)) {
@@ -218,7 +276,7 @@ public class MessageRepository {
             query = Filters.and(query, Filters.or(Filters.lt("timestamp", before),
                     Filters.and(Filters.eq("timestamp", before), Filters.lt("_id", beforeId))));
         }
-        return query;
+        return Filters.and(query, live());
     }
 
     public Optional<Document> findDirectForParticipant(String messageId, String userId) {
@@ -234,7 +292,7 @@ public class MessageRepository {
         // User IDs and group IDs occupy the same range. Check each legacy recipient once.
         Map<String, Boolean> groupIds = new HashMap<>();
         List<Document> out = new ArrayList<>();
-        for (Document d : messages.find(Filters.and(query, Filters.eq("group_id", null)))) {
+        for (Document d : messages.find(Filters.and(query, Filters.eq("group_id", null), live()))) {
             if (!d.containsKey("group_id")
                     && groupIds.computeIfAbsent(d.getString("to"), id -> groups.findById(id).isPresent())) continue;
             out.add(conversationEntry(d));
@@ -259,12 +317,20 @@ public class MessageRepository {
 
     /** Bounded keyset reads. Idle groups only request message IDs and revisions. */
     public List<Document> groupPage(String groupId, boolean includeLegacy, String before, String beforeId,
-                                    int limit, boolean revisionsOnly) {
+                                    int limit, boolean revisionsOnly, String focusId) {
         if (limit <= 0) throw new IllegalArgumentException("Expected a positive history limit");
         Bson query = groupMessages(groupId, includeLegacy);
+        if (focusId != null) {
+            // A search result must belong to this conversation before it can anchor a history page.
+            Document focus = messages.find(Filters.and(query, Filters.eq("_id", focusId)))
+                    .projection(Projections.include("timestamp")).first();
+            if (focus == null || focus.getString("timestamp") == null) return List.of();
+            before = focus.getString("timestamp");
+        }
         if (before != null) {
+            Bson bound = focusId == null ? Filters.lt("_id", beforeId) : Filters.lte("_id", focusId);
             query = Filters.and(query, Filters.or(Filters.lt("timestamp", before),
-                    Filters.and(Filters.eq("timestamp", before), Filters.lt("_id", beforeId))));
+                    Filters.and(Filters.eq("timestamp", before), bound)));
         }
         Bson fields = revisionsOnly ? Projections.include("_id", "revision")
                 : Projections.include("_id", "from", "timestamp", "message", "revision");
@@ -290,7 +356,7 @@ public class MessageRepository {
      */
     public boolean updateContent(String messageId, String newContent) {
         return messages.updateOne(
-                Filters.eq("_id", messageId),
+                Filters.and(Filters.eq("_id", messageId), live(), Filters.exists("document_size", false)),
                 Updates.combine(
                         Updates.set("message", encryptIfPossible(newContent)),
                         Updates.inc("revision", 1L),
@@ -306,6 +372,7 @@ public class MessageRepository {
      */
     public boolean delete(String messageId) {
         DeleteResult res = messages.deleteOne(Filters.eq("_id", messageId));
+        if (res.getDeletedCount() > 0) documents.deleteOne(Filters.eq("_id", messageId));
         return res.getDeletedCount() > 0;
     }
 
@@ -318,7 +385,7 @@ public class MessageRepository {
      * @return the generated reply id, empty if the parent message was not found.
      */
     public Optional<String> appendReply(String messageId, String fromId, String content, String timestamp) {
-        Bson parent = Filters.and(directParent(messageId, fromId), Filters.eq("group_id", null));
+        Bson parent = Filters.and(directParent(messageId, fromId), Filters.eq("group_id", null), live());
         Document reply = new Document("from", fromId)
                 .append("content", encryptIfPossible(content))
                 .append("timestamp", timestamp);
@@ -342,7 +409,7 @@ public class MessageRepository {
      *         list if none / not found).
      */
     public List<Document> getReplies(String messageId) {
-        Document doc = messages.find(Filters.eq("_id", messageId)).first();
+        Document doc = messages.find(Filters.and(Filters.eq("_id", messageId), live())).first();
         if (doc == null) return new ArrayList<>();
         List<Document> replies = doc.getList("replies", Document.class);
         if (replies == null) return new ArrayList<>();

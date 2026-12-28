@@ -160,7 +160,11 @@ The default database is `aphrodite`. Key collections are listed below.
   "contact_requests": ["9123456"],        // incoming, one-way contact additions
   "enemies": ["1234567"],                 // ex `blocked`, migrated on boot
   "last_seen": 1698765432,                // unix epoch sec
-  "otp_code": "<bcrypt>",                 // only during password reset
+  "recovery_email": "adrian@example.test",
+  "verified_email": true,
+  "verified_sms": false,
+  "otp_code": "<bcrypt>",                 // reset only
+  "otp_expires_at": "<BSON date>",
   "two_factor": { "enabled": true, "channel": "email" },
   "privacy": { "last_seen": "friends", "calls": "everyone", "messages": "friends" }
 }
@@ -202,8 +206,8 @@ after edits or deletions without storing a second copy of the message body.
 ### `browser_push`
 
 When enabled, `WebPushService` indexes subscriptions by owner and uses the
-provider endpoint as `_id`. Each row includes `p256dh`, `auth`, `lang` and
-`updated`. A TTL index expires subscriptions 90 days after their last registration.
+provider endpoint as `_id`. Each row includes `family_id`, `p256dh`, `auth`,
+`lang` and `updated`. A TTL index expires subscriptions 90 days after their last registration.
 
 ### `posts`
 ```jsonc
@@ -257,11 +261,13 @@ a heartbeat gets a six-hour deadline from answer time for older clients.
 ### `system_icons`
 `{ _id: "chat", image_url, updated_at }` — keyed by stable identifier.
 
-### Auth state (TTL-cleaned)
+### Auth state
+
 - `pending_registrations` — `{ _id (challenge), username, hash_password, number, email, otp_hash, expires_at }` — TTL on `expires_at`
-- `pending_logins` — `{ _id (challenge), user_id, otp_hash, expires_at }` — TTL on `expires_at`
-- `refresh_tokens` — `{ token, user_id, family_id, revoked, expires_at, issued_at }` — TTL on `expires_at`, unique on `token`
+- `pending_logins` holds single-use sign-in and configuration challenges with `purpose`, `user_id`, `otp_hash`, `channel`, `session_id`, `enabled` and `expires_at`.
+- `refresh_tokens` stores a unique opaque token, `user_id`, `family_id`, `revoked`, `expires_at`, `device`, `issued_at` and `refreshed_at`. An index supports per-user session checks. The login and refresh collections use TTL indexes on `expires_at`.
 - `qr_challenges` — `{ _id, nonce, status: pending|approved, approved_user_id, expires_at }` — TTL on `expires_at`
+- `account_erasure` holds retryable deletion work. A completed row contains only the retired numeric account ID, retained indefinitely to prevent reuse.
 
 ---
 
@@ -277,31 +283,75 @@ client signing flow also applies. Generic map responses retain flexible schemas.
 
 ## Authentication
 
-### Custom JWT
+### Session validation and deployment
 
-`JwtService` preserves the v1 envelope format. The session carries `serial`
-(user ID), `username`, `hash_password`, `role`, `renewal` and `expiration`
-(epoch seconds). Validation checks the session against the live account.
+`JwtService` uses the existing envelope with an additional `sid` field that
+identifies the refresh family. Every protected request checks the live account,
+password binding, time window and an unrevoked, unexpired family in MongoDB.
+One successful login creates one family. Several tabs can share it.
+
+**Upgrade all replicas together.** Drain older nodes before relying on
+revocation. They lack the family check. Earlier access tokens have no `sid`
+and require a refresh or a new sign-in. Existing clients can exchange an
+unexpired active refresh token for a new pair. Restart in-progress sign-in
+challenges after upgrading. Existing push subscriptions acquire a family
+when the browser registers them again.
 
 ### Transports
-- **REST `/api/*`** → `Authorization: Bearer <token>` (mobile / integrations).
-  By default protected operations also require request signing. The chain
-  management routes `POST /api/auth/chain/bootstrap`, `POST /api/auth/chain/rotate`
-  and `POST /api/auth/chain/invalidate` are exempt from signing.
-- **Web `/web/*`** + JSP → HTTP-only cookie `aphrodite_session`
-- **Signaling** uses the browser session on `GET /web/events` and `POST /web/signaling/send`.
 
-### Refresh tokens
-- Short JWT (15min) + opaque refresh token (7d) in cookie `aphrodite_refresh`
-- `RefreshTokenService.rotate()` issues a new token in the same `family_id`.
-  Reusing a revoked refresh token revokes the whole family.
-- Endpoint `POST /api/auth/refresh` and `POST /web/auth/refresh`
+- REST clients use `Authorization: Bearer <token>`. Protected operations
+  normally require request signing. The `/api/auth/chain/` bootstrap, rotate and
+  invalidate operations are exempt from signing.
+- Browsers use the HTTP-only cookies `aphrodite_session` and
+  `aphrodite_refresh`. The latter rotates via `POST /web/auth/refresh`.
+  REST clients use `POST /api/auth/refresh`.
+- Signaling uses the authenticated session for `GET /web/events` and
+  `POST /web/signaling/send`. Open event streams recheck the family before
+  delivering each event and close on a failed check.
 
-### 2FA opt-in
-- `/settings` → `two_factor: { enabled, channel: email|sms }`
-- When enabled, password login returns `{state:"2fa_required", challenge_id}`
-- Step 2: `POST /api/login/2fa` (or `/web/login/2fa`) with `{challenge_id, otp_code}` → tokens
-- OTP in `pending_logins` with 5-min TTL
+### Refresh and revocation
+
+The defaults are 15 minutes for access and seven days for refresh. Rotation
+conditionally replaces the live token in the same family. Consumed values
+remain marked revoked until their original expiry. Reusing one revokes its
+family. Clients should serialize refresh requests across tabs.
+
+Signing out or revoking a device invalidates its access and refresh tokens,
+signing chains and push registrations. Other devices stay signed in. Both a
+successful password reset and an authenticated password change clear all
+sessions, pending login challenges and approved QR challenges for the account.
+A request already running or audio already flowing between peers can outlive
+the server session check.
+
+### Two-step verification
+
+In Settings, submit the current password and desired state, then confirm the
+code. Enabling verifies the selected destination. Disabling uses the existing
+channel. A configuration challenge belongs to the requesting user and
+session. It cannot complete a login.
+
+With verification enabled, password login returns a challenge ID. REST uses
+`state: "2fa_required"` and the browser receives `two_factor: true`. Submit
+`challenge_id` and `otp_code` to `POST /api/login/2fa` or `POST /web/login/2fa`.
+The server checks expiry and consumes a successful challenge once. The default
+lifetime is five minutes.
+
+### Password recovery
+
+1. Send JSON to `POST /api/requestOTP` with `username`, `channel` and, for
+   email, the recovery address. The response gives the same acknowledgement
+   for an unknown account or a mismatched contact. Delivery uses the stored
+   email or phone.
+2. Submit `username`, `otp_code` and `new_password` to `POST /api/resetPassword`.
+   The seven-digit code expires after `aphrodite.registration.otp-ttl-seconds`
+   (600 by default). A conditional update consumes it and sets the new password.
+   The user signs in again.
+
+SMS verification needs a configured Twilio account and sender. SMS recovery
+also requires `verified_sms`, recorded after SMS registration or successful
+SMS verification setup. A stored phone number alone is insufficient, including
+on legacy accounts. Use the registered recovery email when available. The
+`noop` provider cannot deliver recovery or two-step sign-in codes.
 
 ### QR passwordless
 - `POST /api/auth/qr/start` → `{challenge_id, nonce, payload, ttl_seconds}` (60s TTL)
@@ -490,8 +540,42 @@ JSON and accept query or form parameters unless a different body is specified.
   Values contain `is_online` and `last_seen` (epoch seconds, `never` or `private`).
   One read gets the contact IDs, then one projection retrieves their policy,
   reciprocal contact status and last-seen data. Empty lists skip the second read.
-- `POST /web/settings/privacy`, `/web/settings/2fa`
+- `POST /web/settings/privacy` saves visibility and contact policies.
 - `GET /web/i18n/{lang}.json`
+
+### Account management
+
+These routes act on the authenticated account. POST bodies use form fields.
+
+| Method and path | Request and result |
+|---|---|
+| `POST /web/settings/2fa` | `password`, `enabled`, and `channel` when enabling. Returns `challenge_id`. |
+| `POST /web/settings/2fa/confirm` | `challenge_id`, `otp_code`. Returns the saved `enabled` state. |
+| `GET /web/account/current` | Current `userId`, used to detect a changed session in another tab. |
+| `GET /web/account/sessions` | Active devices with opaque family ID, coarse browser/platform label, sign-in, refresh and expiry times in epoch seconds, and a `current` flag. |
+| `POST /web/account/sessions/revoke` | `id` from the device list. Use `/web/logout` for the current session. |
+| `POST /web/account/export` | `password`. Streams a private, non-cacheable JSON attachment. |
+| `POST /web/account/delete` | `password` and `confirmation` matching the exact username. Ends all sessions and clears browser cookies. |
+
+The export includes selected profile and contact fields, direct messages,
+the user's own group messages, conversation preferences, folders, call
+history, group memberships, posts, likes, comments and active stories.
+It omits expired messages, attachment bytes, private chat backups, password
+hashes, one-time codes, device credentials and signing material.
+
+Deletion marks the account unavailable before removing records. It clears
+direct conversations, sent messages, contact links, social content, calls,
+queued sends, uploaded documents, account keys and secret backups. A remaining
+member inherits an owned group or channel. Empty rooms are removed. A retired
+account ID stays reserved even if the username is registered again.
+
+Grant the storage worker bucket listing and object deletion permissions.
+After the HTTP response, `AccountErasure` rechecks for late writes and purges
+the user's `profile_pic`, `photo`, `video`, `audio`, `story` and `secret-media`
+prefixes in batches. Failed attempts remain in `account_erasure` for retry
+after the lease expires. A successful response does not imply immediate
+object removal. Previously downloaded files, copies on other devices and
+external backups follow their own retention policies.
 
 ### Direct messages
 
@@ -530,6 +614,26 @@ and returns up to 25 matches. While `hasMore` is true, use the response's
 Attachments require mutual contacts, message permission and both the message
 and media restriction checks. The server checks MIME type and file signatures.
 
+### Direct delivery and search
+
+The composer persists regular text in IndexedDB before POSTing it. Each send
+uses an account-scoped `clientId`, `owner`, `message`, optional `replyTo`,
+`sendAt` (epoch milliseconds, up to 365 days ahead) and `ttlSeconds`
+(0 or 10–604800). The legacy immediate-send form remains supported.
+A worker claims due records from `direct_outbox` across replicas, checks current
+permissions, and inserts using a stable message ID. A lost response can be
+retried with the same client ID. Completed delivery records drop the body and
+expire after 90 days. Expiring messages are filtered at read time and removed
+by a background worker. Copies already seen or saved by recipients cannot be recalled.
+
+| Method and path | Behavior |
+|---|---|
+| `GET /web/chat/{peerId}/scheduled` | List the caller's pending, in-flight and failed scheduled jobs. |
+| `DELETE /web/chat/{peerId}/scheduled/{clientId}` | Cancel a pending or failed job. |
+| `GET /web/chat/folders` and `PUT /web/chat/folders` | Revisioned list of up to 20 private folders, each with a name and contact IDs. |
+| `GET /web/chat/search` | Use `q` and the same page cursor as conversation search. Includes direct chats, groups and channels accessible to this account. Secret history stays on its device. |
+| `GET /web/chat/document/{messageId}` | Participant-only download, forced attachment. Upload a PDF, ZIP, TXT or CSV of up to 8 MiB through the direct attachment endpoint. |
+
 ### Contacts and groups
 
 - `GET /web/search?q=...` matches an exact username, excluding the caller and blocked pairs.
@@ -544,6 +648,44 @@ and media restriction checks. The server checks MIME type and file signatures.
   With `revisions=true`, items contain only `_id` and optional `revision`, and
   `authors` is empty. `POST /web/groups/{groupId}/send` accepts `message` and
   returns `{ok, message_id}` on success.
+
+- `GET /web/friends/requests/count` refreshes the badge after a `contact-requests` event.
+- `GET /web/groups?channel=true|false` refreshes the directory after roster changes.
+  `DELETE /web/groups/{groupId}/membership` removes the caller. An owner must specify
+  `?successor=<memberId>` to transfer ownership to another member. The database checks
+  both roles, grants posting rights to the successor and removes the outgoing owner
+  in one update. A sole owner must add another member before leaving.
+- A `room-changed` event carries the group ID and a roster flag. Each replica resolves current
+  members and pushes an invalidation to its open streams. Clients re-read authorized history.
+  Reconnect and periodic checks recover missed events. The optional Redis relay carries metadata.
+
+### Stories and reports
+
+`GET /web/stories` returns the server time and up to 200 recent slides from
+the viewer and mutually visible contacts. Upload `media` (JPEG, PNG or MP4)
+and an optional 500-character caption by POST to that path. Owners can remove
+a slide with `DELETE /web/stories/{id}`. Reads exclude removed or expired slides
+immediately. Default lifetime is 86,400 seconds. A scheduled sweep claims
+objects in batches and retries failed object deletions. The media store uses
+public URLs. Cache lifetime and any external copies are separate from visibility in the app.
+
+`POST /web/reports` accepts a `kind` (user, post, comment, story, direct or room),
+`target`, optional `context` (parent post, peer or group), `reason` and `detail`.
+Cases in `moderation_reports` store references and the user's description.
+`GET /web/admin/reports` lists the oldest 40 open cases. On-demand inspection
+at `GET /web/admin/reports/{id}` checks the reported content again. A POST there
+records `decision=resolved` or `dismissed`. Closing a case does not ban an account.
+
+### Group video
+
+On `/web/room-video/{group}`, GET shows occupancy. POST to `/join` to reserve a seat,
+subscribe to `/events` by SSE, then POST to `/pulse` every four seconds to renew
+the 25-second lease in `room_video`. Use `/signal` to exchange descriptions
+between two active seats and `/leave` to release one. Direct and group calls
+share the ICE configuration and call relay. Descriptions and media are not
+stored in MongoDB. Only non-channel group members can join. A group has up to
+six simultaneous seats. Each participant sends media directly or via TURN to
+each of the other participants. Larger calls would need a different media topology.
 
 ### Call lifecycle and history
 
@@ -574,8 +716,8 @@ VAPID key pair across instances. Partial configuration fails startup.
   Supported locales are `it` (default), `en` and `ru`. The limit is eight devices per account.
 - `POST /web/push/unsubscribe` removes the caller's subscription by `endpoint`.
 
-New direct messages and web call invitations enqueue best-effort notifications
-with only `{kind, peer, lang}`. Muting suppresses message push. Calls still ring.
+New direct messages, contact requests and web call invitations enqueue
+best-effort notifications. Contact requests omit sender identity. Muting suppresses message push. Calls still ring.
 Provider TTL is 3,600 seconds for messages and 25 seconds for calls. HTTP 404
 or 410 from the provider removes the expired subscription.
 
@@ -763,5 +905,5 @@ mvn spring-boot:run
 - Passwords use bcrypt (cost 12). Successful password login upgrades legacy SHA-256 hashes.
 - Session and refresh cookies are HTTP-only, with `SameSite=Strict` by default.
   Production checks require `APHRODITE_COOKIE_SECURE=true` and `APHRODITE_REQUIRE_TLS=true`.
-- Logout clears cookies and revokes the refresh token server-side; access JWTs are not blacklist-tracked individually (their 15-min TTL is the bound).
+- [Session revocation](#refresh-and-revocation) invalidates access before the JWT expires.
 - Admin actions (ban / restrict / ghost) are **audit-logged** at WARN level for compliance.

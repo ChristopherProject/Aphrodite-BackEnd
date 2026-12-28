@@ -102,6 +102,8 @@
 <script src="/js/viewer.js" data-user-id="<c:out value='${currentUser.userId()}'/>"></script>
 <script src="/js/i18n.js"></script>
 <script defer src="/js/pwa.js"></script>
+<script defer src="/js/contact-requests.js"></script>
+<script defer src="/js/reports.js"></script>
 <script defer src="/js/call-devices.js"></script>
 <script defer src="/js/call-history.js"></script>
 <script defer src="/js/call.js" data-ring-seconds="${callRingSeconds}"></script>

@@ -13,6 +13,7 @@ import org.springframework.boot.web.servlet.support.SpringBootServletInitializer
  * support requires WAR packaging anyway).
  */
 @SpringBootApplication
+@org.springframework.scheduling.annotation.EnableScheduling
 @EnableConfigurationProperties(AphroditeProperties.class)
 public class AphroditeApplication extends SpringBootServletInitializer {
 

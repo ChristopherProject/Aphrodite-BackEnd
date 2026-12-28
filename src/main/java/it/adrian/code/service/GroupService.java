@@ -5,6 +5,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import it.adrian.code.repository.GroupRepository;
 import it.adrian.code.repository.MessageRepository;
 import it.adrian.code.repository.UserRepository;
+import it.adrian.code.signaling.RealtimeNotifier;
 import it.adrian.code.util.TimeUtil;
 import it.adrian.code.web.exception.ApiException;
 import lombok.RequiredArgsConstructor;
@@ -35,6 +36,7 @@ public class GroupService {
     private final MessageRepository messages;
     private final UserRepository users;
     private final RestrictionService restrictions;
+    private final RealtimeNotifier notifier;
     private final ObjectMapper mapper = new ObjectMapper();
 
     /***
@@ -50,7 +52,9 @@ public class GroupService {
         if (name.length() > 100 || description != null && description.length() > 1000) {
             throw ApiException.badRequest("name or description too long");
         }
-        return groups.create(ownerId, name.strip(), description, channel);
+        String id = groups.create(ownerId, name.strip(), description, channel);
+        notifier.notifyRoom(id, true, null);
+        return id;
     }
 
     /***
@@ -89,6 +93,14 @@ public class GroupService {
     }
 
     public Page page(String viewerId, String groupId, String before, String beforeId, boolean revisionsOnly) {
+        return page(viewerId, groupId, before, beforeId, revisionsOnly, null);
+    }
+
+    public Page page(String viewerId, String groupId, String before, String beforeId, boolean revisionsOnly,
+                     String focusId) {
+        if (focusId != null && (focusId.isBlank() || before != null || revisionsOnly)) {
+            throw ApiException.badRequest("invalid message anchor");
+        }
         if ((before == null) != (beforeId == null)
                 || before != null && (before.isBlank() || beforeId.isBlank())) {
             throw ApiException.badRequest("before and beforeId must be supplied together and non-empty");
@@ -98,7 +110,7 @@ public class GroupService {
         // The user and group id namespaces overlap for some legacy records.
         boolean includeLegacy = !users.existsById(groupId);
         List<Document> result = messages.groupPage(groupId, includeLegacy, before, beforeId,
-                PAGE_SIZE + 1, revisionsOnly);
+                PAGE_SIZE + 1, revisionsOnly, focusId);
         List<Document> rows = new ArrayList<>(result.subList(0, Math.min(PAGE_SIZE, result.size())));
         Collections.reverse(rows);
         Set<String> authors = new LinkedHashSet<>();
@@ -116,6 +128,10 @@ public class GroupService {
      */
     public List<Map<String, Object>> myGroups(String userId) {
         return myGroups(userId, null);
+    }
+
+    public List<Document> directory(String viewerId, boolean channel) {
+        return groups.directory(viewerId, channel);
     }
 
     /***
@@ -146,7 +162,8 @@ public class GroupService {
         if (users.messageRelationship(callerId, userId).filter(pair -> !pair.blocked()).isEmpty()) {
             throw ApiException.badRequest("user unavailable");
         }
-        groups.addMember(doc, userId);
+        if (groups.addMember(doc, userId)) notifier.notifyRoom(groupId, true, null);
+        else requireOwner(callerId, groupId);
     }
 
     /***
@@ -158,7 +175,26 @@ public class GroupService {
     public void removeMember(String callerId, String groupId, String userId) {
         requireOwner(callerId, groupId);
         if (callerId.equals(userId)) throw ApiException.badRequest("owner cannot remove themselves");
-        groups.removeMember(groupId, userId);
+        if (groups.removeMember(groupId, userId, callerId)) notifier.notifyRoom(groupId, true, userId);
+        else requireOwner(callerId, groupId);
+    }
+
+    public void leave(String callerId, String groupId) {
+        leave(callerId, groupId, null);
+    }
+
+    /** An explicit handover must succeed as a whole; never fall back to a normal exit. */
+    public void leave(String callerId, String groupId, String successor) {
+        if (successor != null) {
+            if (!groups.transferAndLeave(groupId, callerId, successor)) {
+                requireOwner(callerId, groupId);
+                throw ApiException.badRequest("choose another member as successor");
+            }
+        } else if (!groups.removeMember(groupId, callerId)) {
+            requireMember(callerId, groupId);
+            throw ApiException.badRequest("owner must choose a successor");
+        }
+        notifier.notifyRoom(groupId, true, callerId);
     }
 
     /***
@@ -171,7 +207,11 @@ public class GroupService {
     public void setWriter(String callerId, String groupId, String userId, boolean allowed) {
         requireOwner(callerId, groupId);
         if (callerId.equals(userId) && !allowed) throw ApiException.badRequest("cannot mute the owner");
-        if (!groups.setWriter(groupId, userId, allowed)) throw ApiException.badRequest("not a member");
+        if (!groups.setWriter(groupId, userId, allowed, callerId)) {
+            requireOwner(callerId, groupId);
+            throw ApiException.badRequest("not a member");
+        }
+        notifier.notifyRoom(groupId, true, null);
     }
 
     /***
@@ -183,13 +223,14 @@ public class GroupService {
      */
     public Optional<String> send(String fromId, String groupId, String body) {
         restrictions.assertAllowed(fromId, RestrictionService.RESTRICT_MESSAGE);
-        Document doc = groups.findById(groupId).orElse(null);
-        if (!groups.canWrite(doc, fromId)) return Optional.empty();
+        if (groups.access(groupId, fromId).filter(GroupRepository.Access::canWrite).isEmpty()) return Optional.empty();
         String content = body == null ? "" : body.replace("%20", " ");
         if (content.isBlank() || content.length() > ChatService.MAX_MESSAGE_LENGTH) {
             throw ApiException.badRequest("invalid message length");
         }
-        return Optional.of(messages.insertGroupMessage(fromId, groupId, content, TimeUtil.nowFormatted()));
+        String id = messages.insertGroupMessage(fromId, groupId, content, TimeUtil.nowFormatted());
+        notifier.notifyRoom(groupId, false, null);
+        return Optional.of(id);
     }
 
     /***

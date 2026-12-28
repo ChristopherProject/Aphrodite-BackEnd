@@ -101,4 +101,7 @@
     </symbol>
     <symbol id="i-close" viewBox="0 0 24 24"><path d="m6 6 12 12M6 18 18 6"/></symbol>
     <symbol id="i-reply" viewBox="0 0 24 24"><path d="m10 5-7 7 7 7v-4c5-1 8 0 11 4 0-7-4-10-11-10Z"/></symbol>
+    <symbol id="i-clock" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 6v6l4 2"/></symbol>
+    <symbol id="i-folder" viewBox="0 0 24 24"><path d="M3 19V5c0-1 .5-2 2-2h5l3 4h7q2 0 2 2v10q0 2-2 2H5q-2 0-2-2Z"/></symbol>
+    <symbol id="i-flag" viewBox="0 0 24 24"><path d="M5 22V4c6-5 8 4 15 0v11c-8 4-10-4-15 0"/></symbol>
 </svg>

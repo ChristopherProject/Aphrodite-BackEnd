@@ -1,7 +1,6 @@
 package it.adrian.code.web.security;
 
 import com.fasterxml.jackson.databind.JsonNode;
-import it.adrian.code.repository.UserRepository;
 import it.adrian.code.service.JwtService;
 import jakarta.servlet.FilterChain;
 import jakarta.servlet.ServletException;
@@ -9,7 +8,6 @@ import jakarta.servlet.http.Cookie;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import lombok.RequiredArgsConstructor;
-import org.bson.Document;
 import org.springframework.core.annotation.Order;
 import org.springframework.lang.NonNull;
 import org.springframework.stereotype.Component;
@@ -60,7 +58,6 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
     );
 
     private final JwtService jwtService;
-    private final UserRepository users;
 
     @Override
     protected void doFilterInternal(@NonNull HttpServletRequest request,
@@ -72,13 +69,17 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
             if (payload.isPresent()) {
                 String username = payload.get().path("username").asText();
                 String role = payload.get().path("role").asText("user");
-                Optional<Document> user = users.findByUsername(username);
-                if (user.isPresent()) {
-                    AuthenticatedUser auth = new AuthenticatedUser(
-                            user.get().getString("_id"), username, role);
-                    request.setAttribute(AuthenticatedUserArgumentResolver.ATTRIBUTE, auth);
-                }
+                AuthenticatedUser auth = new AuthenticatedUser(payload.get().path("user_id").asText(),
+                        username, role, payload.get().path("sid").asText());
+                request.setAttribute(AuthenticatedUserArgumentResolver.ATTRIBUTE, auth);
             }
+        }
+        if (request.getAttribute(AuthenticatedUserArgumentResolver.ATTRIBUTE) == null
+                && "navigate".equals(request.getHeader("Sec-Fetch-Mode"))
+                && "GET".equals(request.getMethod())
+                && request.getServletPath().matches("/(chat|settings|feed|profile|groups|channels|enemies|admin)(/.*)?")) {
+            response.sendRedirect("/login");
+            return;
         }
         chain.doFilter(request, response);
     }

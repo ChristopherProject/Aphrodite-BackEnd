@@ -52,6 +52,10 @@ springdoc:
   packages-to-scan: it.adrian.code.web.controller.api
 
 spring:
+  task:
+    scheduling:
+      pool:
+        size: 4
   application:
     name: Aphrodite
   lifecycle:

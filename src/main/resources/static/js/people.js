@@ -109,6 +109,7 @@ window.AphroditePeople = (() => {
                 if (dismiss) {
                     await request('/web/friends/requests/' + id + '/dismiss', { method: 'POST' });
                     row.remove();
+                    document.dispatchEvent(new Event('aphrodite-contact-requests'));
                     if (!requests.querySelector('.person-row')) requests.replaceChildren();
                     return;
                 }
@@ -128,16 +129,14 @@ window.AphroditePeople = (() => {
             row.append(button(label, 'primary', e => handle(row, e.currentTarget, user, false)));
         }, () => !container.hidden);
 
-        return async function show(visible) {
+        async function refreshRequests() {
+            if (container.hidden) return;
             const version = ++requestId;
-            container.hidden = !visible;
-            labels();
-            clear();
-            requests.replaceChildren();
-            if (!visible) return;
             try {
                 const invitations = await request('/web/friends/requests');
-                if (version !== requestId || !invitations.length) return;
+                if (version !== requestId) return;
+                requests.replaceChildren();
+                if (!invitations.length) return;
                 requests.append(element('h3', '', t('ui.people.requests')));
                 for (const user of invitations) {
                     const row = person(user);
@@ -148,6 +147,16 @@ window.AphroditePeople = (() => {
             } catch {
                 if (version === requestId) requests.textContent = t('ui.error.generic');
             }
+        }
+
+        document.addEventListener('aphrodite-requests-refresh', refreshRequests);
+        return function show(visible) {
+            requestId++;
+            container.hidden = !visible;
+            labels();
+            clear();
+            requests.replaceChildren();
+            if (visible) refreshRequests();
         };
     }
 

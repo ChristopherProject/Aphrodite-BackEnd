@@ -45,7 +45,7 @@ public class AuthService {
         }
         Document user = users.findByUsername(username)
                 .orElseThrow(() -> ApiException.unauthorized("user isn't present in database"));
-        if (Boolean.TRUE.equals(user.getBoolean("banned"))) {
+        if (Boolean.TRUE.equals(user.getBoolean("banned")) || user.containsKey("deleting")) {
             throw ApiException.unauthorized("account banned");
         }
         users.ensureRole(username);

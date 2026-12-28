@@ -6,6 +6,7 @@ import it.adrian.code.repository.CollectionNames;
 import it.adrian.code.repository.UserRepository;
 import it.adrian.code.service.SocialService;
 import it.adrian.code.service.UserService;
+import it.adrian.code.signaling.RealtimeNotifier;
 import org.bson.Document;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
@@ -15,6 +16,7 @@ import java.util.Map;
 import java.util.UUID;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.mockito.Mockito.mock;
 
 @EnabledIfEnvironmentVariable(named = "APHRODITE_INTEGRATION", matches = "true")
 class PresenceIntegrationTest {
@@ -67,7 +69,7 @@ class PresenceIntegrationTest {
                         new Document("_id", "c").append("privacy", new Document("last_seen", "everyone"))));
                 var repo = new UserRepository(db);
                 var users = new UserService(repo, null, new AphroditeProperties(), null);
-                var contacts = new SocialService(repo, users).friendsOf("me");
+                var contacts = new SocialService(repo, users, mock(RealtimeNotifier.class)).friendsOf("me");
                 assertEquals(List.of("b", "c", "a"), contacts.stream().map(p -> p.get("user_id")).toList());
                 assertEquals(Map.of("a", Map.of("is_online", false, "last_seen", 42L),
                                     "b", Map.of("is_online", false, "last_seen", "private"),

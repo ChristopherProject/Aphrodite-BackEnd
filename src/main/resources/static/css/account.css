@@ -1,0 +1,30 @@
+.auth-card [hidden], .security-card [hidden] { display: none !important; }
+.auth-card #loginStatus { margin: 0 0 16px; }
+#forgotPassword, .auth-card [data-back] { align-self: center; padding: 6px; }
+.security-card { text-align: left; }
+.security-card p { margin: 8px 0; line-height: 1.5; }
+.security-card .status-on { color: var(--success); }
+.security-card details { border-top: 1px solid var(--border); padding-block: 14px; }
+.security-card details:last-child { padding-bottom: 0; }
+.security-card summary { font-weight: 600; cursor: pointer; color: var(--accent); }
+.security-card .erase-account summary { color: var(--danger); }
+.security-card button.danger { background: #b42344; color: white; }
+.security-card .profile-form button { min-height: 40px; white-space: normal; }
+.security-actions, #sessionList li {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 12px;
+}
+.security-actions h3 { margin: 0; }
+#sessionList { list-style: none; padding: 0; margin: 16px 0 0; }
+#sessionList li { border-top: 1px solid var(--border); padding-block: 15px; }
+#sessionList li:last-child { padding-bottom: 0; }
+#sessionList small { display: block; color: var(--text-secondary); margin-top: 5px; }
+#sessionList [data-current=true] small:first-child { color: var(--success); margin: 0 0 6px; }
+#sessionList button { color: var(--danger); min-height: 40px; }
+.profile-card output { display: block; font-size: .9rem; color: var(--success); }
+.profile-card output:empty { display: none; }
+.profile-card output[data-error=true] { color: var(--danger); }
+#sessionStatus:not(:empty) { margin-top: 16px; }

@@ -53,9 +53,24 @@ In **Chat**, use the new conversation button to find someone by username.
 The other person can accept the request from the same panel. Direct chats
 support unread counts, delivery and read receipts, typing indicators,
 attachments, replies, reactions, search and forwarding to contacts.
-Use the chat menu to pin, mute or archive a conversation. Group and channel
-owners can manage members and channel writers. Settings include light,
-dark and system themes plus chat wallpapers.
+Use the chat menu to pin, mute or archive a conversation. Create private
+folders, search all available conversations and download shared documents
+(PDF, ZIP, TXT and CSV up to 8 MiB). Regular text goes through a persistent
+browser outbox. The clock button supports scheduling and expiration.
+Group and channel owners manage members and posting rights. Participants
+can leave. Owners choose a replacement from the current members before leaving.
+Room changes and contact requests arrive over SSE.
+
+Share a 24-hour photo or video story with mutual contacts in **Feed**.
+Report accounts, messages, comments, posts and stories for review under
+**Admin**. Settings include themes, wallpapers, two-step verification,
+active devices, session revocation, JSON export and confirmed account deletion.
+Use the recovery link on the sign-in page if you forgot your password.
+
+**Upgrade note.** Sessions issued before device tracking may require a new
+sign-in. Configure mail or verified SMS for account codes. Object storage
+needs listing and deletion permissions for account and story cleanup.
+Review [account management](BACKEND.md) before enabling these flows.
 
 Start a call with the **phone** or **camera** next to a contact. Signed-in
 users can answer on other pages, including Settings. Audio starts after
@@ -63,6 +78,11 @@ microphone permission. Use **Play audio** if playback is blocked. During a
 video call you can switch cameras or share a screen where supported.
 Microphone and speaker selection depend on browser support. Leaving the
 page ends an active call. Call history includes a missed-call filter.
+
+Open a group and select the video button to start or join a room call.
+Up to six group members can opt in, mute themselves, pause the camera
+and leave independently. In this WebRTC mesh each device uploads one
+stream per other participant. Use a smaller group on constrained networks.
 
 Use localhost or HTTPS. For calls across networks that block direct
 connections, configure a [TURN relay](BACKEND.md#webrtc-media-and-turn)
@@ -72,7 +92,7 @@ reachable by both browsers.
 
 Install from Settings or the browser's install menu. The offline screen
 offers a retry action. The service worker caches only the offline page
-and an icon. Push can alert a user to direct messages and incoming calls
+and an icon. Push can alert a user to direct messages, contact requests and incoming calls
 with the app closed. Opening an alert while the caller is still ringing
 allows the recipient to answer. A closed page cannot keep a media stream alive.
 

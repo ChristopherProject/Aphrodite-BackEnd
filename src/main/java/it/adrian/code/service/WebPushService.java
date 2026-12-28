@@ -13,6 +13,7 @@ import com.zerodeplibs.webpush.httpclient.StandardHttpClientRequestPreparer;
 import com.zerodeplibs.webpush.key.PrivateKeySources;
 import com.zerodeplibs.webpush.key.PublicKeySources;
 import it.adrian.code.repository.DirectStateRepository;
+import it.adrian.code.repository.CollectionNames;
 import it.adrian.code.web.exception.ApiException;
 import jakarta.annotation.PreDestroy;
 import lombok.extern.slf4j.Slf4j;
@@ -41,11 +42,15 @@ import static com.mongodb.client.model.Filters.*;
 @Slf4j
 public class WebPushService {
     public record DirectMessage(String recipientId, String senderId) {}
+    public record ContactRequest(String recipientId, String senderId) {}
+    enum Kind { MESSAGE, CALL, REQUEST }
 
     private static final int MAX_DEVICES = 8;
     private static final Set<String> PROVIDERS = Set.of("fcm.googleapis.com", "updates.push.services.mozilla.com",
             "push.services.mozilla.com", "web.push.apple.com", "push.apple.com");
     private final MongoCollection<Document> devices;
+    private final MongoCollection<Document> accounts;
+    private final MongoCollection<Document> sessions;
     private final DirectStateRepository state;
     private final ObjectMapper json;
     private final VAPIDKeyPair keys;
@@ -60,6 +65,8 @@ public class WebPushService {
                           @Value("${APHRODITE_PUSH_PUBLIC_KEY:}") String publicKey,
                           @Value("${APHRODITE_PUSH_PRIVATE_KEY:}") String privateKey) {
         this.devices = db.getCollection("browser_push");
+        this.accounts = db.getCollection(CollectionNames.USERS);
+        this.sessions = db.getCollection(CollectionNames.REFRESH_TOKENS);
         this.state = state;
         this.json = json;
         this.subject = subject;
@@ -97,6 +104,10 @@ public class WebPushService {
     }
 
     public void subscribe(String owner, PushSubscription sub, String lang) {
+        subscribe(owner, sub, lang, null);
+    }
+
+    public void subscribe(String owner, PushSubscription sub, String lang, String family) {
         if (keys == null) throw ApiException.badRequest("Push is not configured");
         if (sub == null || !provider(sub.getEndpoint()) || sub.getKeys() == null ||
                 !validBytes(sub.getKeys().getP256dh(), 65) || !validBytes(sub.getKeys().getAuth(), 16)) {
@@ -111,7 +122,7 @@ public class WebPushService {
         if (devices.find(eq("_id", endpoint)).first() == null && devices.countDocuments(eq("owner", owner)) >= MAX_DEVICES) {
             throw ApiException.tooMany("Too many registered browsers");
         }
-        Document row = new Document("_id", endpoint).append("owner", owner)
+        Document row = new Document("_id", endpoint).append("owner", owner).append("family_id", family)
                 .append("p256dh", sub.getKeys().getP256dh()).append("auth", sub.getKeys().getAuth())
                 .append("lang", "ru".equals(lang) || "en".equals(lang) ? lang : "it")
                 .append("updated", new Date());
@@ -132,19 +143,26 @@ public class WebPushService {
 
     @EventListener
     public void message(DirectMessage event) {
-        schedule(event.recipientId(), event.senderId(), false);
+        schedule(event.recipientId(), event.senderId(), Kind.MESSAGE);
+    }
+
+    @EventListener
+    public void requestReceived(ContactRequest event) {
+        schedule(event.recipientId(), event.senderId(), Kind.REQUEST);
     }
 
     public void call(String recipientId, String callerId, String callId) {
-        schedule(recipientId, callerId, true);
+        schedule(recipientId, callerId, Kind.CALL);
     }
 
-    private void schedule(String owner, String peer, boolean call) {
+    private void schedule(String owner, String peer, Kind kind) {
         if (keys == null || owner.equals(peer) || workers.isShutdown()) return;
         workers.execute(() -> {
             try {
-                if (!call && state.isMuted(owner, peer)) return;
-                for (Document row : devices.find(eq("owner", owner)).limit(MAX_DEVICES)) send(row, peer, call);
+                if (kind != Kind.CALL && state.isMuted(owner, peer)) return;
+                if (kind == Kind.REQUEST && accounts.countDocuments(and(eq("_id", owner),
+                        eq("contact_requests", peer), ne("enemies", peer))) == 0) return;
+                for (Document row : devices.find(eq("owner", owner)).limit(MAX_DEVICES)) send(row, peer, kind);
             } catch (RuntimeException unavailable) {
                 log.warn("Push device lookup unavailable");
             }
@@ -159,9 +177,21 @@ public class WebPushService {
         return builder.build(keys).toRequestBuilder().timeout(Duration.ofSeconds(7)).build();
     }
 
-    private void send(Document row, String peer, boolean call) {
+    static Map<String, String> payload(Kind kind, String peer, String lang) {
+        if (kind == Kind.REQUEST) return Map.of("kind", "request", "lang", lang);
+        return Map.of("kind", kind == Kind.CALL ? "call" : "message", "peer", peer, "lang", lang);
+    }
+
+    private void send(Document row, String peer, Kind kind) {
         String endpoint = row.getString("_id");
         if (!provider(endpoint)) return;
+        // A notification may still be queued after sign-out on another replica.
+        String family = row.getString("family_id");
+        if (family == null || sessions.find(and(eq("user_id", row.getString("owner")), eq("family_id", family),
+                eq("revoked", false), gt("expires_at", new Date()))).projection(new Document("_id", 1)).first() == null) {
+            devices.deleteOne(and(eq("_id", endpoint), eq("updated", row.getDate("updated"))));
+            return;
+        }
         try {
             PushSubscription device = new PushSubscription();
             device.setEndpoint(endpoint);
@@ -170,9 +200,9 @@ public class WebPushService {
             data.setP256dh(row.getString("p256dh"));
             device.setKeys(data);
             // Do not include chat content, contact names, session data or SDP in push messages.
-            byte[] payload = json.writeValueAsBytes(Map.of("kind", call ? "call" : "message",
-                    "peer", peer, "lang", row.getString("lang")));
-            int status = http.send(request(device, payload, call), HttpResponse.BodyHandlers.discarding()).statusCode();
+            byte[] payload = json.writeValueAsBytes(payload(kind, peer, row.getString("lang")));
+            int status = http.send(request(device, payload, kind == Kind.CALL),
+                    HttpResponse.BodyHandlers.discarding()).statusCode();
             if (status == 404 || status == 410) {
                 devices.deleteOne(and(eq("_id", endpoint), eq("updated", row.getDate("updated"))));
             } else if (status >= 400) {

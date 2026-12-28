@@ -1,6 +1,8 @@
 package it.adrian.code.integration;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
+import it.adrian.code.repository.GroupRepository;
+import it.adrian.code.signaling.RoomFanout;
 import it.adrian.code.signaling.RedisChatRelay;
 import it.adrian.code.signaling.SseSignalingHub;
 import org.junit.jupiter.api.Test;
@@ -29,7 +31,11 @@ class RedisChatIntegrationTest {
         node.registerBean(LettuceConnectionFactory.class, () -> new LettuceConnectionFactory("127.0.0.1", 6379));
         node.registerBean(ReactiveStringRedisTemplate.class,
                 () -> new ReactiveStringRedisTemplate(node.getBean(LettuceConnectionFactory.class)));
-        node.register(RedisChatRelay.class);
+        var groups = mock(GroupRepository.class);
+        when(groups.memberIds("room")).thenReturn(java.util.List.of("carol"));
+        when(hub.isOnline("carol")).thenReturn(true);
+        node.registerBean(GroupRepository.class, () -> groups);
+        node.register(RoomFanout.class, RedisChatRelay.class);
         node.refresh();
         return node.getBean(RedisChatRelay.class);
     }
@@ -56,6 +62,15 @@ class RedisChatIntegrationTest {
             verify(left, timeout(5000)).pushToAll("alice", change);
             verify(left, never()).pushToAll(eq("bob"), any());
             verify(right, never()).pushToAll(eq("alice"), any());
+
+            sender.publishRoom(new RoomFanout.Change("room", true, "former"));
+            var room = mapper.createObjectNode().put("type", "room-changed").put("room_id", "room").put("roster", true);
+            verify(right, timeout(5000)).pushToAll("carol", room);
+            verify(right, timeout(5000)).pushToAll("former", room);
+            verify(left, never()).pushToAll("carol", room);
+            var requests = mapper.createObjectNode().put("type", "contact-requests");
+            receiver.publish("carol", requests.deepCopy().put("private", "not relayed"));
+            verify(left, timeout(5000)).pushToAll("carol", requests);
         }
     }
 }

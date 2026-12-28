@@ -23,6 +23,7 @@ public class OtpService {
 
     private final UserRepository users;
     private final PasswordService passwords;
+    private final RefreshTokenService sessions;
     private final MailService mail;
     private final SmsService sms;
     private final RateLimiter rateLimiter;
@@ -34,7 +35,7 @@ public class OtpService {
      * @param contact email address (when channel is EMAIL) or ignored when SMS
      *                (in which case the user's stored phone is used)
      * @param channel delivery channel
-     * @throws ApiException 400 if the user does not exist, 500 on delivery failure
+     * A missing account or mismatched address gives the same acknowledgement as a valid request.
      */
     public void requestOtp(String username, String contact, OtpChannel channel) {
         AphroditeProperties.RateLimit limits = props.getRateLimit();
@@ -42,23 +43,22 @@ public class OtpService {
                 limits.getOtpSendMaxAttempts(), limits.getOtpSendWindowMs())) {
             throw ApiException.tooMany("too many OTP requests, try again later");
         }
-        Document user = users.findByUsername(username)
-                .orElseThrow(() -> ApiException.badRequest("User not found."));
+        Document user = users.findByUsername(username).orElse(null);
+        if (user == null || user.containsKey("deleting")) return;
+        String email = user.getString("recovery_email");
+        String phone = user.getString("number");
+        if (channel == OtpChannel.SMS) {
+            if (phone == null || phone.isBlank() || !user.getBoolean("verified_sms", false)
+                    || !"twilio".equalsIgnoreCase(props.getSms().getProvider())) return;
+        } else if (contact == null || email == null || email.isBlank() || !email.equalsIgnoreCase(contact.strip())) {
+            return;
+        }
         String code = IdGenerator.generateOtpCode();
-        users.saveOtp(username, passwords.hash(code));
         try {
-            if (channel == OtpChannel.SMS) {
-                String phone = user.getString("number");
-                if (phone == null || phone.isBlank()) {
-                    throw ApiException.badRequest("user has no phone on record for SMS delivery");
-                }
-                sms.send(phone, "Aphrodite reset code: " + code);
-            } else {
-                if (contact == null || contact.isBlank()) {
-                    throw ApiException.badRequest("email is required for the EMAIL channel");
-                }
-                mail.sendOtp(contact, username, code);
-            }
+            if (channel == OtpChannel.SMS) sms.send(phone, "Aphrodite reset code: " + code);
+            else mail.sendOtp(email, user.getString("username"), code);
+            users.saveOtp(user.getString("_id"), passwords.hash(code), java.util.Date.from(java.time.Instant.now()
+                    .plusSeconds(props.getRegistration().getOtpTtlSeconds())));
         } catch (MessagingException e) {
             log.error("OTP email failed", e);
             throw ApiException.internal("Cannot send OTP email, please check the provided email address.");
@@ -82,11 +82,13 @@ public class OtpService {
         Document user = users.findByUsername(username).orElse(null);
         if (user == null) return false;
         String storedHash = user.getString("otp_code");
-        if (storedHash == null) return false;
+        java.util.Date expiry = user.getDate("otp_expires_at");
+        if (storedHash == null || expiry == null || !expiry.after(new java.util.Date())) return false;
         if (!passwords.verify(otpCode, storedHash)) return false;
+        String id = user.getString("_id");
+        if (!users.resetPassword(id, storedHash, passwords.hash(newPassword))) return false;
+        sessions.revokeAllForUser(id);
         rateLimiter.reset(rateKey);
-        users.clearOtp(username);
-        users.updatePassword(username, passwords.hash(newPassword));
         return true;
     }
 }

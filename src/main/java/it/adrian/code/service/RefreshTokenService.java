@@ -1,113 +1,107 @@
 package it.adrian.code.service;
 
-import com.fasterxml.jackson.databind.JsonNode;
 import it.adrian.code.config.AphroditeProperties;
 import it.adrian.code.repository.RefreshTokenRepository;
 import it.adrian.code.repository.UserRepository;
 import it.adrian.code.web.exception.ApiException;
 import lombok.RequiredArgsConstructor;
-import lombok.extern.slf4j.Slf4j;
 import org.bson.Document;
 import org.springframework.stereotype.Service;
+import org.springframework.web.context.request.RequestContextHolder;
+import org.springframework.web.context.request.ServletRequestAttributes;
 
+import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 
-/**
- * Issues and rotates refresh tokens. On rotation the old token is revoked and
- * a new one is issued in the same {@code family_id}; if a revoked token is
- * presented again (token theft signal) the entire family is nuked, kicking
- * every device descended from that login.
- */
-@Slf4j
 @Service
 @RequiredArgsConstructor
 public class RefreshTokenService {
-
     private final RefreshTokenRepository tokens;
     private final UserRepository users;
     private final JwtService jwt;
     private final ChainKeyRatchetService chainRatchet;
     private final AphroditeProperties props;
 
-    /***
-     *
-     * @param username account username
-     * @param userId account id
-     * @param hashedPassword stored password hash (passed straight into the JWT payload)
-     * @param role account role
-     * @return fresh JWT + brand-new refresh token (new family).
-     */
+    public record Device(String id, String label, long created, long refreshed, long expires, boolean current) {}
+
+    // Keep only coarse platform labels, never a raw browser fingerprint or address.
+    static String device(String agent) {
+        if (agent == null) return "API";
+        String browser = agent.contains("Edg/") ? "Edge" :
+                agent.contains("Firefox/") || agent.contains("FxiOS/") ? "Firefox" :
+                agent.contains("Chrome/") || agent.contains("CriOS/") ? "Chrome" :
+                agent.contains("Safari/") ? "Safari" : "API";
+        String platform = agent.contains("Android") ? "Android" :
+                agent.contains("iPhone") || agent.contains("iPad") ? "iOS" :
+                agent.contains("Windows") ? "Windows" : agent.contains("Macintosh") ? "macOS" :
+                agent.contains("Linux") ? "Linux" : "";
+        return platform.isEmpty() ? browser : browser + " · " + platform;
+    }
+
     public AuthTokens issueNew(String username, String userId, String hashedPassword, String role) {
-        String familyId = UUID.randomUUID().toString();
-        String refresh = tokens.issue(userId, familyId, props.getJwt().getRefreshExpirationSeconds());
-        String access = jwt.issue(username, userId, hashedPassword, role);
+        String family = UUID.randomUUID().toString();
+        String agent = RequestContextHolder.getRequestAttributes() instanceof ServletRequestAttributes attributes
+                ? attributes.getRequest().getHeader("User-Agent") : null;
+        String refresh = tokens.issue(userId, family, props.getJwt().getRefreshExpirationSeconds(), device(agent));
+        // A login may have begun just before a password reset or account erasure.
+        // Confirm the version after insertion so a concurrent revoke-all wins.
+        if (users.findById(userId).filter(row -> hashedPassword.equals(row.getString("hash_password"))
+                && !row.getBoolean("banned", false) && !row.containsKey("deleting")).isEmpty()) {
+            tokens.revokeFamily(userId, family);
+            throw ApiException.unauthorized("account changed");
+        }
+        String access = jwt.issue(username, userId, hashedPassword, role, family);
         return new AuthTokens(access, refresh);
     }
 
-    /***
-     *
-     * @param presentedRefresh refresh token sent by the caller
-     * @return the next pair (new JWT + new rotated refresh) on success.
-     * @throws ApiException 401 when the refresh is unknown, expired or already
-     *                      revoked (in the latter case the whole family is
-     *                      revoked as well to handle token theft).
-     */
     public AuthTokens rotate(String presentedRefresh) {
         Document doc = tokens.findByToken(presentedRefresh)
                 .orElseThrow(() -> ApiException.unauthorized("invalid refresh token"));
-        boolean revoked = Boolean.TRUE.equals(doc.getBoolean("revoked"));
-        String familyId = doc.getString("family_id");
-        if (revoked) {
-            log.warn("REUSE detected on revoked refresh token (family={}) — revoking whole family", familyId);
-            tokens.revokeFamily(familyId);
+        String family = doc.getString("family_id");
+        String owner = doc.getString("user_id");
+        if (Boolean.TRUE.equals(doc.getBoolean("revoked"))) {
+            revokeSession(owner, family);
             throw ApiException.unauthorized("refresh token replay detected");
         }
-        java.util.Date expires = doc.getDate("expires_at");
-        if (expires != null && expires.getTime() < System.currentTimeMillis()) {
-            tokens.revoke(presentedRefresh);
-            throw ApiException.unauthorized("refresh token expired");
-        }
-        String userId = doc.getString("user_id");
-        Document user = users.findById(userId)
+        Document user = users.findById(owner)
                 .orElseThrow(() -> ApiException.unauthorized("user no longer exists"));
-        if (Boolean.TRUE.equals(user.getBoolean("banned"))) {
-            tokens.revokeFamily(familyId);
-            throw ApiException.unauthorized("account banned");
+        if (Boolean.TRUE.equals(user.getBoolean("banned")) || user.containsKey("deleting")) {
+            revokeSession(owner, family);
+            throw ApiException.unauthorized("account unavailable");
         }
-        // Rotation: new token in the same family, old one revoked.
-        tokens.revoke(presentedRefresh);
-        String newRefresh = tokens.issue(userId, familyId, props.getJwt().getRefreshExpirationSeconds());
-        String role = user.getString("role") == null ? "user" : user.getString("role");
-        String newAccess = jwt.issue(user.getString("username"), userId,
-                user.getString("hash_password"), role);
-        return new AuthTokens(newAccess, newRefresh);
+        String next = tokens.rotate(presentedRefresh, props.getJwt().getRefreshExpirationSeconds())
+                .orElseThrow(() -> ApiException.unauthorized("refresh token expired or already used"));
+        return new AuthTokens(jwt.issue(user.getString("username"), owner,
+                user.getString("hash_password"), user.getString("role") == null ? "user" : user.getString("role"),
+                family), next);
     }
 
-    /***
-     *
-     * @param presentedRefresh refresh token to revoke (used on logout)
-     */
     public void revoke(String presentedRefresh) {
-        tokens.findByToken(presentedRefresh).ifPresent(d -> {
-            chainRatchet.invalidateByFamilyId(d.getString("family_id"));
-            tokens.revoke(presentedRefresh);
-        });
+        tokens.findByToken(presentedRefresh).ifPresent(row ->
+                revokeSession(row.getString("user_id"), row.getString("family_id")));
     }
 
-    /***
-     *
-     * @param refreshToken opaque refresh token
-     * @return rotation family id when known.
-     */
-    public Optional<String> familyIdForRefreshToken(String refreshToken) {
-        return tokens.familyIdFor(refreshToken);
+    public Optional<String> familyIdForRefreshToken(String refreshToken, String owner) {
+        return tokens.familyIdFor(refreshToken, owner);
     }
 
-    /***
-     *
-     * @param userId user whose all sessions should be terminated
-     */
+    public List<Device> sessions(String owner, String current) {
+        return tokens.sessions(owner).stream().map(row -> {
+            String id = row.getString("family_id");
+            long created = ((Number) row.get("issued_at")).longValue();
+            return new Device(id, row.getString("device") == null ? "API" : row.getString("device"),
+                    created, row.get("refreshed_at") instanceof Number time ? time.longValue() : created,
+                    row.getDate("expires_at").getTime() / 1000, id.equals(current));
+        }).toList();
+    }
+
+    public boolean revokeSession(String owner, String family) {
+        if (family == null || !tokens.revokeFamily(owner, family)) return false;
+        chainRatchet.invalidateByFamilyId(family);
+        return true;
+    }
+
     public void revokeAllForUser(String userId) {
         tokens.deleteAllForUser(userId);
         chainRatchet.invalidateAllForUser(userId);

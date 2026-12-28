@@ -23,7 +23,7 @@ public class WebPushController {
     @PostMapping("/subscribe")
     public Map<String, Boolean> subscribe(@AuthUser AuthenticatedUser caller, @RequestBody PushSubscription device,
                                           @RequestParam(defaultValue = "it") String lang) {
-        push.subscribe(caller.userId(), device, lang);
+        push.subscribe(caller.userId(), device, lang, caller.sessionId());
         return Map.of("ok", true);
     }
 

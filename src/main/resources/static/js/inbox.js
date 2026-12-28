@@ -8,6 +8,8 @@ window.inbox = (() => {
     const write = document.getElementById('newChat');
     const directory = window.AphroditePeople?.directory(document.getElementById('findContact'), search, contacts);
     let filter = 'all';
+    let folder = null;
+    const deadlines = new Map();
     let composing = false;
 
     function apply() {
@@ -15,7 +17,7 @@ window.inbox = (() => {
         let visible = 0;
         for (const item of contacts.values()) {
             const archived = item.dataset.archived === 'true';
-            const matches = composing || (filter === 'archived' ? archived : !archived && (
+            const matches = composing || (folder ? folder.has(item.dataset.userId) : filter === 'archived' ? archived : !archived && (
                 filter === 'all' || (filter === 'unread'
                     ? item.querySelector('.unread-badge')
                     : item.querySelector('.contact-status.online'))));
@@ -25,7 +27,10 @@ window.inbox = (() => {
         document.getElementById('noContacts').hidden = composing || visible > 0;
     }
 
-    function chooseFilter(value) {
+    function chooseFilter(value, members = null) {
+        folder = members;
+        list.querySelectorAll('[data-folder]').forEach(btn =>
+            btn.setAttribute('aria-pressed', btn.dataset.folder === value));
         filter = value;
         filters.forEach(btn => btn.setAttribute('aria-pressed', btn.dataset.filter === value));
         apply();
@@ -70,6 +75,16 @@ window.inbox = (() => {
     function preview(peer, row) {
         const item = contacts.get(peer);
         if (!item) return;
+        if (deadlines.has(peer)) clearTimeout(deadlines.get(peer));
+        deadlines.delete(peer);
+        if (row?.expires_at) {
+            const remaining = new Date(row.expires_at).getTime() - Date.now();
+            if (remaining <= 0) row = null;
+            else deadlines.set(peer, setTimeout(() => {
+                invalidate(peer, row._id);
+                window.DirectPanel?.schedule(peer);
+            }, remaining));
+        }
         const line = item.querySelector('.contact-preview');
         const text = row?.message || '';
         line.textContent = /^(?:https?:\/\/|\/media\/)\S+\.(webm|ogg|mp3|m4a|mp4|jpe?g|png|gif)(\?\S*)?$/i.test(text)
@@ -134,5 +149,5 @@ window.inbox = (() => {
     }, { once: true });
 
     const pickContact = () => window.AphroditePeople.pickContact(contacts);
-    return { select, history, time, preview, invalidate, apply, pickContact };
+    return { select, history, time, preview, invalidate, apply, pickContact, chooseFilter };
 })();

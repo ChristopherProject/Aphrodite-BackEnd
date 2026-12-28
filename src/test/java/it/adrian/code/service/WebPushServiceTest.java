@@ -11,6 +11,7 @@ import org.junit.jupiter.api.Test;
 import java.net.URI;
 import java.nio.charset.StandardCharsets;
 import java.util.Base64;
+import java.util.Map;
 
 import static it.adrian.code.service.PushTestFixture.ENDPOINT;
 import static org.junit.jupiter.api.Assertions.*;
@@ -32,9 +33,18 @@ class WebPushServiceTest {
         service = new WebPushService(db, state, json, "", "", "");
         assertEquals("", service.publicKey());
         service.message(new WebPushService.DirectMessage("recipient", "author"));
+        service.requestReceived(new WebPushService.ContactRequest("recipient", "sender"));
         verifyNoInteractions(state);
         assertThrows(IllegalStateException.class, () ->
                 new WebPushService(db, state, json, "mailto:admin@example.org", "", ""));
+    }
+
+    @Test
+    void contactRequestsRevealNoIdentityAndExistingDirectLinksKeepThePeer() {
+        assertEquals(Map.of("kind", "request", "lang", "it"),
+                WebPushService.payload(WebPushService.Kind.REQUEST, "private", "it"));
+        assertEquals(Map.of("kind", "message", "peer", "recipient", "lang", "en"),
+                WebPushService.payload(WebPushService.Kind.MESSAGE, "recipient", "en"));
     }
 
     @Test

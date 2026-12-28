@@ -306,6 +306,7 @@ window.DirectPanel = (() => {
         picker.value = '';
         const owner = destination;
         if (!owner || history !== owner || !file) return;
+        if (/\.(pdf|zip|txt|csv)$/i.test(file.name) && file.size > 8 * 1024 * 1024) return issue('documentSize');
         if (file.size > 49 * 1024 * 1024 || !file.size) return issue('fileSize');
         const body = new FormData();
         body.append('file', file);
@@ -346,27 +347,29 @@ window.DirectPanel = (() => {
         node.classList.add('matched');
         setTimeout(() => node.classList.remove('matched'), 2600);
     }
-    async function jump(row) {
+    async function jump(row, external = false) {
         const owner = history;
         if (!owner) return;
+        await owner.queue;
         // Fetch earlier pages sequentially so the message timeline has no gaps.
         while (!owner.entries.has(row._id) && owner === history && !owner.older.hidden &&
-                !panel.hidden && !owner.older.disabled && owner.cursor && owner.compare(row, owner.cursor) < 0) {
+                (external || !panel.hidden) && !owner.older.disabled && owner.cursor && owner.compare(row, owner.cursor) < 0) {
             const before = owner.cursor;
             await owner.loadOlder();
             if (owner.cursor === before) break;
         }
-        if (owner !== history || panel.hidden) return;
+        if (owner !== history || !external && panel.hidden) return;
         const item = owner.entries.get(row._id);
         if (item) highlight(item.node);
         else issue('gone');
     }
-    function hit(text, callback) {
+    function hit(text, callback, expiresAt) {
         const btn = document.createElement('button');
         btn.type = 'button';
         btn.textContent = text;
         btn.addEventListener('click', callback);
         results.append(btn);
+        if (expiresAt) setTimeout(() => btn.remove(), Math.max(0, new Date(expiresAt).getTime() - Date.now()));
     }
     async function find(extend) {
         const q = search.value.trim();
@@ -386,7 +389,7 @@ window.DirectPanel = (() => {
                 const page = await res.json();
                 if (request.signal.aborted) return;
                 for (const row of page.items) {
-                    hit(window.inbox.time(row.timestamp) + ' · ' + row.message, () => jump(row));
+                    hit(window.inbox.time(row.timestamp) + ' · ' + row.message, () => jump(row), row.expires_at);
                 }
                 cursor = page.hasMore ? { before: page.before, beforeId: page.beforeId } : null;
                 more.hidden = !cursor;
@@ -423,6 +426,7 @@ window.DirectPanel = (() => {
         setQuote(null);
         showTyping();
         attach.hidden = !history;
+        window.ChatTools?.select(peer, history);
         if (peer) {
             badge(peer);
             controls();
@@ -431,7 +435,7 @@ window.DirectPanel = (() => {
     }
 
     return {
-        select, edit, react, afterRender, stopTyping, setQuote, schedule, secretCount,
+        select, edit, react, afterRender, stopTyping, setQuote, schedule, secretCount, jump,
         replyId: () => quote?._id,
         muted: id => !!states.get(id)?.muted
     };

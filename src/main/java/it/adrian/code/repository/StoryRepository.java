@@ -3,7 +3,6 @@ package it.adrian.code.repository;
 import com.mongodb.client.MongoCollection;
 import com.mongodb.client.MongoDatabase;
 import com.mongodb.client.model.Filters;
-import com.mongodb.client.result.DeleteResult;
 import it.adrian.code.util.IdGenerator;
 import it.adrian.code.util.TimeUtil;
 import org.bson.Document;
@@ -22,9 +21,13 @@ import java.util.Optional;
 public class StoryRepository {
 
     private final MongoCollection<Document> stories;
+    private final MongoCollection<Document> users;
 
     public StoryRepository(MongoDatabase database) {
         this.stories = database.getCollection(CollectionNames.STORIES);
+        this.users = database.getCollection(CollectionNames.USERS);
+        stories.createIndex(new Document("created_at", -1));
+        stories.createIndex(new Document("user_id", 1).append("created_at", -1));
     }
 
     /***
@@ -68,11 +71,9 @@ public class StoryRepository {
      * @return true if the story was removed (author matched + existed).
      */
     public boolean deleteIfOwned(String storyId, String authorId) {
-        DeleteResult res = stories.deleteOne(Filters.and(
-                Filters.eq("_id", storyId),
-                Filters.eq("user_id", authorId)
-        ));
-        return res.getDeletedCount() > 0;
+        // Hide immediately. Keep the key until the storage deletion has succeeded.
+        return stories.updateOne(Filters.and(Filters.eq("_id", storyId), Filters.eq("user_id", authorId)),
+                new Document("$set", new Document("removed", true))).getMatchedCount() == 1;
     }
 
     /***
@@ -85,10 +86,39 @@ public class StoryRepository {
         long cutoff = TimeUtil.nowSeconds() - ttlSeconds;
         Bson filter = Filters.and(
                 Filters.eq("user_id", userId),
-                Filters.gt("created_at", cutoff)
+                Filters.ne("removed", true), Filters.gt("created_at", cutoff)
         );
         List<Document> out = new ArrayList<>();
         for (Document d : stories.find(filter)) out.add(d);
         return out;
+    }
+    /** One projected query for all mutually visible contacts, including the viewer. */
+    public List<Document> authors(String viewer) {
+        Document me = users.find(Filters.eq("_id", viewer))
+                .projection(new Document("friends", 1).append("enemies", 1)).first();
+        if (me == null) return List.of();
+        var contacts = new java.util.HashSet<>(me.getList("friends", String.class, List.of()));
+        contacts.removeAll(me.getList("enemies", String.class, List.of()));
+        return users.find(Filters.or(Filters.eq("_id", viewer), Filters.and(
+                Filters.in("_id", contacts), Filters.eq("friends", viewer), Filters.ne("enemies", viewer))))
+                .projection(new Document("username", 1).append("profile_pic", 1)).into(new ArrayList<>());
+    }
+
+    public List<Document> activeFor(java.util.Set<String> ids, long ttl) {
+        return stories.find(Filters.and(Filters.in("user_id", ids), Filters.ne("removed", true),
+                Filters.gt("created_at", TimeUtil.nowSeconds() - ttl)))
+                .sort(new Document("created_at", -1).append("_id", -1)).limit(200).into(new ArrayList<>());
+    }
+
+    public Document claimExpired(long ttl) {
+        long now = TimeUtil.nowSeconds();
+        Bson ready = Filters.or(Filters.exists("retry_after", false), Filters.lte("retry_after", now));
+        Bson expired = Filters.or(Filters.eq("removed", true), Filters.lte("created_at", now - ttl));
+        return stories.findOneAndUpdate(Filters.and(ready, expired),
+                new Document("$set", new Document("retry_after", now + 300)));
+    }
+
+    public void finishRemoval(String id) {
+        stories.deleteOne(Filters.eq("_id", id));
     }
 }

@@ -4,8 +4,8 @@
 <main class="auth-card">
     <svg class="icon auth-mark" aria-hidden="true"><use href="#i-shell"/></svg>
     <h1><spring:message code="ui.login.title"/></h1>
-    <form action="/web/login" method="post" data-ajax>
-        <div class="error" role="alert" data-error hidden></div>
+    <p id="loginStatus" role="status" hidden></p>
+    <form id="loginForm" action="/web/login" method="post">
         <label><spring:message code="ui.label.username"/>
             <input type="text" name="username" autocomplete="username" required autofocus>
         </label>
@@ -13,15 +13,52 @@
             <input type="password" name="password" autocomplete="current-password" required>
         </label>
         <button type="submit" class="primary"><spring:message code="ui.login.submit"/></button>
+        <button type="button" class="link" id="forgotPassword"><spring:message code="ui.account.forgot"/></button>
     </form>
-    <a class="auth-qr" href="/login/qr">
-        <svg class="icon" aria-hidden="true" viewBox="0 0 24 24">
-            <path d="M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3zM14 14v3h3v4m4-7h-3m3 4v3m-7 0h.1"/>
-        </svg>
-        <spring:message code="ui.login.qr"/>
-    </a>
-    <p class="muted"><spring:message code="ui.login.no_account"/> <a href="/register"><spring:message code="ui.register.submit"/></a></p>
+    <form id="login2faForm" action="/web/login/2fa" method="post" hidden>
+        <p class="muted"><spring:message code="ui.twofactor.code_sent"/></p>
+        <input type="hidden" name="challenge_id">
+        <%@ include file="layout/account-code.jspf" %>
+        <button type="submit" class="primary"><spring:message code="ui.login.submit"/></button>
+        <button type="button" class="link" data-back><spring:message code="ui.account.back"/></button>
+    </form>
+    <form id="recoveryForm" method="post" hidden>
+        <label><spring:message code="ui.label.username"/>
+            <input name="username" autocomplete="username" required>
+        </label>
+        <label><spring:message code="ui.register.channel"/>
+            <select name="channel">
+                <option value="email"><spring:message code="ui.channel.email"/></option>
+                <c:if test="${smsAvailable}"><option value="sms"><spring:message code="ui.channel.sms"/></option></c:if>
+            </select>
+        </label>
+        <label><spring:message code="ui.account.email"/>
+            <input type="email" name="email" autocomplete="email" required>
+        </label>
+        <button type="submit" class="primary"><spring:message code="ui.account.sendCode"/></button>
+        <button type="button" class="link" data-back><spring:message code="ui.account.back"/></button>
+    </form>
+    <form id="resetForm" method="post" hidden>
+        <p class="muted"><spring:message code="ui.account.recoveryHint"/></p>
+        <input type="hidden" name="username" autocomplete="username">
+        <%@ include file="layout/account-code.jspf" %>
+        <label><spring:message code="ui.account.newPassword"/>
+            <input type="password" name="new_password" minlength="8" maxlength="128" autocomplete="new-password" required>
+        </label>
+        <button type="submit" class="primary"><spring:message code="ui.account.reset"/></button>
+        <button type="button" class="link" data-back><spring:message code="ui.account.back"/></button>
+    </form>
+    <div id="loginOptions">
+        <a class="auth-qr" href="/login/qr">
+            <svg class="icon" aria-hidden="true" viewBox="0 0 24 24">
+                <path d="M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3zM14 14v3h3v4m4-7h-3m3 4v3m-7 0h.1"/>
+            </svg>
+            <spring:message code="ui.login.qr"/>
+        </a>
+        <p class="muted"><spring:message code="ui.login.no_account"/> <a href="/register"><spring:message code="ui.register.submit"/></a></p>
+    </div>
 </main>
-<script src="/js/auth.js"></script>
+<script src="/js/i18n.js"></script>
+<script src="/js/login.js"></script>
 </body>
 </html>

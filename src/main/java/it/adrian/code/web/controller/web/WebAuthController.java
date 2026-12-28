@@ -54,11 +54,13 @@ public class WebAuthController {
      */
     @GetMapping("/")
     public String home(HttpServletRequest request) {
-        return JwtAuthenticationFilter.extractToken(request) != null ? "redirect:/chat" : "redirect:/login";
+        return jwt.validateSerial(JwtAuthenticationFilter.extractToken(request)).isPresent()
+                ? "redirect:/chat" : "redirect:/login";
     }
 
     @GetMapping("/login")
-    public String loginView() {
+    public String loginView(org.springframework.ui.Model model) {
+        model.addAttribute("smsAvailable", twoFactor.smsAvailable());
         return "login";
     }
 
@@ -195,7 +197,7 @@ public class WebAuthController {
         try {
             String userId = jwt.validateSerial(JwtAuthenticationFilter.extractToken(request))
                     .orElseThrow(() -> ApiException.unauthorized("invalid session"));
-            String familyId = refreshTokens.familyIdForRefreshToken(refresh)
+            String familyId = refreshTokens.familyIdForRefreshToken(refresh, userId)
                     .orElseThrow(() -> ApiException.unauthorized("invalid refresh token"));
             body.put("ok", true);
             body.putAll(chainRatchet.bootstrapResponse(chainRatchet.rotateChain(userId, familyId)));
@@ -295,9 +297,13 @@ public class WebAuthController {
         if (!props.getChainRatchet().isEnabled()) return;
         if (accessToken == null || accessToken.isBlank() || refreshToken == null || refreshToken.isBlank()) return;
         jwt.extractSerial(accessToken).flatMap(userId ->
-                refreshTokens.familyIdForRefreshToken(refreshToken)
+                refreshTokens.familyIdForRefreshToken(refreshToken, userId)
                         .map(familyId -> chainRatchet.rotateChain(userId, familyId)))
                 .ifPresent(bootstrap -> target.putAll(chainRatchet.bootstrapResponse(bootstrap)));
+    }
+
+    void clearCookies(HttpServletResponse response) {
+        installTokens(response, "", "");
     }
 
     private void installTokens(HttpServletResponse response, String access, String refresh) {

@@ -80,6 +80,12 @@ public class WebSocialController {
         return social.contactRequests(caller.userId());
     }
 
+    @GetMapping("/web/friends/requests/count")
+    @ResponseBody
+    public Map<String, Integer> requestCount(@AuthUser AuthenticatedUser caller) {
+        return Map.of("count", social.contactRequestCount(caller.userId()));
+    }
+
     @PostMapping("/web/friends/requests/{userId}/dismiss")
     @ResponseBody
     public Map<String, Object> dismiss(@AuthUser AuthenticatedUser caller, @PathVariable String userId) {

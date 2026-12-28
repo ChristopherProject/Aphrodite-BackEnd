@@ -84,7 +84,28 @@
                 <button data-action="repost" title="${window.t('ui.action.repost')}">🔁</button>
             </div>
         `;
+        if (post.author_id !== window.APHRODITE.meId) {
+            card.querySelector('.post-actions').append(reportButton('post', post.post_id));
+        }
+        if (head.author_id && head.author_id !== window.APHRODITE.meId) {
+            const profile = document.createElement('a');
+            profile.className = 'link';
+            profile.href = '/profile/' + encodeURIComponent(head.author_id);
+            const strong = card.querySelector('.post-head strong');
+            strong.replaceWith(profile);
+            profile.append(strong);
+        }
         return card;
+    }
+
+    function reportButton(kind, id) {
+        const button = document.createElement('button');
+        button.type = 'button';
+        button.className = 'flag-content';
+        button.dataset.reportKind = kind;
+        button.dataset.reportId = id;
+        button.textContent = window.t('ui.action.report');
+        return button;
     }
 
     function renderComment(comment) {
@@ -97,6 +118,7 @@
         const body = document.createElement('p');
         body.textContent = comment.content;
         row.append(author, date, body);
+        if (comment.author_id !== window.APHRODITE.meId) row.append(reportButton('comment', comment.comment_id));
         return row;
     }
 

@@ -4,9 +4,20 @@ import assert from 'node:assert/strict';
 import { chromium } from 'playwright';
 import { makePair } from './test-pair.mjs';
 
-async function openRoom(user, path, name) {
+async function watchDirectory(user, path) {
     await user.page.goto(user.origin + '/' + path, { waitUntil: 'domcontentloaded' });
-    await user.page.locator('.room-open').filter({ hasText: name }).click();
+    await user.page.waitForFunction(() => window.sseOpens > 0);
+    await user.page.locator('#roomIndex .list-empty').waitFor();
+}
+
+async function leaveRoom(page) {
+    await page.locator('#roomMembers').click();
+    await page.locator('#roomLeave').click();
+    await page.locator('#leaveCancel').click();
+    await page.locator('#roomLeave').click();
+    await page.locator('#leaveConfirm').click();
+    await page.locator('#roomIndex .list-empty').waitFor({ timeout: 5000 });
+    assert.equal(await page.locator('#roomCall').isVisible(), false);
 }
 
 async function createRoom(owner, peer, path, name) {
@@ -16,6 +27,11 @@ async function createRoom(owner, peer, path, name) {
     await page.locator('#newGroupForm input[name=name]').fill(name);
     await page.locator('#newGroupForm button[type=submit]').click();
     await page.locator('#roomTitle').filter({ hasText: name }).waitFor();
+    await page.waitForFunction(() => window.sseOpens > 0);
+    await invite(page, peer, path);
+}
+
+async function invite(page, peer, path) {
     await page.locator('#roomMembers').click();
     await page.locator('#memberName').fill(peer.username);
     await page.locator('#memberFind').click();
@@ -23,6 +39,7 @@ async function createRoom(owner, peer, path, name) {
     const row = page.locator('.roster-row').filter({ hasText: peer.username });
     await row.waitFor();
     assert.equal(await row.getAttribute('data-writer'), path === 'groups' ? 'true' : 'false');
+    assert.equal(await page.locator('#roomLeave').isVisible(), false);
     await page.locator('#memberClose').click();
 }
 
@@ -39,12 +56,16 @@ try {
     const b = bob.page;
     await b.setViewportSize({ width: 390, height: 844 });
     assert.equal(await a.locator('#chatList .contact').count(), 0);
+    await b.evaluate(() => document.addEventListener('aphrodite-contact-requests', () => window.contactEvent = true));
     await a.locator('#newChat').click();
     await a.locator('#contactSearch').fill(bob.username);
     await a.locator('#findUserBtn').click();
     await a.locator('#findContact .person-result .person-row').filter({ hasText: bob.username }).locator('button').click();
     await a.locator('#activeName').filter({ hasText: bob.username }).waitFor();
-    await b.locator('#newChat').click();
+    await b.waitForFunction(() => window.contactEvent, null, { timeout: 5000 });
+    await b.locator('#requestShortcut').waitFor({ timeout: 5000 });
+    assert.equal(await b.locator('#contactRequestBadge').textContent(), '1');
+    await b.locator('#requestShortcut').click();
     await b.locator('.person-requests .person-row').filter({ hasText: alice.username }).locator('.primary').click();
     await b.locator('#activeName').filter({ hasText: alice.username }).waitFor();
     await Promise.all([a, b].map(page => page.waitForFunction(() => window.sseOpens > 0)));
@@ -56,15 +77,32 @@ try {
     await b.locator('#recipientDialog .recipient').filter({ hasText: alice.username }).click();
     await a.locator('#messages .bubble.other').filter({ hasText: 'first message' }).waitFor();
 
+    await watchDirectory(bob, 'groups');
     await createRoom(alice, bob, 'groups', 'Shared test group');
-    await openRoom(bob, 'groups', 'Shared test group');
+    await b.locator('.room-open').filter({ hasText: 'Shared test group' }).click({ timeout: 5000 });
+    await b.locator('#roomCall').waitFor();
+    await a.evaluate(() => document.addEventListener('aphrodite-room-changed', e => {
+        if (!e.detail.roster) window.postFrame = e.detail;
+    }));
     await post(b, 'member post');
-    await a.locator('#roomMessages .room-text').filter({ hasText: 'member post' }).waitFor();
+    await a.waitForFunction(() => !!window.postFrame, null, { timeout: 5000 });
+    await a.locator('#roomMessages .room-text').filter({ hasText: 'member post' }).waitFor({ timeout: 5000 });
+    const room = await b.locator('#roomCall').getAttribute('data-room-id');
+    const message = await b.locator('#roomMessages .bubble').first().getAttribute('data-message-id');
+    assert.deepEqual(await a.evaluate(() => Object.keys(window.postFrame).sort()), ['room_id', 'roster', 'type']);
     await b.locator('#roomBack').click();
     await b.locator('.room-open').waitFor();
+    await b.goto(bob.origin + '/groups?' + new URLSearchParams({ room, messageId: message }), { waitUntil: 'domcontentloaded' });
+    await b.locator('.room-match').filter({ hasText: 'member post' }).waitFor();
+    await b.locator('#roomLatest').click();
+    await leaveRoom(b);
+    await a.locator('#roomCount').filter({ hasText: '1' }).waitFor({ timeout: 5000 });
+    await watchDirectory(bob, 'channels');
     await createRoom(alice, bob, 'channels', 'Shared test channel');
+    await b.locator('.room-open').filter({ hasText: 'Shared test channel' }).click({ timeout: 5000 });
+    await b.locator('#roomReadonly').waitFor();
+    assert.equal(await b.locator('#roomCall').isVisible(), false);
     await post(a, 'owner announcement');
-    await openRoom(bob, 'channels', 'Shared test channel');
     await b.locator('#roomReadonly').waitFor();
     assert.equal(await b.locator('#roomComposer').isVisible(), false);
     await b.locator('#roomMessages .room-text').filter({ hasText: 'owner announcement' }).waitFor();
@@ -80,9 +118,33 @@ try {
     await member.locator('.remove-member').click();
     await member.waitFor({ state: 'detached' });
     await a.locator('#memberClose').click();
-    await b.goto(bob.origin + '/channels', { waitUntil: 'domcontentloaded' });
-    await b.locator('#roomIndex .list-empty').waitFor();
-    console.log('SOCIAL_OK mutual_contact forward group_chat channel_roles mobile members');
+    await b.locator('#roomIndex .list-empty').waitFor({ timeout: 5000 });
+    await invite(a, bob, 'channels');
+    await b.locator('.room-open').filter({ hasText: 'Shared test channel' }).click({ timeout: 5000 });
+    await leaveRoom(b);
+    await a.locator('#roomCount').filter({ hasText: '1' }).waitFor({ timeout: 5000 });
+    // The owner must actively choose a replacement. A former reader inherits posting
+    // rights and management controls without reloading the other replica.
+    await invite(a, bob, 'channels');
+    await b.locator('.room-open').filter({ hasText: 'Shared test channel' }).click({ timeout: 5000 });
+    await b.locator('#roomReadonly').waitFor();
+    await b.locator('#roomMembers').click();
+    await b.locator('#roomLeave').waitFor();
+    await a.locator('#roomMembers').click();
+    await a.locator('#roomTransfer').click();
+    assert.equal(await a.locator('#leaveConfirm').isDisabled(), true);
+    await a.locator('#roomSuccessor').selectOption({ label: bob.username });
+    await a.locator('#leaveCancel').click();
+    await a.locator('#roomTransfer').click();
+    assert.equal(await a.locator('#leaveConfirm').isDisabled(), true);
+    await a.locator('#roomSuccessor').selectOption({ label: bob.username });
+    await a.locator('#leaveConfirm').click();
+    await a.locator('#roomIndex .list-empty').waitFor({ timeout: 5000 });
+    await b.locator('#memberSearch').waitFor({ timeout: 5000 });
+    assert.equal(await b.locator('#roomLeave').isVisible(), false);
+    await b.locator('#memberClose').click();
+    await post(b, 'new owner announcement');
+    console.log('SOCIAL_OK contact_sse mutual_contact forward group_sse room_search channel_roles mobile leave ownership_transfer');
 } finally {
     await browser.close();
 }

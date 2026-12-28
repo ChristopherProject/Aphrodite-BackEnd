@@ -18,6 +18,7 @@ window.DirectHistory = class DirectHistory {
 
     close() {
         this.abort.abort();
+        clearTimeout(this.expiry);
         this.older.onclick = null;
         this.older.hidden = true;
         this.older.disabled = false;
@@ -158,6 +159,16 @@ window.DirectHistory = class DirectHistory {
     }
 
     apply(rows, replace = null, prepend = false) {
+        clearTimeout(this.expiry);
+        const now = Date.now();
+        const expires = row => row.expires_at ? new Date(row.expires_at).getTime() : Infinity;
+        rows = rows.filter(row => expires(row) > now);
+        let nextExpiry = Infinity;
+        for (const [id, entry] of this.entries) {
+            if (expires(entry.row) > now) continue;
+            entry.node.remove();
+            this.entries.delete(id);
+        }
         const box = this.container;
         const follow = !prepend && box.scrollHeight - box.clientHeight - box.scrollTop < 48;
         const anchor = prepend && box.firstElementChild;
@@ -188,10 +199,16 @@ window.DirectHistory = class DirectHistory {
         let next = null;
         for (let i = sorted.length - 1; i >= 0; i--) {
             const { node } = sorted[i];
+            nextExpiry = Math.min(nextExpiry, expires(sorted[i].row));
             if (node.parentNode !== box || node.nextSibling !== next) box.insertBefore(node, next);
             next = node;
         }
         this.onRender?.(sorted);
+        if (Number.isFinite(nextExpiry)) {
+            this.expiry = setTimeout(() => {
+                if (!this.abort.signal.aborted) this.apply([]);
+            }, Math.max(0, nextExpiry - Date.now()));
+        }
         if (anchor) box.scrollTop += anchor.getBoundingClientRect().top - offset;
         else if (follow) box.scrollTop = box.scrollHeight;
     }

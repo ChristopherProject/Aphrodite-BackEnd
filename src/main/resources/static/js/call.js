@@ -168,6 +168,8 @@
             case 'message-changed':
                 document.dispatchEvent(new CustomEvent('aphrodite-message-changed', { detail: msg }));
                 break;
+            case 'room-changed':
+            case 'contact-requests':
             case 'chat-state':
             case 'chat-typing':
                 document.dispatchEvent(new CustomEvent('aphrodite-' + msg.type, { detail: msg }));
@@ -289,7 +291,7 @@
     }
 
     async function startCall(peerId, mode, profile = null) {
-        if (active) return;
+        if (active || window.AphroditeRoomVideo?.active()) return;
         if (recordingNote()) return notify('recording');
         const call = begin(peerId, mode, null, null, profile);
         try {
@@ -308,7 +310,7 @@
 
     function onIncomingOffer(msg) {
         if (!msg.callId || !msg.from || msg.sdp?.type !== 'offer' || typeof msg.sdp.sdp !== 'string') return;
-        if (active || recordingNote()) {
+        if (active || window.AphroditeRoomVideo?.active() || recordingNote()) {
             if (active?.id !== msg.callId) post('/web/call/' + encodeURIComponent(msg.callId) + '/answer?accept=false').catch(() => {});
             return;
         }

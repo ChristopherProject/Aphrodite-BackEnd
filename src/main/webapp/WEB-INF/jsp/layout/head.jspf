@@ -21,5 +21,11 @@
     </c:if>
     <link rel="stylesheet" href="/css/social.css">
     <link rel="stylesheet" href="/css/calls.css">
+    <link rel="stylesheet" href="/css/community.css">
+    <c:if test="${videoRoom}">
+        <link rel="stylesheet" href="/css/room-video.css">
+        <script defer src="/js/room-video.js"></script>
+    </c:if>
+    <link rel="stylesheet" href="/css/account.css">
     <link rel="stylesheet" href="/css/appearance.css">
 </head>

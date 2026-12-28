@@ -21,7 +21,8 @@ class RedisChatRelayTest {
     private final ObjectMapper mapper = new ObjectMapper();
     private final ReactiveStringRedisTemplate redis = mock(ReactiveStringRedisTemplate.class);
     private final SseSignalingHub hub = mock(SseSignalingHub.class);
-    private final RedisChatRelay relay = new RedisChatRelay(redis, hub, mapper, CHANNEL);
+    private final RoomFanout rooms = mock(RoomFanout.class);
+    private final RedisChatRelay relay = new RedisChatRelay(redis, hub, mapper, rooms, CHANNEL);
 
     @AfterEach
     void close() {
@@ -71,7 +72,7 @@ class RedisChatRelayTest {
 
         // A separate node receives the published event and strips unrecognized fields on input.
         SseSignalingHub peer = mock(SseSignalingHub.class);
-        RedisChatRelay other = new RedisChatRelay(redis, peer, mapper, CHANNEL);
+        RedisChatRelay other = new RedisChatRelay(redis, peer, mapper, rooms, CHANNEL);
         try {
             other.start();
             verify(peer, timeout(3000)).pushToAll("alice", event("message-changed"));
@@ -80,6 +81,35 @@ class RedisChatRelayTest {
         } finally {
             other.stop();
         }
+    }
+
+    @Test
+    void roomChangesPublishOnceWithoutMemberListsAndRefreshOnlyRemoteNodes() throws Exception {
+        Sinks.Many<ChannelMessage<String, String>> inbound = Sinks.many().replay().limit(8);
+        doReturn(inbound.asFlux()).when(redis).listenToChannel(CHANNEL);
+        when(redis.convertAndSend(eq(CHANNEL), anyString())).thenReturn(Mono.just(1L));
+        relay.start();
+        relay.publishRoom(new RoomFanout.Change("room", false, null));
+        relay.publish("bob", event("contact-requests").put("username", "Alice"));
+        var body = ArgumentCaptor.forClass(String.class);
+        verify(redis, timeout(3000).times(2)).convertAndSend(eq(CHANNEL), body.capture());
+        var room = (ObjectNode) mapper.readTree(body.getAllValues().get(0));
+        var contacts = (ObjectNode) mapper.readTree(body.getAllValues().get(1));
+        assertEquals(4, room.size());
+        assertEquals("room", room.path("room_id").textValue());
+        assertEquals(3, contacts.size());
+        assertEquals("bob", contacts.path("target").textValue());
+        for (String local : body.getAllValues()) inbound.tryEmitNext(new ChannelMessage<>(CHANNEL, local));
+        room.put("source", "different").put("removed", "not-a-recipient").put("message", "untrusted");
+        inbound.tryEmitNext(new ChannelMessage<>(CHANNEL, room.toString()));
+        room.put("roster", true).put("removed", "former");
+        inbound.tryEmitNext(new ChannelMessage<>(CHANNEL, room.toString()));
+        contacts.put("source", "different").put("from", "alice");
+        inbound.tryEmitNext(new ChannelMessage<>(CHANNEL, contacts.toString()));
+        verify(hub, timeout(3000)).pushToAll("bob", mapper.createObjectNode().put("type", "contact-requests"));
+        verify(rooms).dispatch(new RoomFanout.Change("room", false, null));
+        verify(rooms).dispatch(new RoomFanout.Change("room", true, "former"));
+        verifyNoMoreInteractions(hub, rooms);
     }
 
     @Test

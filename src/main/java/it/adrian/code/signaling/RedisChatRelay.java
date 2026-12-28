@@ -27,7 +27,7 @@ import java.util.UUID;
 import java.util.concurrent.ArrayBlockingQueue;
 import java.util.concurrent.atomic.LongAdder;
 
-/** Best-effort cross-node invalidations for persisted direct messages. */
+/** Best-effort cross-node invalidations for persisted conversations and contact requests. */
 @Component
 @ConditionalOnProperty(name = "aphrodite.chat.redis.enabled", havingValue = "true")
 @Slf4j
@@ -52,17 +52,19 @@ public class RedisChatRelay implements MeterBinder {
     private final String nodeId = UUID.randomUUID().toString();
     private final ReactiveStringRedisTemplate redis;
     private final SseSignalingHub hub;
+    private final RoomFanout rooms;
     private final ObjectMapper mapper;
     private final String channel;
     private final Disposable.Composite subscriptions = Disposables.composite();
     private final Sinks.Many<String> outbound = Sinks.many().unicast()
             .onBackpressureBuffer(new ArrayBlockingQueue<>(256));
 
-    public RedisChatRelay(ReactiveStringRedisTemplate redis, SseSignalingHub hub, ObjectMapper mapper,
+    public RedisChatRelay(ReactiveStringRedisTemplate redis, SseSignalingHub hub, ObjectMapper mapper, RoomFanout rooms,
                           @Value("${aphrodite.chat.redis.channel:aphrodite:${aphrodite.mongo.database:aphrodite}:direct-chat}")
                           String channel) {
         this.redis = redis;
         this.hub = hub;
+        this.rooms = rooms;
         this.mapper = mapper;
         this.channel = channel;
     }
@@ -100,10 +102,20 @@ public class RedisChatRelay implements MeterBinder {
         subscriptions.dispose();
     }
 
-    public synchronized void publish(String userId, ObjectNode event) {
+    public void publish(String userId, ObjectNode event) {
         ObjectNode envelope = project(userId, event);
         if (envelope == null) return;
-        envelope.put("source", nodeId).put("target", userId);
+        enqueue(envelope.put("target", userId));
+    }
+
+    public void publishRoom(RoomFanout.Change change) {
+        ObjectNode envelope = change.frame();
+        if (change.roster() && change.removed() != null) envelope.put("removed", change.removed());
+        enqueue(envelope);
+    }
+
+    private synchronized void enqueue(ObjectNode envelope) {
+        envelope.put("source", nodeId);
         if (outbound.tryEmitNext(envelope.toString()).isFailure()) {
             dropped.increment();
             log.debug("Redis chat queue unavailable, dropping notification");
@@ -115,6 +127,14 @@ public class RedisChatRelay implements MeterBinder {
             JsonNode envelope = mapper.readTree(payload);
             String source = envelope.path("source").asText("");
             if (source.isBlank() || nodeId.equals(source)) return;
+            if ("room-changed".equals(envelope.path("type").textValue())) {
+                String roomId = envelope.path("room_id").textValue();
+                if (roomId == null || roomId.isBlank() || !envelope.path("roster").isBoolean()) return;
+                boolean roster = envelope.path("roster").booleanValue();
+                String removed = roster ? envelope.path("removed").textValue() : null;
+                rooms.dispatch(new RoomFanout.Change(roomId, roster, removed));
+                return;
+            }
             String target = envelope.path("target").textValue();
             ObjectNode event = project(target, envelope);
             if (event != null) hub.pushToAll(target, event);
@@ -125,7 +145,9 @@ public class RedisChatRelay implements MeterBinder {
 
     // Rebuild on both boundaries so previews, bodies and unrelated signal types cannot cross.
     private ObjectNode project(String target, JsonNode event) {
+        if (target == null || target.isBlank()) return null;
         String type = event.path("type").textValue();
+        if ("contact-requests".equals(type)) return mapper.createObjectNode().put("type", type);
         String from = event.path("from").textValue();
         String to = event.path("to").textValue();
         if (from == null || from.isBlank() || to == null || to.isBlank()

@@ -22,20 +22,22 @@ self.addEventListener('fetch', event => {
     }
 });
 const labels = {
-    it: ['Nuovo messaggio', 'Chiamata in arrivo'],
-    en: ['New message', 'Incoming call'],
-    ru: ['Новое сообщение', 'Входящий звонок']
+    it: ['Nuovo messaggio', 'Chiamata in arrivo', 'Nuova richiesta di contatto'],
+    en: ['New message', 'Incoming call', 'New contact request'],
+    ru: ['Новое сообщение', 'Входящий звонок', 'Новый запрос на добавление']
 };
 self.addEventListener('push', event => {
     event.waitUntil((async () => {
         let data;
         try { data = event.data.json(); } catch { data = {}; }
         const call = data?.kind === 'call';
+        const request = data?.kind === 'request';
         const peer = String(data?.peer || '');
         const lang = Object.hasOwn(labels, data?.lang) ? data.lang : 'it';
-        const target = call ? '/chat#calls' : '/chat?peer=' + encodeURIComponent(peer);
+        const target = call ? '/chat#calls' : request ? '/chat#requests' : '/chat?peer=' + encodeURIComponent(peer);
         await self.registration.showNotification('Aphrodite', {
-            body: labels[lang][call ? 1 : 0], icon, tag: call ? 'call' : 'message-' + peer,
+            body: labels[lang][call ? 1 : request ? 2 : 0], icon,
+            tag: call ? 'call' : request ? 'requests' : 'message-' + peer,
             data: { target, call }, renotify: call
         });
     })());
@@ -50,7 +52,8 @@ self.addEventListener('notificationclick', event => {
         const chat = windows.find(client => new URL(client.url).pathname === '/chat');
         if (chat) {
             await chat.focus();
-            chat.postMessage({ type: call ? 'open-calls' : 'open-peer', peer: path.searchParams.get('peer') });
+            if (path.hash === '#requests') chat.postMessage({ type: 'open-requests' });
+            else chat.postMessage({ type: call ? 'open-calls' : 'open-peer', peer: path.searchParams.get('peer') });
         } else {
             await self.clients.openWindow(path.href);
         }

@@ -6,12 +6,22 @@
     const me = window.APHRODITE.meId;
     const createDialog = get('newGroupDialog');
     const createForm = get('newGroupForm');
+    const channel = createForm.dataset.isChannel === 'true';
     const index = get('roomIndex');
+    const list = index.querySelector('.contact-list');
+    const buttons = new Map(Array.from(list.querySelectorAll('.room-open'), btn => [btn.dataset.groupId, btn]));
     const pane = get('roomPane');
     const composer = get('roomComposer');
     const input = get('roomMessage');
     const messages = get('roomMessages');
     const older = get('roomOlder');
+    const latest = get('roomLatest');
+    const roomCall = get('roomCall');
+    const leave = get('roomLeave');
+    const transfer = get('roomTransfer');
+    const successor = get('roomSuccessor');
+    const confirmLeave = get('leaveConfirm');
+    const leavePanel = get('leavePanel');
     const retry = get('roomRetry');
     const status = get('roomStatus');
     const members = get('memberDialog');
@@ -22,7 +32,7 @@
     const pending = new Set();
     const dateFormat = new Intl.DateTimeFormat(document.documentElement.lang.replace('_', '-') || 'it',
         { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
-    let active;
+    let active, connected = false, directoryTimer, syncing = false, syncAgain = false;
 
     get('newGroupBtn').addEventListener('click', () => createDialog.showModal());
     get('newGroupCancel').addEventListener('click', () => createDialog.close());
@@ -52,28 +62,34 @@
         if (status.dataset.key) status.textContent = t(status.dataset.key);
     }, { once: true });
 
-    function closeRoom() {
+    function closeRoom(forget = false) {
         if (!active) return;
         clearTimeout(active.timer);
+        clearTimeout(active.live);
         active.controller.abort();
-        if (input.value) drafts.set(active.id, input.value);
+        if (!forget && input.value) drafts.set(active.id, input.value);
         else drafts.delete(active.id);
         active.opener.setAttribute('aria-pressed', 'false');
+        roomCall.hidden = true;
+        delete roomCall.dataset.roomId;
         active = null;
         members.close();
         pane.hidden = true;
         messages.replaceChildren();
+        input.value = '';
+        get('roomTitle').textContent = get('roomDescription').textContent = '';
     }
 
-    function openRoom(opener) {
+    function openRoom(opener, focusId) {
         closeRoom();
         const id = opener.dataset.groupId;
         active = {
-            id, opener, base: '/web/groups/' + encodeURIComponent(id),
+            id, opener, focusId, base: '/web/groups/' + encodeURIComponent(id),
             owner: me === opener.dataset.roomOwner,
             controller: new AbortController(), rows: [], head: [], members: []
         };
         opener.setAttribute('aria-pressed', 'true');
+        opener.querySelector('.room-dot').hidden = true;
         get('roomTitle').textContent = opener.querySelector('.contact-name').textContent;
         get('roomDescription').textContent = opener.dataset.description;
         get('roomCount').textContent = '';
@@ -81,9 +97,72 @@
         input.value = drafts.get(id) || '';
         composer.querySelector('button').disabled = pending.has(id);
         pane.hidden = false;
-        older.hidden = composer.hidden = get('roomReadonly').hidden = true;
+        latest.classList.remove('room-unread');
+        latest.hidden = older.hidden = composer.hidden = get('roomReadonly').hidden = true;
         notice('ui.feed.loading');
         load(active);
+    }
+
+    function removeFromList(id) {
+        if (active?.id === id) closeRoom(true);
+        drafts.delete(id);
+        buttons.get(id)?.closest('li').remove();
+        buttons.delete(id);
+        index.querySelector('.list-empty').hidden = buttons.size > 0;
+    }
+
+    function updateDirectory(rows) {
+        const remaining = new Set(buttons.keys());
+        for (const row of rows) {
+            const id = row.group_id;
+            remaining.delete(id);
+            let opener = buttons.get(id);
+            if (!opener) {
+                const item = get('roomTemplate').content.firstElementChild.cloneNode(true);
+                opener = item.querySelector('.room-open');
+                opener.dataset.groupId = id;
+                buttons.set(id, opener);
+                list.prepend(item);
+            }
+            opener.dataset.description = row.description || '';
+            opener.dataset.roomOwner = row.owner_id;
+            opener.querySelector('.contact-name').textContent = row.name;
+            opener.querySelector('.room-count').textContent = row.member_count;
+            if (active?.id === id) {
+                const owner = row.owner_id === me;
+                if (active.owner !== owner) {
+                    active.owner = owner;
+                    if (members.open && !active.saving) {
+                        leavePanel.hidden = true;
+                        showMembers(active);
+                    }
+                }
+                get('roomTitle').textContent = row.name;
+                get('roomDescription').textContent = row.description || '';
+                get('roomCount').textContent = opener.querySelector('.contact-sub').textContent;
+            }
+        }
+        for (const id of remaining) removeFromList(id);
+        index.querySelector('.list-empty').hidden = buttons.size > 0;
+    }
+
+    function scheduleDirectory(delay = 100) {
+        clearTimeout(directoryTimer);
+        if (syncing) syncAgain = true;
+        else if (!document.hidden) directoryTimer = setTimeout(syncDirectory, delay);
+    }
+
+    async function syncDirectory() {
+        syncing = true;
+        try {
+            const rows = await request('/web/groups?channel=' + channel);
+            if (!syncAgain) updateDirectory(rows);
+        } catch { /* Leave the last successful index intact until reconciliation. */ }
+        finally {
+            syncing = false;
+            scheduleDirectory(syncAgain ? 100 : 60000 + Math.random() * 5000);
+            syncAgain = false;
+        }
     }
 
     index.addEventListener('click', e => {
@@ -99,6 +178,10 @@
         room.opener.querySelector('.room-count').textContent = page.memberCount;
         get('roomCount').textContent = room.opener.querySelector('.contact-sub').textContent;
         get('roomMembers').disabled = false;
+        if (!channel && roomCall.dataset.roomId !== room.id) {
+            roomCall.dataset.roomId = room.id;
+            roomCall.hidden = false;
+        }
         composer.hidden = !page.canWrite;
         get('roomReadonly').hidden = page.canWrite;
     }
@@ -111,6 +194,14 @@
         node.append(element('span', 'room-text', row.message));
         const date = new Date((row.timestamp || '').replace(' ', 'T') + 'Z');
         node.append(element('time', 'meta', Number.isNaN(date.getTime()) ? row.timestamp : dateFormat.format(date)));
+        if (!mine) {
+            const report = element('button', 'flag-content', t('ui.action.report'));
+            report.type = 'button';
+            report.dataset.reportKind = 'room';
+            report.dataset.reportId = row._id;
+            report.dataset.reportContext = active.id;
+            node.append(report);
+        }
         return node;
     }
 
@@ -142,24 +233,25 @@
         notice(room.rows.length ? null : 'ui.rooms.empty');
     }
 
-    // One projection-only poll for the visible conversation. Sending during
-    // an older-page request schedules a head refresh after that request.
+    // SSE drives normal updates. The revision-only read catches dropped frames after a bus outage.
     async function load(room, mode = 'head') {
-        if (!room || room !== active || room.revoked) return;
+        if (!room || room !== active) return;
         if (room.loading) {
             if (mode === 'head') room.refresh = true;
             return;
         }
         room.loading = true;
         clearTimeout(room.timer);
-        older.disabled = true;
+        older.disabled = latest.disabled = true;
         try {
             const options = { signal: room.controller.signal };
             const path = room.base + '/history';
-            if (mode === 'check' && room.initialized) {
+            if (mode !== 'older' && room.initialized && (mode === 'check' || room.focusId)) {
                 const state = await request(path + '?revisions=true', options);
                 if (room !== active) return;
                 updateAccess(room, state);
+                // Keep search results anchored until the reader returns to the live end.
+                if (room.focusId) return;
                 if (state.items.length === room.head.length && state.items.every((item, i) =>
                     room.head[i]._id === item._id && room.head[i].revision === item.revision)) {
                     if (!retry.hidden) notice(room.rows.length ? null : 'ui.rooms.empty');
@@ -167,46 +259,101 @@
                 }
             }
             const cursor = mode === 'older' && room.rows[0]?.row;
-            const query = cursor ? '?' + new URLSearchParams({ before: cursor.timestamp, beforeId: cursor._id }) : '';
+            const query = cursor ? '?' + new URLSearchParams({ before: cursor.timestamp, beforeId: cursor._id })
+                : room.focusId ? '?' + new URLSearchParams({ messageId: room.focusId }) : '';
             const page = await request(path + query, options);
             if (room !== active) return;
             updateAccess(room, page);
             render(room, page, !!cursor);
+            if (room.focusId && !cursor) {
+                latest.hidden = false;
+                const hit = room.rows.find(({ row }) => row._id === room.focusId);
+                if (hit) {
+                    hit.node.classList.add('room-match');
+                    hit.node.scrollIntoView({ block: 'center' });
+                } else notice('ui.rooms.missing');
+            }
+            if (room.follow && !cursor) {
+                messages.scrollTop = messages.scrollHeight;
+                room.follow = false;
+            }
         } catch (error) {
             if (room !== active) return;
             if ([403, 404].includes(error.status)) {
-                room.revoked = true;
-                room.controller.abort();
-                room.rows = room.head = room.members = [];
-                messages.replaceChildren();
-                get('roomDescription').textContent = get('roomCount').textContent = '';
-                members.close();
-                composer.hidden = older.hidden = get('roomReadonly').hidden = true;
-                get('roomMembers').disabled = true;
-                notice('ui.rooms.unavailable');
+                removeFromList(room.id);
+                scheduleDirectory();
             } else notice('ui.error.generic', true);
         } finally {
             room.loading = false;
-            if (room === active && !room.revoked) {
-                older.disabled = false;
+            if (room === active) {
+                older.disabled = latest.disabled = false;
                 if (room.refresh) {
                     room.refresh = false;
                     load(room);
                 } else if (!document.hidden) {
-                    room.timer = setTimeout(() => load(room, 'check'), 6000 + Math.random() * 1500);
+                    const delay = connected ? 25000 : 6000;
+                    room.timer = setTimeout(() => load(room, 'check'), delay + Math.random() * 1500);
                 }
             }
         }
     }
 
-    document.addEventListener('visibilitychange', () => {
+    function liveEnd(room) {
+        if (room.focusId) {
+            room.focusId = null;
+            room.rows = [];
+            room.initialized = false;
+            latest.hidden = true;
+        }
+        room.follow = true;
+        load(room);
+    }
+
+    document.addEventListener('aphrodite-room-changed', ({ detail }) => {
+        if (!detail?.room_id) return;
+        if (detail.roster) scheduleDirectory();
+        const room = active;
+        if (!room || room.id !== detail.room_id) {
+            const opener = buttons.get(detail.room_id);
+            if (opener && !detail.roster) {
+                opener.querySelector('.room-dot').hidden = false;
+                list.prepend(opener.closest('li'));
+            }
+            return;
+        }
+        if (room.focusId && !detail.roster) latest.classList.add('room-unread');
+        if (detail.roster && members.open && !room.saving) showMembers(room, true);
+        if (room.live || (!detail.roster && document.hidden)) return;
+        // Coalesce bursts without postponing delivery during an active conversation.
+        room.live = setTimeout(() => {
+            room.live = null;
+            load(room);
+        }, 90);
+    });
+
+    function reconcile() {
+        scheduleDirectory();
         if (!active) return;
         if (document.hidden) clearTimeout(active.timer);
-        else load(active);
+        else {
+            load(active, 'check');
+            if (members.open && !active.saving) showMembers(active, true);
+        }
+    }
+
+    document.addEventListener('visibilitychange', reconcile);
+    document.addEventListener('aphrodite-connected', () => {
+        connected = true;
+        reconcile();
     });
-    document.addEventListener('aphrodite-connected', () => load(active, 'check'));
+    document.addEventListener('aphrodite-disconnected', () => {
+        connected = false;
+        reconcile();
+    });
     older.addEventListener('click', () => load(active, 'older'));
+    latest.addEventListener('click', () => liveEnd(active));
     retry.addEventListener('click', () => load(active));
+    scheduleDirectory(60000);
 
     composer.addEventListener('submit', async e => {
         e.preventDefault();
@@ -223,7 +370,7 @@
             if (drafts.get(room.id) === draft) drafts.delete(room.id);
             if (room.id === active?.id) {
                 if (input.value === draft) input.value = '';
-                load(active);
+                liveEnd(active);
                 input.focus();
             }
         } catch {
@@ -244,7 +391,7 @@
 
     async function changeMember(action, id, add) {
         const room = active;
-        if (!room?.owner || room.saving || room.revoked) return;
+        if (!room?.owner || room.saving) return;
         room.saving = true;
         memberStatus.textContent = '';
         const controls = members.querySelectorAll('button:not(#memberClose)');
@@ -264,19 +411,26 @@
             room.saving = false;
             controls.forEach(btn => btn.disabled = false);
             get('memberFind').disabled = !memberName.value.trim();
+            if (room === active && members.open) updateLeave(room);
         }
     }
 
-    async function showMembers(room) {
+    async function showMembers(room, refresh = false) {
         const version = room.memberVersion = (room.memberVersion || 0) + 1;
-        roster.replaceChildren();
-        memberStatus.textContent = '';
-        get('memberSearch').hidden = true;
+        if (!refresh) {
+            roster.replaceChildren();
+            memberStatus.textContent = '';
+            get('memberSearch').hidden = leave.hidden = transfer.hidden = get('roomNeedMember').hidden = true;
+        }
         try {
             const people = await request(room.base + '/members', { signal: room.controller.signal });
             if (room !== active || version !== room.memberVersion || !members.open) return;
+            // The roster can arrive before the directory event promoting this member.
+            const owner = people.some(person => person.userId === me && person.owner);
+            if (room.owner !== owner) leavePanel.hidden = true;
+            room.owner = owner;
             room.members = people;
-            get('memberSearch').hidden = !room.owner;
+            updateLeave(room);
             const rows = people.map(person => {
                 const row = element('li', 'roster-row');
                 row.dataset.writer = String(person.writer);
@@ -300,7 +454,79 @@
         }
     }
 
+    function eligible(person) {
+        return person.userId !== me && !person.owner && person.username;
+    }
+
+    function updateLeave(room) {
+        const choices = room.owner ? room.members.filter(eligible) : [];
+        if (room.owner && !choices.length) leavePanel.hidden = true;
+        leave.hidden = room.owner || !leavePanel.hidden;
+        transfer.hidden = !room.owner || !leavePanel.hidden;
+        transfer.disabled = !choices.length || !!room.saving;
+        get('roomNeedMember').hidden = !room.owner || !!choices.length;
+        get('memberSearch').hidden = !room.owner || !leavePanel.hidden;
+        roster.hidden = !leavePanel.hidden;
+        get('transferPanel').hidden = get('transferLabel').hidden = !room.owner;
+        get('leaveLabel').hidden = room.owner;
+        if (room.owner && !leavePanel.hidden) {
+            const previous = successor.value;
+            const empty = element('option', '', t('ui.rooms.chooseMember'));
+            empty.value = '';
+            successor.replaceChildren(empty, ...choices.map(person => {
+                const option = element('option', '', person.username);
+                option.value = person.userId;
+                return option;
+            }));
+            successor.value = choices.some(person => person.userId === previous) ? previous : '';
+        } else successor.replaceChildren();
+        confirmLeave.disabled = !!room.saving || (room.owner && !successor.value);
+    }
+
+    function beginLeave() {
+        if (!active || active.saving) return;
+        memberStatus.textContent = '';
+        successor.value = '';
+        leavePanel.hidden = false;
+        updateLeave(active);
+        (active.owner ? successor : get('leaveCancel')).focus();
+    }
+    leave.addEventListener('click', beginLeave);
+    transfer.addEventListener('click', beginLeave);
+    successor.addEventListener('change', () => {
+        confirmLeave.disabled = !successor.value || !!active?.saving;
+    });
+    get('leaveCancel').addEventListener('click', () => {
+        leavePanel.hidden = true;
+        updateLeave(active);
+        (active.owner ? transfer : leave).focus();
+    });
+    confirmLeave.addEventListener('click', async () => {
+        const room = active;
+        if (!room || room.saving || leavePanel.hidden) return;
+        const next = successor.value;
+        if (room.owner && !room.members.some(person => eligible(person) && person.userId === next)) return;
+        const query = room.owner ? '?successor=' + encodeURIComponent(next) : '';
+        room.saving = true;
+        confirmLeave.disabled = successor.disabled = get('leaveCancel').disabled = true;
+        try {
+            await request(room.base + '/membership' + query, { method: 'DELETE' });
+            removeFromList(room.id);
+            scheduleDirectory();
+        } catch {
+            if (room === active && members.open) {
+                memberStatus.textContent = t('ui.error.generic');
+                await showMembers(room, true);
+            }
+            scheduleDirectory();
+        } finally {
+            room.saving = false;
+            successor.disabled = get('leaveCancel').disabled = false;
+            if (room === active && members.open) updateLeave(room);
+        }
+    });
     get('roomMembers').addEventListener('click', () => {
+        leavePanel.hidden = leave.hidden = true;
         members.showModal();
         showMembers(active);
     });
@@ -311,10 +537,11 @@
     });
     get('memberClose').addEventListener('click', () => members.close());
 
-    const roomId = new URLSearchParams(location.search).get('room');
+    const params = new URLSearchParams(location.search);
+    const roomId = params.get('room');
     if (roomId) {
-        const opener = Array.from(index.querySelectorAll('.room-open')).find(btn => btn.dataset.groupId === roomId);
-        if (opener) openRoom(opener);
+        const opener = buttons.get(roomId);
+        if (opener) openRoom(opener, params.get('messageId'));
         history.replaceState(history.state, '', location.pathname);
     }
 })();

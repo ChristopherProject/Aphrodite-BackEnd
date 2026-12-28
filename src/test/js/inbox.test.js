@@ -113,3 +113,14 @@ test('UTC history uses local midnight and moves the day label when a row is dele
     inbox.history('alice', []);
     assert.equal(alice['.contact-preview'].textContent, '');
 });
+
+test('a folder scopes contacts and regular filters exit that view', () => {
+    const { inbox, filters, contacts: [alice, bob] } = client();
+    inbox.chooseFilter('personal', new Set(['alice']));
+    assert.equal(alice.hidden, false);
+    assert.equal(bob.hidden, true);
+    filters[0].dispatchEvent(new Event('click'));
+    assert.equal(bob.hidden, false);
+    inbox.preview('bob', { _id: 'id', expires_at: new Date(0).toISOString(), message: 'old' });
+    assert.equal(bob['.contact-preview'].textContent, '');
+});

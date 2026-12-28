@@ -220,7 +220,7 @@ public class AuthController {
         Map<String, Object> response = tokenResponse(tokens);
         if (!props.getChainRatchet().isEnabled()) return response;
         jwt.extractSerial(tokens.authToken()).flatMap(userId ->
-                refreshTokens.familyIdForRefreshToken(tokens.refreshToken())
+                refreshTokens.familyIdForRefreshToken(tokens.refreshToken(), userId)
                         .map(familyId -> chainRatchet.rotateChain(userId, familyId)))
                 .ifPresent(bootstrap -> response.putAll(chainRatchet.bootstrapResponse(bootstrap)));
         return response;
@@ -233,7 +233,7 @@ public class AuthController {
         Object refresh = loginResult.get("refreshToken");
         if (!(token instanceof String authToken) || !(refresh instanceof String refreshToken)) return;
         jwt.extractSerial(authToken).flatMap(userId ->
-                refreshTokens.familyIdForRefreshToken(refreshToken)
+                refreshTokens.familyIdForRefreshToken(refreshToken, userId)
                         .map(familyId -> chainRatchet.rotateChain(userId, familyId)))
                 .ifPresent(bootstrap -> loginResult.putAll(chainRatchet.bootstrapResponse(bootstrap)));
     }
@@ -242,7 +242,7 @@ public class AuthController {
         if (body == null) throw ApiException.badRequest("refreshToken or chainKeyId required");
         String refresh = body.get("refreshToken");
         if (refresh != null && !refresh.isBlank()) {
-            return refreshTokens.familyIdForRefreshToken(refresh)
+            return refreshTokens.familyIdForRefreshToken(refresh, userId)
                     .orElseThrow(() -> ApiException.unauthorized("invalid refresh token"));
         }
         String chainKeyId = body.get("chainKeyId");

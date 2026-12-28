@@ -64,15 +64,29 @@ public class StorageService {
                             .build(),
                     RequestBody.fromInputStream(new ByteArrayInputStream(bytes), bytes.length)
             );
-            String base = props.getR2().getPublicDomain();
-            if (base == null || base.isBlank()) {
-                base = "https://" + props.getR2().getAccountId() + ".r2.cloudflarestorage.com/"
-                        + props.getR2().getBucketName();
-            }
-            return base.endsWith("/") ? base + key : base + "/" + key;
+            return baseUrl() + key;
         } catch (Exception e) {
             log.error("R2 upload failed", e);
             throw ApiException.internal("media upload failed");
         }
+    }
+    private String baseUrl() {
+        String base = props.getR2().getPublicDomain();
+        if (base == null || base.isBlank()) {
+            base = "https://" + props.getR2().getAccountId() + ".r2.cloudflarestorage.com/"
+                    + props.getR2().getBucketName();
+        }
+        return base.endsWith("/") ? base : base + "/";
+    }
+
+    /** Delete only an object produced by this uploader for this story's owner. */
+    public boolean deleteOwned(String userId, String url) {
+        String prefix = "story/" + userId + "/";
+        String value = baseUrl() + prefix;
+        if (url == null || !url.startsWith(value)) return false;
+        String suffix = url.substring(value.length());
+        if (!suffix.matches("[0-9a-f-]{36}\\.(jpg|png|mp4)")) return false;
+        s3.deleteObject(r -> r.bucket(props.getR2().getBucketName()).key(prefix + suffix));
+        return true;
     }
 }
