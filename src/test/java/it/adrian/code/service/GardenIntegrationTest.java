@@ -300,6 +300,37 @@ class GardenIntegrationTest {
         assertNull(garden.overview("c").tonight());
     }
 
+    @Test void rearmingTonightRefreshesTheSameOpportunityExactlyOnce() {
+        var zone = java.time.Instant.ofEpochMilli(now).atZone(java.time.ZoneOffset.UTC).getHour() < 12 ?
+                "UTC" : "Pacific/Honolulu";
+        var watch = new GardenService.Tonight(true,"gaming","",false,zone);
+        String id = create(3,1);
+        var inbox = db.getCollection("activity");
+        var target = and(eq("owner","c"),eq("room",id),eq("kind",GardenWatches.KIND));
+        garden.tonight("c",watch);
+        garden.opportunities();
+        var original = inbox.find(target).first();
+        assertNotNull(original);
+        inbox.updateOne(target,combine(set("seen",true),set("time",new Date(now-1_000))));
+        garden.tonight("c",watch);
+        var watches = db.getCollection(GardenWatches.COLLECTION);
+        var pending = watches.find(eq("owner","c")).first();
+        assertNotNull(pending);
+        garden.opportunities();
+        var renewed = inbox.find(target).first();
+        assertNotNull(renewed);
+        assertNotEquals(original.getString("eventId"),renewed.getString("eventId"));
+        assertFalse(renewed.getBoolean("seen"));
+        // Simulate a restart after writing the alert but before clearing the watch.
+        watches.insertOne(pending);
+        inbox.updateOne(target,set("seen",true));
+        renewed.put("seen",true);
+        garden.opportunities();
+        assertEquals(1,inbox.countDocuments(target));
+        assertEquals(renewed,inbox.find(target).first());
+        assertNull(garden.overview("c").tonight());
+    }
+
     @Test void waitlistIsPrivateChecksSoloAndOnlyConsumesAnAvailableSeatAfterBooking() throws Exception {
         String id = garden.create("a",new GardenService.Plan("Game","Task","gaming",
                 now+300_000,30,3,true,1,"UTC","online",1));
@@ -340,12 +371,12 @@ class GardenIntegrationTest {
         garden.join("b",id);
         garden.waitlist("c",id,true,false);
         garden.leave("b",id);
-        assertThrows(IllegalStateException.class, () -> watches.dispatch(now,(room,user) -> {
+        assertThrows(IllegalStateException.class, () -> watches.dispatch(now,(room,user,armedAt) -> {
             throw new IllegalStateException("interrupted");
         }));
-        watches.dispatch(now+500,(room,user) -> fail("overlapping lease"));
+        watches.dispatch(now+500,(room,user,armedAt) -> fail("overlapping lease"));
         var received = new ArrayList<String>();
-        watches.dispatch(now+61_000,(room,user) -> received.add(user));
+        watches.dispatch(now+61_000,(room,user,armedAt) -> received.add(user));
         assertEquals(List.of("c"),received);
         for (int i=0; i<2; i++) {
             garden.join("b",id);

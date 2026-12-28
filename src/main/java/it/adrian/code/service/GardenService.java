@@ -240,7 +240,7 @@ public class GardenService {
 
     @Scheduled(fixedDelay = 15000)
     public void opportunities() {
-        watches.dispatch(System.currentTimeMillis(),(room,me) -> alert(room,me,GardenWatches.KIND));
+        watches.dispatch(System.currentTimeMillis(),(room,me,armedAt) -> alert(room,me,GardenWatches.KIND,armedAt));
     }
 
     private static String checked(String value, int limit) {
@@ -396,11 +396,22 @@ public class GardenService {
     }
 
     private void alert(Document room, String user, String kind) {
+        alert(room,user,kind,null);
+    }
+
+    private void alert(Document room, String user, String kind, Date armedAt) {
         String actor = room.getString("owner_id"), id = room.getString("_id");
         if (!actor.equals(user) && social.eitherBlocked(user, actor)) return;
         var key = new Document("owner",user).append("actor",actor).append("room",id).append("kind",kind);
         var item = new Document(key).append("eventId",new ObjectId().toHexString())
                 .append("time",new Date()).append("channel",false).append("seen",false);
+        // Refresh a previous notice only on explicit reactivation. A retried delivery
+        // or a second watch armed before this notice must leave its read state intact.
+        if (armedAt != null && activity.updateOne(and(eq("_id",key),lt("time",armedAt)),
+                new Document("$set",item)).getModifiedCount() == 1) {
+            events.garden(user);
+            return;
+        }
         if (activity.updateOne(eq("_id",key), new Document("$setOnInsert",item),
                 new UpdateOptions().upsert(true)).getUpsertedId() != null) events.garden(user);
     }

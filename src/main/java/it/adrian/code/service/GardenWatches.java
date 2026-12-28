@@ -12,7 +12,6 @@ import org.bson.types.ObjectId;
 import java.time.*;
 import java.util.*;
 import java.util.concurrent.TimeUnit;
-import java.util.function.BiConsumer;
 
 import static com.mongodb.client.model.Filters.*;
 import static com.mongodb.client.model.Projections.include;
@@ -50,7 +49,7 @@ final class GardenWatches {
 
     void save(String me, String room, boolean solo, String topic, String area, Date expires) {
         var row = key(me,room).append("solo",solo).append("topic",topic).append("area",area)
-                .append("expires",expires).append("version",new ObjectId());
+                .append("expires",expires).append("armedAt",new Date()).append("version",new ObjectId());
         watches.replaceOne(eq("_id",key(me,room)),row,new ReplaceOptions().upsert(true));
     }
 
@@ -97,9 +96,14 @@ final class GardenWatches {
                 && (area.isEmpty() || area.equals(data.get("area","online")));
     }
 
+    @FunctionalInterface
+    interface Delivery {
+        void send(Document room, String user, Date armedAt);
+    }
+
     // One batch of event and account reads per tick, including seats released by moderation,
     // group departures and account deletion outside the Garden booking controller.
-    void dispatch(long now, BiConsumer<Document,String> notify) {
+    void dispatch(long now, Delivery notify) {
         var ready = or(exists("processingUntil",false),lte("processingUntil",now));
         var pending = watches.find(and(gt("expires",new Date(now)),ready)).into(new ArrayList<>());
         if (pending.isEmpty()) return;
@@ -135,7 +139,7 @@ final class GardenWatches {
             // A lease allows the next scan to retry a failed write after a restart.
             // The activity upsert also deduplicates an interrupted delivery.
             if (watches.updateOne(and(current,ready),set("processingUntil",now+60_000L)).getMatchedCount() == 1) {
-                if (sent.add(key(me,room.getString("_id")))) notify.accept(room,me);
+                if (sent.add(key(me,room.getString("_id")))) notify.send(room,me,watch.getDate("armedAt"));
                 watches.deleteOne(current);
             }
         }

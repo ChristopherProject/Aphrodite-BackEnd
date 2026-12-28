@@ -74,6 +74,8 @@ with this same HTTPS host. Start with a verified off-host backup.
   browser's IANA time zone, including clock changes. No public presence
   flag, automatic direct message, location permission or booking is involved.
   Change filters by turning off the active alert and starting a new one.
+  If you enable Tonight again and the same date still matches, the app
+  refreshes that notice and marks it unread without adding a duplicate.
 * **Waitlist** appears on sold-out dates and when all open seats are held
   for solo guests. Choose whether a solo place counts. Each person gets one
   notice when eligible. Order confers no priority. Recheck availability
