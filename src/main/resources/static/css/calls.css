@@ -151,11 +151,62 @@ dialog.call-overlay {
 .call-actions button:hover .call-icon { filter: brightness(1.14); }
 .call-actions button:active .call-icon { transform: scale(.95); }
 
+.call-tools {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: center;
+    gap: 8px;
+    margin: 20px auto 0;
+}
+.call-tools button {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 7px;
+    min-height: 42px;
+    padding: 8px 13px;
+    border: 1px solid #ffffff36;
+    color: #fff;
+    border-radius: 22px;
+    background: #17153252;
+    font-weight: 500;
+    font-size: .865rem;
+    cursor: pointer;
+}
+.call-tools .icon { width: 18px; height: 18px; }
+.call-tools button:hover { background: #ffffff19; }
+.call-tools button[aria-pressed=true] { background: #fff; color: #252347; }
+.call-tools button:disabled { opacity: .6; cursor: wait; }
+.call-tools:not([hidden]) ~ .call-actions { margin-top: 20px; }
+#callDevices { max-width: 440px; margin: 12px auto; }
+#callDevices label {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 2fr);
+    gap: 8px;
+    align-items: center;
+    margin-top: 8px;
+    font-size: .86rem;
+    text-align: left;
+}
+#callDevices label[hidden], .call-tools button[hidden] { display: none; }
+#callDevices select {
+    min-width: 0;
+    border-radius: 10px;
+    border: 1px solid #ffffff30;
+    background: #272350;
+    color: #fff;
+    padding: 8px 10px;
+}
+.call-device-error:not(:empty) { margin-top: 10px; font-size: .85rem; color: #ffeaee; }
+
 /* Show the caller's portrait until the video request has been accepted. */
-.call-overlay:is([data-mode="audio"], [data-state="incoming"], [data-state="preparing"]) .video-grid,
+.call-overlay[data-mode="audio"]:not([data-receiving="true"], [data-sharing="true"]) .video-grid,
+.call-overlay:is([data-state="incoming"], [data-state="preparing"]) .video-grid,
+.call-overlay:is([data-receiving="true"], [data-sharing="true"]) .call-portrait,
 .call-overlay[data-mode="video"]:not([data-state="incoming"], [data-state="preparing"]) .call-portrait {
     display: none;
 }
+dialog.call-overlay:is([data-receiving="true"], [data-sharing="true"]),
 dialog.call-overlay[data-mode="video"]:not([data-state="incoming"], [data-state="preparing"]) {
     width: min(48rem, 94vw);
 }
@@ -182,6 +233,15 @@ dialog.call-overlay[data-mode="video"]:not([data-state="incoming"], [data-state=
     border-radius: 12px;
 }
 .call-overlay[data-mode="video"] .call-actions { margin-top: 22px; }
+.call-overlay[data-mode="audio"]:not([data-sharing="true"]) #localVideo { display: none; }
+.call-overlay[data-mode="audio"][data-sharing="true"]:not([data-receiving="true"]) #localVideo {
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    max-height: none;
+    object-fit: contain;
+    border: 0;
+}
 .call-notice {
     position: fixed;
     bottom: max(24px, env(safe-area-inset-bottom));
@@ -206,4 +266,76 @@ dialog.call-overlay[data-mode="video"]:not([data-state="incoming"], [data-state=
     .call-overlay .call-actions { margin-top: 12px; }
     .call-icon { width: 44px; height: 44px; }
     .video-grid { max-height: 40dvh; margin-top: 8px; }
+}
+
+/* Call log is available everywhere the sidebar is rendered. */
+.call-history-trigger { position: relative; }
+.call-history-trigger[data-missed]::after {
+    content: "";
+    position: absolute;
+    top: 5px;
+    right: 6px;
+    width: 11px;
+    height: 11px;
+    background: #ed4259;
+    border: 2px solid var(--surface);
+    border-radius: 50%;
+}
+dialog.call-history {
+    padding: 20px;
+    border: 1px solid var(--border);
+    border-radius: 24px;
+    width: min(94vw, 490px);
+    max-width: none;
+    max-height: 82dvh;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    background: var(--surface);
+    color: var(--text);
+}
+.call-history::backdrop { background: rgb(18 17 42 / 45%); backdrop-filter: blur(7px); }
+.call-history header, .call-history li, .history-filters { display: flex; align-items: center; gap: 8px; }
+.call-history h2 { margin: 0 auto 0 0; font-size: 21px; letter-spacing: -.025em; }
+.call-history button {
+    display: grid;
+    place-items: center;
+    padding: 8px 12px;
+    color: var(--text-secondary);
+    background: var(--bg);
+    border-radius: 21px;
+    font-size: 14px;
+    border: 0;
+    cursor: pointer;
+}
+.call-history button[hidden], .call-history p:empty { display: none; }
+.call-history button[aria-pressed=true], .call-history button:hover { background: var(--accent); color: #fff; }
+.call-history li button, .call-history .history-close { width: 38px; height: 38px; padding: 6px; font-size: 22px; }
+.call-history .icon { width: 18px; height: 18px; }
+.call-history .history-more { margin: 12px auto 0; }
+.history-filters { margin: 14px 0 8px; }
+.call-history ol { margin: 0; padding: 0; }
+.call-history li { padding: 10px 0; }
+.call-history li + li { border-top: 1px solid var(--border); }
+.call-history li div { display: grid; flex: 1; min-width: 0; gap: 3px; }
+.call-history strong { text-overflow: ellipsis; overflow: hidden; white-space: nowrap; font-size: 15px; }
+.call-history li div span, .call-history time { color: var(--text-secondary); font-size: 12px; }
+.call-history .is-missed strong, .call-history .is-missed div span { color: var(--danger); }
+.history-avatar {
+    display: grid;
+    flex: none;
+    position: relative;
+    place-items: center;
+    width: 42px;
+    height: 42px;
+    border-radius: 50%;
+    background: var(--accent);
+    color: white;
+    font-size: 18px;
+    font-weight: 600;
+}
+.history-avatar img { position: absolute; inset: 0; width: 100%; height: 100%; border-radius: 50%; object-fit: cover; }
+.call-history p { font-size: 14px; text-align: center; margin: 30px 0; color: var(--text-secondary); }
+@media (max-width: 400px) {
+    dialog.call-history { padding: 14px; }
+    .call-history li { gap: 6px; }
 }

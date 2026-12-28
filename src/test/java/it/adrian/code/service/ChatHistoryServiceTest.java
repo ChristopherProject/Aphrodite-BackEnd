@@ -17,6 +17,37 @@ class ChatHistoryServiceTest {
     private final ChatHistoryService history = new ChatHistoryService(messages);
 
     @Test
+    void searchIsLiteralAndAdvancesAcrossAWindowWithoutMatches() {
+        var rows = IntStream.rangeClosed(0, 200).mapToObj(i ->
+                new Document("_id", "m" + i).append("timestamp", "t")
+                        .append("message", i == 200 ? "X.Y" : "xzy")).toList();
+        when(messages.searchWindow("a", "b", null, null, 201)).thenReturn(rows);
+        when(messages.searchWindow("a", "b", "t", "m199", 201)).thenReturn(List.of(rows.get(200)));
+        var page = history.search("a", "b", "x.y", null, null);
+        assertTrue(page.items().isEmpty());
+        assertTrue(page.hasMore());
+        assertEquals("m199", page.beforeId());
+        var last = history.search("a", "b", "x.y", page.before(), page.beforeId());
+        assertEquals(List.of(rows.get(200)), last.items());
+        assertFalse(last.hasMore());
+        assertNull(last.before());
+        assertThrows(ApiException.class, () -> history.search("a", "b", " ", null, null));
+        assertThrows(ApiException.class, () -> history.search("a", "b", "x".repeat(201), null, null));
+        assertThrows(ApiException.class, () -> history.search("a", "b", "x", "t", null));
+    }
+
+    @Test
+    void denseSearchStopsAtTheLastReturnedMatch() {
+        var rows = IntStream.rangeClosed(1, 26).mapToObj(i ->
+                new Document("_id", "m" + i).append("timestamp", "t").append("message", "same")).toList();
+        when(messages.searchWindow("a", "b", null, null, 201)).thenReturn(rows);
+        var page = history.search("a", "b", "same", null, null);
+        assertEquals(25, page.items().size());
+        assertTrue(page.hasMore());
+        assertEquals("m25", page.beforeId());
+    }
+
+    @Test
     void cursorIsTheOldestVisibleMessageAndAnExactlyFullFinalPageStops() {
         String timestamp = "2026-12-23 09:00:00";
         List<Document> rows = IntStream.range(0, 100)

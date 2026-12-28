@@ -91,7 +91,16 @@ public class SseSignalingHub implements MeterBinder {
     }
 
     public SseEmitter connect(String userId) {
-        SseEmitter emitter = new SseEmitter(timeoutMs);
+        return connect(userId, false);
+    }
+
+    // Non-chat views cannot decrypt secret messages or acknowledge their delivery.
+    private static final class CallStream extends SseEmitter {
+        CallStream(long timeoutMs) { super(timeoutMs); }
+    }
+
+    public SseEmitter connect(String userId, boolean callsOnly) {
+        SseEmitter emitter = callsOnly ? new CallStream(timeoutMs) : new SseEmitter(timeoutMs);
         Runnable detach = () -> detach(userId, emitter);
         emitter.onCompletion(detach);
         emitter.onTimeout(detach);
@@ -112,6 +121,7 @@ public class SseSignalingHub implements MeterBinder {
     /** WebRTC and secret messages target a single live connection. */
     public boolean pushToUser(String userId, ObjectNode event) {
         for (SseEmitter emitter : emitters.getOrDefault(userId, List.of())) {
+            if (emitter instanceof CallStream && SignalingTypes.SECRET_MESSAGE.equals(event.path("type").asText())) continue;
             if (push(userId, emitter, event)) return true;
         }
         return false;
@@ -121,6 +131,7 @@ public class SseSignalingHub implements MeterBinder {
     public boolean pushToAll(String userId, ObjectNode event) {
         boolean delivered = false;
         for (SseEmitter emitter : emitters.getOrDefault(userId, List.of())) {
+            if (emitter instanceof CallStream) continue;
             if (push(userId, emitter, event)) delivered = true;
         }
         return delivered;

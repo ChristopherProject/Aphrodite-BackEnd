@@ -100,6 +100,14 @@ jobs:
         if: ${{ !cancelled() && matrix.topology == 'scaled' && steps.chromium.outcome == 'success' }}
         shell: bash
         run: node ops/browser-voice.mjs | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: Direct messaging, receipts and installable app
+        if: ${{ !cancelled() && matrix.topology == 'scaled' && steps.chromium.outcome == 'success' }}
+        shell: bash
+        run: node ops/browser-direct.mjs | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: Onboarding, group conversations and channel permissions
+        if: ${{ !cancelled() && matrix.topology == 'scaled' && steps.chromium.outcome == 'success' }}
+        shell: bash
+        run: node ops/browser-social.mjs | tee -a "$GITHUB_STEP_SUMMARY"
       - name: Mixed application workload through Nginx
         if: ${{ !cancelled() && matrix.topology == 'scaled' && steps.chromium.outcome == 'success' }}
         shell: bash

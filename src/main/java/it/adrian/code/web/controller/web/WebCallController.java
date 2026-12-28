@@ -1,6 +1,7 @@
 package it.adrian.code.web.controller.web;
 
 import it.adrian.code.service.CallService;
+import it.adrian.code.service.WebPushService;
 import it.adrian.code.web.security.AuthUser;
 import it.adrian.code.web.security.AuthenticatedUser;
 import lombok.RequiredArgsConstructor;
@@ -24,6 +25,15 @@ import java.util.Map;
 public class WebCallController {
 
     private final CallService calls;
+    private final WebPushService push;
+
+    @GetMapping("/web/call/history")
+    @ResponseBody
+    public CallService.HistoryPage history(@AuthUser AuthenticatedUser caller,
+            @RequestParam(required = false) String before, @RequestParam(required = false) String beforeId,
+            @RequestParam(defaultValue = "false") boolean missed) {
+        return calls.history(caller.userId(), before, beforeId, missed);
+    }
 
     /***
      *
@@ -34,13 +44,15 @@ public class WebCallController {
     @PostMapping("/web/call/initiate/{calleeId}")
     @ResponseBody
     public Map<String, Object> initiate(@AuthUser AuthenticatedUser caller,
-                                        @PathVariable String calleeId) {
+                                        @PathVariable String calleeId,
+                                        @RequestParam(defaultValue = "audio") String mode) {
         Map<String, Object> r = new LinkedHashMap<>();
-        calls.initiate(caller.userId(), calleeId).ifPresentOrElse(
+        calls.initiate(caller.userId(), calleeId, mode).ifPresentOrElse(
                 id -> {
                     r.put("ok", true);
                     r.put("call_id", id);
                     r.put("ring_seconds", calls.ringSeconds());
+                    push.call(calleeId, caller.userId(), id);
                 },
                 () -> {
                     r.put("ok", false);
@@ -77,9 +89,10 @@ public class WebCallController {
     @PostMapping("/web/call/{callId}/end")
     @ResponseBody
     public Map<String, Object> end(@AuthUser AuthenticatedUser caller,
-                                   @PathVariable String callId) {
+                                   @PathVariable String callId,
+                                   @RequestParam(defaultValue = "false") boolean pendingOnly) {
         Map<String, Object> r = new LinkedHashMap<>();
-        r.put("ok", calls.end(callId, caller.userId()));
+        r.put("ok", calls.end(callId, caller.userId(), pendingOnly));
         return r;
     }
 

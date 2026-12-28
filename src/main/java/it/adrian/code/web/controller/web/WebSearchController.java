@@ -1,5 +1,6 @@
 package it.adrian.code.web.controller.web;
 
+import it.adrian.code.service.SocialService;
 import it.adrian.code.service.UserService;
 import it.adrian.code.web.security.AuthUser;
 import it.adrian.code.web.security.AuthenticatedUser;
@@ -21,6 +22,7 @@ import java.util.Map;
 public class WebSearchController {
 
     private final UserService users;
+    private final SocialService social;
 
     /***
      *
@@ -32,6 +34,10 @@ public class WebSearchController {
     @ResponseBody
     public List<Map<String, Object>> search(@AuthUser AuthenticatedUser caller,
                                             @RequestParam("q") String query) {
-        return users.findByUsername(query).stream().toList();
+        if (query.isBlank()) return List.of();
+        return users.findPublicByUsername(query.strip()).filter(user -> {
+            String id = (String) user.get("user_id");
+            return !caller.userId().equals(id) && !social.eitherBlocked(caller.userId(), id);
+        }).stream().toList();
     }
 }

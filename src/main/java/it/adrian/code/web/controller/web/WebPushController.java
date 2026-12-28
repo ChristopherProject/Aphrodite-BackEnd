@@ -1,0 +1,35 @@
+package it.adrian.code.web.controller.web;
+
+import com.zerodeplibs.webpush.PushSubscription;
+import it.adrian.code.service.WebPushService;
+import it.adrian.code.web.security.AuthUser;
+import it.adrian.code.web.security.AuthenticatedUser;
+import lombok.RequiredArgsConstructor;
+import org.springframework.web.bind.annotation.*;
+
+import java.util.Map;
+
+@RestController
+@RequiredArgsConstructor
+@RequestMapping("/web/push")
+public class WebPushController {
+    private final WebPushService push;
+
+    @GetMapping("/key")
+    public Map<String, String> key(@AuthUser AuthenticatedUser caller) {
+        return Map.of("key", push.publicKey());
+    }
+
+    @PostMapping("/subscribe")
+    public Map<String, Boolean> subscribe(@AuthUser AuthenticatedUser caller, @RequestBody PushSubscription device,
+                                          @RequestParam(defaultValue = "it") String lang) {
+        push.subscribe(caller.userId(), device, lang);
+        return Map.of("ok", true);
+    }
+
+    @PostMapping("/unsubscribe")
+    public Map<String, Boolean> unsubscribe(@AuthUser AuthenticatedUser caller, @RequestParam String endpoint) {
+        push.unsubscribe(caller.userId(), endpoint);
+        return Map.of("ok", true);
+    }
+}

@@ -36,7 +36,7 @@ public class SecurityHeadersFilter extends OncePerRequestFilter {
         response.setHeader("X-Frame-Options", "DENY");
         response.setHeader("Referrer-Policy", "strict-origin-when-cross-origin");
         response.setHeader("Permissions-Policy",
-                "camera=(self), microphone=(self), geolocation=(), payment=()");
+                "camera=(self), microphone=(self), display-capture=(self), speaker-selection=(self), geolocation=(), payment=()");
         response.setHeader("Content-Security-Policy", buildCsp());
         response.setHeader("Cross-Origin-Opener-Policy", "same-origin");
         response.setHeader("Cross-Origin-Resource-Policy", "same-origin");

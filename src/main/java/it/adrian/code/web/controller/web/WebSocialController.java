@@ -70,7 +70,21 @@ public class WebSocialController {
     @ResponseBody
     public Map<String, Object> addFriend(@AuthUser AuthenticatedUser caller,
                                          @PathVariable String userId) {
-        return ok(social.addFriend(caller.userId(), userId));
+        boolean added = social.addFriend(caller.userId(), userId);
+        return Map.of("ok", added, "mutual", added && social.areFriends(caller.userId(), userId));
+    }
+
+    @GetMapping("/web/friends/requests")
+    @ResponseBody
+    public List<SocialService.ContactRequest> requests(@AuthUser AuthenticatedUser caller) {
+        return social.contactRequests(caller.userId());
+    }
+
+    @PostMapping("/web/friends/requests/{userId}/dismiss")
+    @ResponseBody
+    public Map<String, Object> dismiss(@AuthUser AuthenticatedUser caller, @PathVariable String userId) {
+        social.dismissContact(caller.userId(), userId);
+        return ok(true);
     }
 
     /***

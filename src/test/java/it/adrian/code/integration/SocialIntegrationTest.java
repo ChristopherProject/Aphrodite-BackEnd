@@ -1,0 +1,154 @@
+package it.adrian.code.integration;
+
+import com.mongodb.client.MongoClient;
+import com.mongodb.client.MongoClients;
+import com.mongodb.client.MongoDatabase;
+import it.adrian.code.repository.CollectionNames;
+import it.adrian.code.repository.GroupRepository;
+import it.adrian.code.repository.MessageRepository;
+import it.adrian.code.repository.UserRepository;
+import it.adrian.code.service.GroupService;
+import it.adrian.code.service.MessageCryptoService;
+import it.adrian.code.service.RestrictionService;
+import it.adrian.code.service.SocialService;
+import it.adrian.code.service.UserService;
+import it.adrian.code.web.controller.web.WebSearchController;
+import it.adrian.code.web.exception.ApiException;
+import it.adrian.code.web.security.AuthenticatedUser;
+import org.bson.Document;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
+import org.springframework.beans.factory.support.DefaultListableBeanFactory;
+
+import java.util.HashSet;
+import java.util.List;
+import java.util.Set;
+import java.util.UUID;
+
+import static org.junit.jupiter.api.Assertions.*;
+
+@EnabledIfEnvironmentVariable(named = "APHRODITE_INTEGRATION", matches = "true")
+class SocialIntegrationTest {
+    private MongoClient client;
+    private MongoDatabase db;
+    private MessageRepository messages;
+    private GroupService groups;
+    private SocialService social;
+    private WebSearchController search;
+
+    @BeforeEach
+    void connect() {
+        client = MongoClients.create("mongodb://127.0.0.1:27017/?serverSelectionTimeoutMS=5000");
+        db = client.getDatabase("aphrodite_test_" + UUID.randomUUID());
+        db.getCollection(CollectionNames.USERS).insertMany(List.of(
+                new Document("_id", "a").append("username", "Alice"),
+                new Document("_id", "b").append("username", "Bob").append("number", "123456789"),
+                new Document("_id", "c").append("username", "Charlie")));
+        var users = new UserRepository(db);
+        var profiles = new UserService(users, null, null, null);
+        social = new SocialService(users, profiles);
+        search = new WebSearchController(profiles, social);
+        var rooms = new GroupRepository(db);
+        var beans = new DefaultListableBeanFactory();
+        messages = new MessageRepository(db, beans.getBeanProvider(MessageCryptoService.class), rooms);
+        groups = new GroupService(rooms, messages, users, new RestrictionService(users));
+    }
+
+    @AfterEach
+    void cleanUp() {
+        try {
+            if (db != null) db.drop();
+        } finally {
+            if (client != null) client.close();
+        }
+    }
+
+    @Test
+    void discoveryAndRequestsRespectBothParticipantsChoices() {
+        var alice = new AuthenticatedUser("a", "Alice", "user");
+        assertTrue(search.search(alice, "Alice").isEmpty());
+        var profile = search.search(alice, " Bob ").get(0);
+        assertEquals("b", profile.get("user_id"));
+        assertFalse(profile.containsKey("phone_number"));
+        assertTrue(social.addFriend("a", "b"));
+        assertFalse(social.areFriends("a", "b"));
+        assertEquals("a", social.contactRequests("b").get(0).user_id());
+        assertTrue(social.addFriend("b", "a"));
+        assertTrue(social.areFriends("a", "b"));
+        assertTrue(social.contactRequests("b").isEmpty());
+        assertTrue(social.contactRequests("a").isEmpty());
+        assertTrue(social.addFriend("c", "b"));
+        social.dismissContact("b", "c");
+        assertTrue(social.contactRequests("b").isEmpty());
+        assertFalse(social.areFriends("b", "c"));
+        social.block("b", "a");
+        assertTrue(search.search(alice, "Bob").isEmpty());
+        assertFalse(social.addFriend("a", "b"));
+        assertTrue(social.contactRequests("b").isEmpty());
+        String room = groups.create("a", "Friends", "", false);
+        assertThrows(ApiException.class, () -> groups.addMember("a", room, "b"));
+    }
+
+    @Test
+    void channelReadsAndWriterActionsAreCheckedOnEveryRequest() {
+        String room = groups.create("a", "News", null, true);
+        assertThrows(ApiException.class, () -> groups.view("b", room));
+        assertThrows(ApiException.class, () -> groups.members("b", room));
+        groups.addMember("a", room, "b");
+        assertEquals(2, groups.members("b", room).size());
+        assertFalse(groups.page("b", room, null, null, true).canWrite());
+        assertTrue(groups.send("b", room, "reader").isEmpty());
+        assertThrows(ApiException.class, () -> groups.setWriter("b", room, "b", true));
+        assertThrows(ApiException.class, () -> groups.addMember("b", room, "c"));
+        assertThrows(ApiException.class, () -> groups.setWriter("a", room, "c", true));
+        assertThrows(ApiException.class, () -> groups.setWriter("a", room, "a", false));
+        groups.setWriter("a", room, "b", true);
+        assertTrue(groups.send("b", room, "writer").isPresent());
+        assertEquals("Bob", groups.page("a", room, null, null, false).authors().get("b"));
+        groups.removeMember("a", room, "b");
+        assertThrows(ApiException.class, () -> groups.page("b", room, null, null, false));
+        assertThrows(ApiException.class, () -> groups.page("b", room, null, null, true));
+        assertTrue(groups.send("b", room, "removed").isEmpty());
+        groups.addMember("a", room, "b");
+        assertTrue(groups.send("b", room, "rejoined").isEmpty());
+    }
+
+    @Test
+    void duplicateInvitationsDoNotUndoMutesEvenInLegacyGroups() {
+        db.getCollection(CollectionNames.GROUPS).insertOne(new Document("_id", "legacy")
+                .append("owner_id", "a").append("members", List.of("a", "b", "c")));
+        assertTrue(groups.send("b", "legacy", "first").isPresent());
+        groups.setWriter("a", "legacy", "b", false);
+        groups.addMember("a", "legacy", "b");
+        assertTrue(groups.send("b", "legacy", "muted").isEmpty());
+        assertTrue(groups.send("c", "legacy", "still a writer").isPresent());
+        assertThrows(ApiException.class, () -> groups.send("c", "legacy", " "));
+    }
+
+    @Test
+    void groupPagesHandleSameSecondMessagesAndExcludeAmbiguousLegacyDirectRows() {
+        String room = groups.create("a", "Book club", "", false);
+        String time = "2026-01-01 10:00:00";
+        db.getCollection(CollectionNames.USERS).insertOne(new Document("_id", room));
+        db.getCollection(CollectionNames.MESSAGES).insertOne(new Document("_id", "legacy")
+                .append("from", "a").append("to", room).append("timestamp", time).append("message", "private"));
+        Set<String> ids = new HashSet<>();
+        for (int i = 0; i < 52; i++) ids.add(messages.insertGroupMessage("a", room, "hello " + i, time));
+        var page = groups.page("a", room, null, null, false);
+        assertEquals(50, page.items().size());
+        assertTrue(page.hasMore());
+        var cursor = page.items().get(0);
+        var older = groups.page("a", room, cursor.getString("timestamp"), cursor.getString("_id"), false);
+        assertEquals(2, older.items().size());
+        assertFalse(older.hasMore());
+        for (var row : page.items()) assertTrue(ids.remove(row.getString("_id")));
+        for (var row : older.items()) assertTrue(ids.remove(row.getString("_id")));
+        assertTrue(ids.isEmpty());
+        var check = groups.page("a", room, null, null, true);
+        assertTrue(check.authors().isEmpty());
+        assertTrue(check.items().stream().noneMatch(row -> row.containsKey("message")));
+        assertThrows(ApiException.class, () -> groups.page("a", room, time, null, false));
+    }
+}

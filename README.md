@@ -47,17 +47,61 @@ Open [Aphrodite](http://127.0.0.1:8080/login), [Mailpit](http://127.0.0.1:8025/)
 Use synthetic accounts. The default Compose stack is intended for local development.
 Run `docker compose down` to stop it and retain the data volumes.
 
-## Voice and video calls
+## Messaging and calls
 
-Open `/chat` as two mutual contacts in separate browser profiles on localhost
-or over HTTPS. Keep one chat tab open per account, since call signaling selects
-a single active stream. Click the **phone** next to a contact
-for two-way live audio, allow microphone access and choose **Answer** on the
-other side. Only the **camera** button requests video. Use **Mute** to silence
-your microphone or **Play audio** if the browser blocks playback.
+In **Chat**, use the new conversation button to find someone by username.
+The other person can accept the request from the same panel. Direct chats
+support unread counts, delivery and read receipts, typing indicators,
+attachments, replies, reactions, search and forwarding to contacts.
+Use the chat menu to pin, mute or archive a conversation. Group and channel
+owners can manage members and channel writers. Settings include light,
+dark and system themes plus chat wallpapers.
 
-For calls across networks that block direct connections, configure a
-[TURN relay](BACKEND.md#webrtc-media-and-turn) reachable by both browsers.
+Start a call with the **phone** or **camera** next to a contact. Signed-in
+users can answer on other pages, including Settings. Audio starts after
+microphone permission. Use **Play audio** if playback is blocked. During a
+video call you can switch cameras or share a screen where supported.
+Microphone and speaker selection depend on browser support. Leaving the
+page ends an active call. Call history includes a missed-call filter.
+
+Use localhost or HTTPS. For calls across networks that block direct
+connections, configure a [TURN relay](BACKEND.md#webrtc-media-and-turn)
+reachable by both browsers.
+
+## Installation and optional Web Push
+
+Install from Settings or the browser's install menu. The offline screen
+offers a retry action. The service worker caches only the offline page
+and an icon. Push can alert a user to direct messages and incoming calls
+with the app closed. Opening an alert while the caller is still ringing
+allows the recipient to answer. A closed page cannot keep a media stream alive.
+
+For a new deployment, generate one VAPID pair with Java 17+ in a private
+directory. Replace the sample address with a contact for your service.
+From the repository root, for a local stack with no existing `.env.local`:
+
+```sh
+java ops/GeneratePushKeys.java mailto:admin@example.org
+docker compose --env-file .env.local up -d --wait --build
+```
+
+The helper creates a new, git-ignored `.env.local` and refuses to overwrite
+an existing file. Keep this file private. If you have other Compose settings,
+retain those env files too. For a hosted service, supply the same three values
+to every replica via your deployment's secret manager.
+
+| Variable | Value |
+| --- | --- |
+| `APHRODITE_PUSH_SUBJECT` | A contact URI beginning with `mailto:` or `https://` |
+| `APHRODITE_PUSH_PUBLIC_KEY` | Base64 of the P-256 X.509 public key (DER) |
+| `APHRODITE_PUSH_PRIVATE_KEY` | Base64 of the corresponding PKCS#8 private key (DER) |
+
+Leaving all three unset disables push. Partial configuration fails at startup.
+Use a stable pair across restarts. On each supported device, sign in, enable
+notifications in Settings and accept the browser permission prompt. Alerts
+use generic text. Muting a direct chat silences its message pushes.
+The browser and operating system control delivery. Verify with a second
+account on the deployment's HTTPS origin before relying on alerts.
 
 ## Build & run
 

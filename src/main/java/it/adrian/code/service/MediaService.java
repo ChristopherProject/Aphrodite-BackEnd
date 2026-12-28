@@ -10,6 +10,7 @@ import org.springframework.stereotype.Service;
 
 import java.io.IOException;
 import java.io.InputStream;
+import java.util.Locale;
 
 /**
  * Sending media (photo / video / audio) as chat messages: uploads the binary
@@ -22,7 +23,7 @@ public class MediaService {
     private final StorageService storage;
     private final MessageRepository messages;
     private final RealtimeNotifier notifier;
-    private final SocialService social;
+    private final PrivacyService privacy;
     private final RestrictionService restrictions;
 
     /***
@@ -38,13 +39,7 @@ public class MediaService {
      */
     public String sendPhoto(InputStream input, String fromId, String chatId, String contentType) {
         validateImage(contentType);
-        guardMessageGate(fromId, chatId);
-        byte[] bytes = readBytes(input);
-        MediaMagicValidator.assertMatches(bytes, contentType);
-        String ext = contentType.contains("png") ? "png" : "jpg";
-        String url = storage.upload(bytes, fromId, ext, contentType, "photo");
-        sendMediaMessage(fromId, chatId, url);
-        return url;
+        return sendAttachment(input, fromId, chatId, contentType).url();
     }
 
     /***
@@ -59,12 +54,7 @@ public class MediaService {
         if (contentType == null || !contentType.startsWith("video/mp4")) {
             throw ApiException.badRequest("Invalid Content-Type. Expected video/mp4.");
         }
-        guardMessageGate(fromId, chatId);
-        byte[] bytes = readBytes(input);
-        MediaMagicValidator.assertMatches(bytes, contentType);
-        String url = storage.upload(bytes, fromId, "mp4", contentType, "video");
-        sendMediaMessage(fromId, chatId, url);
-        return url;
+        return sendAttachment(input, fromId, chatId, contentType).url();
     }
 
     /***
@@ -82,18 +72,35 @@ public class MediaService {
             throw ApiException.badRequest(
                     "Invalid Content-Type. Expected audio/mpeg, audio/mp4, audio/webm or audio/ogg.");
         }
-        guardMessageGate(fromId, chatId);
-        byte[] bytes = readBytes(input);
-        MediaMagicValidator.assertMatches(bytes, contentType);
-        String ext = audioExtension(contentType);
-        String url = storage.upload(bytes, fromId, ext, contentType, "audio");
-        sendMediaMessage(fromId, chatId, url);
-        return url;
+        return sendAttachment(input, fromId, chatId, contentType).url();
     }
 
-    private void sendMediaMessage(String from, String to, String url) {
+    public record Attachment(String url, String messageId) {}
+
+    /** Share the existing media store and magic-byte checks with the browser composer. */
+    public Attachment sendAttachment(InputStream input, String from, String to, String contentType) {
+        String mime = contentType == null ? "" : contentType.split(";", 2)[0].strip().toLowerCase(Locale.ROOT);
+        mime = switch (mime) {
+            case "image/jpg" -> "image/jpeg";
+            case "audio/mp3" -> "audio/mpeg";
+            case "audio/x-m4a" -> "audio/mp4";
+            default -> mime;
+        };
+        String extension = switch (mime) {
+            case "image/jpeg" -> "jpg";
+            case "image/png" -> "png";
+            case "video/mp4" -> "mp4";
+            case "audio/mpeg", "audio/mp4", "audio/webm", "audio/ogg" -> audioExtension(mime);
+            default -> throw ApiException.badRequest("unsupported attachment type");
+        };
+        guardMessageGate(from, to);
+        byte[] bytes = readBytes(input);
+        MediaMagicValidator.assertMatches(bytes, mime);
+        String folder = mime.startsWith("image/") ? "photo" : mime.startsWith("video/") ? "video" : "audio";
+        String url = storage.upload(bytes, from, extension, mime, folder);
         String id = messages.insertMessage(from, to, url, TimeUtil.nowFormatted());
         notifier.notifyNewMessage(to, from, id, null);
+        return new Attachment(url, id);
     }
 
     private boolean isSupportedAudio(String contentType) {
@@ -157,7 +164,9 @@ public class MediaService {
 
     private void guardMessageGate(String fromId, String toId) {
         restrictions.assertAllowed(fromId, RestrictionService.RESTRICT_MEDIA);
-        if (social.eitherBlocked(fromId, toId) || !social.areFriends(fromId, toId)) {
+        restrictions.assertAllowed(fromId, RestrictionService.RESTRICT_MESSAGE);
+        // Attachments, like forwarded messages, require a mutual relationship and message permission.
+        if (!privacy.canMessage(fromId, toId, true)) {
             throw ApiException.badRequest("cannot send media. Check you are friends with this user.");
         }
     }

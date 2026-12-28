@@ -16,6 +16,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 
 /**
  * Messaging operations: send, edit, delete, reply and load conversation
@@ -27,6 +28,8 @@ import java.util.Optional;
 public class ChatService {
 
     public static final int MAX_MESSAGE_LENGTH = 4096;
+    private static final Set<String> REACTIONS = Set.of("❤️", "👍", "😂", "😮", "😢", "🙏",
+            "🔥", "👏", "👎", "😍", "🎉", "😄");
 
     private final MessageRepository messages;
     private final UserRepository users;
@@ -54,11 +57,36 @@ public class ChatService {
      *         the sender is blocked or the two users are not mutual friends.
      */
     public Optional<String> send(String fromId, String toId, String body) {
+        return send(fromId, toId, body, null);
+    }
+
+    public Optional<String> send(String fromId, String toId, String body, String replyTo) {
         if (!canSend(fromId, toId, false)) return Optional.empty();
         String content = enforceLimit(body, "message");
-        String messageId = messages.insertMessage(fromId, toId, content, TimeUtil.nowFormatted());
+        String messageId;
+        if (replyTo != null && !replyTo.isBlank()) {
+            Document parent = messages.findDirectMessage(fromId, toId, replyTo)
+                    .orElseThrow(() -> ApiException.notFound("quoted message not found"));
+            messageId = messages.insertQuoted(fromId, toId, content, TimeUtil.nowFormatted(), parent);
+        } else {
+            messageId = messages.insertMessage(fromId, toId, content, TimeUtil.nowFormatted());
+        }
         notifier.notifyNewMessage(toId, fromId, messageId, content);
         return Optional.of(messageId);
+    }
+
+    public void react(String actor, String peer, String messageId, String emoji) {
+        if (emoji == null || (!emoji.isEmpty() && !REACTIONS.contains(emoji))) {
+            throw ApiException.badRequest("unsupported reaction");
+        }
+        if (!canSend(actor, peer, false)) throw ApiException.forbidden("cannot react");
+        if (!messages.react(actor, peer, messageId, emoji)) throw ApiException.notFound("message not found");
+        notifier.notifyChange(actor, peer, messageId);
+    }
+
+    public void typing(String from, String peer, boolean typing) {
+        if (!canSend(from, peer, false)) throw ApiException.forbidden("cannot send typing indicator");
+        notifier.notifyTyping(from, peer, typing);
     }
 
     private boolean canSend(String fromId, String toId, boolean forwarding) {

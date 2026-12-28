@@ -35,6 +35,7 @@ function loadCall({ capture, deliver, ringSeconds, ...extra } = {}) {
         constructor() { super(); peer = this; }
         addTrack(track) { this.track = track; }
         createOffer() { return { type: 'offer' }; }
+        createAnswer() { return { type: 'answer' }; }
         setLocalDescription() {}
         setRemoteDescription(description) { this.remoteDescription = description; }
         close() { this.closed = true; }
@@ -179,7 +180,7 @@ test('an unanswered offer uses the server ringing deadline and leaves the microp
     timers[0].callback();
     await settle();
     assert.equal(user.find('.call-overlay').open, false);
-    assert.deepEqual(user.requests, ['/web/call/1/end']);
+    assert.deepEqual(user.requests, ['/web/call/1/end?pendingOnly=true']);
     assert.deepEqual(user.constraints, []);
 });
 
@@ -243,7 +244,54 @@ test('denied permission after accepting an offer ends the call and reports the e
     user.find('#acceptBtn').click();
     await settle();
     assert.equal(user.constraints[0].video, false);
-    assert.deepEqual(user.requests, ['/web/call/1/end']);
+    assert.deepEqual(user.requests, ['/web/call/1/end?pendingOnly=true']);
     assert.equal(user.find('.call-notice').hidden, false);
     assert.equal(user.find('.call-overlay').dataset.state, undefined);
+});
+
+test('a late answer in another tab cannot tear down the winner', async () => {
+    const calls = [];
+    const user = loadCall({ async fetch(url) {
+        calls.push(url);
+        if (url === '/web/call/ice') return Response.json({ iceServers: [] });
+        return Response.json({ ok: false });
+    } });
+    user.signal(offer);
+    user.find('#acceptBtn').click();
+    await settle();
+    assert.deepEqual(calls, ['/web/call/ice', '/web/call/1/answer?accept=true']);
+    assert.equal(user.find('.call-overlay').open, false);
+    assert.ok(user.mic.stopped);
+});
+
+test('a dormant presentation slot never requests the camera on a voice call', async () => {
+    const user = loadCall();
+    user.signal({ ...offer, mode: 'audio', sdp: { type: 'offer', sdp: 'm=audio 9 RTP/SAVPF 111\r\nm=video 9 RTP/SAVPF 96' } });
+    user.find('#acceptBtn').click();
+    await settle();
+    assert.equal(user.find('.call-overlay').dataset.mode, 'audio');
+    assert.equal(user.constraints[0].video, false);
+});
+
+test('after an offline offer the caller reannounces for a browser woken by push, until answer', async () => {
+    const frames = [];
+    const timers = [];
+    const user = loadCall({
+        setTimeout: (callback, delay) => timers.push({ callback, delay }),
+        deliver(frame) {
+            frames.push(frame.type);
+            return Response.json({ ok: true, delivered: false, event: { type: 'peer-unreachable' } });
+        }
+    });
+    user.body.click();
+    await settle();
+    assert.equal(user.find('.call-overlay').dataset.state, 'outgoing');
+    timers.find(t => t.delay === 3500).callback();
+    await settle();
+    assert.deepEqual(frames, ['incoming-offer', 'incoming-offer']);
+    user.signal({ type: 'answer', callId: '1', from: 'bob', sdp: { type: 'answer', sdp: '' } });
+    await settle();
+    timers.find(t => t.delay === 4500).callback();
+    await settle();
+    assert.equal(frames.length, 2);
 });

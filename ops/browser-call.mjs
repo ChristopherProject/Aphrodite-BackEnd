@@ -14,7 +14,49 @@ async function prepare(page) {
                 window.testPeer = this;
             }
         };
+        // Provide a deterministic local presentation instead of selecting
+        // an actual desktop in CI. The sender and receiver remain real.
+        navigator.mediaDevices.getDisplayMedia = async () => {
+            const canvas = document.createElement('canvas');
+            canvas.width = 320;
+            canvas.height = 180;
+            const context = canvas.getContext('2d');
+            const stream = canvas.captureStream(12);
+            window.presentation = stream.getVideoTracks()[0];
+            const paint = setInterval(() => {
+                if (window.presentation.readyState === 'ended') return clearInterval(paint);
+                context.fillStyle = '#172ac8';
+                context.fillRect(0, 0, canvas.width, canvas.height);
+                context.fillStyle = 'white';
+                context.fillText(String(performance.now()), 12, 24);
+            }, 80);
+            return stream;
+        };
     });
+}
+
+async function presentation(sender, receiver) {
+    await sender.evaluate(() => {
+        window.camera = window.testPeer.getSenders().find(s => s.track?.kind === 'video').track;
+    });
+    await sender.locator('#shareScreenBtn').click();
+    await sender.waitForFunction(() => window.presentation && !window.camera.enabled
+        && window.testPeer.getSenders().some(s => s.track === window.presentation));
+    await receiver.waitForFunction(() => {
+        const video = document.querySelector('#remoteVideo');
+        if (!video.videoWidth) return false;
+        const context = document.createElement('canvas').getContext('2d');
+        context.drawImage(video, 0, 0, 1, 1);
+        const [r, g, b] = context.getImageData(0, 0, 1, 1).data;
+        return r < 65 && g < 95 && b > 155;
+    });
+    await sender.locator('#shareScreenBtn').click();
+    await sender.waitForFunction(() => window.presentation.readyState === 'ended' && window.camera.enabled
+        && window.testPeer.getSenders().some(s => s.track === window.camera));
+    await sender.locator('#callDevicesBtn').click();
+    await sender.locator('#callCamera').waitFor();
+    await sender.locator('#callMic').waitFor();
+    await sender.locator('#callDevicesBtn').click();
 }
 
 async function receivedMedia(page) {
@@ -62,6 +104,9 @@ try {
     assert.notEqual(alice.page.context(), bob.page.context());
     assert.notEqual(new URL(alice.page.url()).origin, new URL(bob.page.url()).origin);
     const pages = [alice.page, bob.page];
+    // Calls must still arrive while viewing a non-chat page.
+    await bob.page.goto(bob.origin + '/settings', { waitUntil: 'domcontentloaded' });
+    await bob.page.waitForFunction(() => window.sseOpens > 0 && window.AphroditeRequestAuth?.hasChain());
     await Promise.all(pages.map(prepare));
     await alice.page.locator(`#chatList .contact[data-user-id="${bob.id}"]`).hover();
     await alice.page.locator(`#chatList button[data-call-user="${bob.id}"][data-call-mode="video"]`).click();
@@ -71,9 +116,35 @@ try {
         assert.ok(media?.audioPackets > 5 && media?.videoFrames > 2 && media.live && media.playing,
             'Audio packets and decoded video frames required on both sides');
     }
+    await presentation(alice.page, bob.page);
     await alice.page.locator('#hangupBtn').click();
     await Promise.all(pages.map(closed));
-    console.log('WEBRTC_OK', JSON.stringify({ caller, receiver, closed: true }));
+    await bob.page.locator('#callHistoryBtn').click();
+    await bob.page.locator('.call-history li strong').filter({ hasText: alice.username }).waitFor();
+    assert.equal(await bob.page.locator('.call-history li.is-missed').count(), 0);
+
+    // Leave the site entirely before the first offer. Reopen the link that
+    // a system notification would target, without contacting a push provider.
+    await bob.page.goto('about:blank');
+    const firstOffer = alice.page.waitForResponse(r => r.url().endsWith('/web/signaling/send'));
+    await alice.page.locator('#chatList .contact').hover();
+    await alice.page.locator('#chatList [data-call-mode=audio]').click();
+    assert.equal((await (await firstOffer).json()).ok, true);
+    await bob.page.goto(bob.origin + '/chat#calls', { waitUntil: 'domcontentloaded' });
+    await bob.page.locator('.call-overlay[data-state="incoming"] #acceptBtn').waitFor();
+    assert.equal(await bob.page.locator('.call-history').isVisible(), false);
+    await alice.page.locator('#hangupBtn').click();
+    await bob.page.locator('.call-overlay.open').waitFor({ state: 'hidden' });
+    await bob.page.locator('#callHistoryBtn').click();
+    await bob.page.locator('.history-filters button').last().click();
+    const missed = bob.page.locator('.call-history li.is-missed').filter({ hasText: alice.username });
+    await missed.waitFor();
+    assert.equal(await bob.page.locator('.call-history li').count(), 1);
+    await missed.locator('button').first().click();
+    await alice.page.locator('.call-overlay[data-state="incoming"] #rejectBtn').click();
+    await Promise.all(pages.map(page => page.locator('.call-overlay.open').waitFor({ state: 'hidden' })));
+    console.log('WEBRTC_OK', JSON.stringify({ caller, receiver, presentation: true, settings: true,
+        history: true, closed: true, lateJoin: true, missed: true, redial: true }));
 } finally {
     await browser.close();
 }

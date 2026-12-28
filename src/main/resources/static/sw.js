@@ -1,0 +1,58 @@
+// Cache only the offline notice and brand icon. Never cache authenticated HTML or API data.
+const offlineCache = 'aphrodite-offline-v1';
+const icon = '/images/aphrodite-192.png';
+self.addEventListener('install', event => {
+    event.waitUntil(caches.open(offlineCache).then(c => c.addAll(['/offline.html', icon])));
+});
+self.addEventListener('activate', event => {
+    event.waitUntil((async () => {
+        for (const key of await caches.keys()) {
+            if (key.startsWith('aphrodite-offline-') && key !== offlineCache) await caches.delete(key);
+        }
+        await self.clients.claim();
+    })());
+});
+self.addEventListener('fetch', event => {
+    const { request } = event;
+    if (request.method !== 'GET' || new URL(request.url).origin !== self.location.origin) return;
+    if (request.mode === 'navigate') {
+        event.respondWith(fetch(request).catch(() => caches.match('/offline.html')));
+    } else if (new URL(request.url).pathname === icon) {
+        event.respondWith(caches.match(icon).then(r => r || fetch(request)));
+    }
+});
+const labels = {
+    it: ['Nuovo messaggio', 'Chiamata in arrivo'],
+    en: ['New message', 'Incoming call'],
+    ru: ['Новое сообщение', 'Входящий звонок']
+};
+self.addEventListener('push', event => {
+    event.waitUntil((async () => {
+        let data;
+        try { data = event.data.json(); } catch { data = {}; }
+        const call = data?.kind === 'call';
+        const peer = String(data?.peer || '');
+        const lang = Object.hasOwn(labels, data?.lang) ? data.lang : 'it';
+        const target = call ? '/chat#calls' : '/chat?peer=' + encodeURIComponent(peer);
+        await self.registration.showNotification('Aphrodite', {
+            body: labels[lang][call ? 1 : 0], icon, tag: call ? 'call' : 'message-' + peer,
+            data: { target, call }, renotify: call
+        });
+    })());
+});
+self.addEventListener('notificationclick', event => {
+    event.notification.close();
+    event.waitUntil((async () => {
+        const { target, call } = event.notification.data || {};
+        const path = new URL(target || '/chat', self.location.origin);
+        if (path.origin !== self.location.origin || path.pathname !== '/chat') return;
+        const windows = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
+        const chat = windows.find(client => new URL(client.url).pathname === '/chat');
+        if (chat) {
+            await chat.focus();
+            chat.postMessage({ type: call ? 'open-calls' : 'open-peer', peer: path.searchParams.get('peer') });
+        } else {
+            await self.clients.openWindow(path.href);
+        }
+    })());
+});

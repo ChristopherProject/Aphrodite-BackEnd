@@ -101,4 +101,26 @@ class RedisChatRelayTest {
         });
         metrics.close();
     }
+
+    @Test
+    void typingAndStateFramesRelayOnlyMetadataToValidParticipants() throws Exception {
+        doReturn(Flux.never()).when(redis).listenToChannel(CHANNEL);
+        when(redis.convertAndSend(eq(CHANNEL), anyString())).thenReturn(Mono.just(1L));
+        relay.start();
+        relay.publish("alice", event("chat-typing").put("typing", true));
+        relay.publish("eve", event("chat-state"));
+        relay.publish("bob", event("chat-typing").put("typing", "true"));
+        relay.publish("bob", event("chat-typing").put("typing", false).put("message", "private"));
+        relay.publish("alice", event("chat-state").put("muted", true));
+        var body = ArgumentCaptor.forClass(String.class);
+        verify(redis, timeout(3000).times(2)).convertAndSend(eq(CHANNEL), body.capture());
+        var indicator = mapper.readTree(body.getAllValues().get(0));
+        assertTrue(indicator.path("typing").isBoolean());
+        assertFalse(indicator.path("typing").booleanValue());
+        assertFalse(indicator.has("message"));
+        var state = mapper.readTree(body.getAllValues().get(1));
+        assertEquals("chat-state", state.path("type").textValue());
+        assertFalse(state.has("muted"));
+        assertFalse(state.has("message_id"));
+    }
 }

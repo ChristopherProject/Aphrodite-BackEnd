@@ -66,7 +66,7 @@ public class GroupController {
     @GetMapping("/{groupId}")
     public ResponseEntity<Map<String, Object>> info(@AuthUser AuthenticatedUser caller,
                                                     @PathVariable String groupId) {
-        return ResponseEntity.ok(groups.view(groupId));
+        return ResponseEntity.ok(groups.view(caller.userId(), groupId));
     }
 
     /***

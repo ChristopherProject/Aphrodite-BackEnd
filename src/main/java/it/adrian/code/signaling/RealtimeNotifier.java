@@ -2,19 +2,31 @@ package it.adrian.code.signaling;
 
 import com.fasterxml.jackson.databind.node.JsonNodeFactory;
 import com.fasterxml.jackson.databind.node.ObjectNode;
+import it.adrian.code.service.WebPushService;
 import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
+import org.springframework.context.ApplicationEventPublisher;
+import org.springframework.context.ApplicationEventPublisherAware;
 import org.springframework.stereotype.Component;
 
 import java.util.Optional;
+import java.util.Set;
 
 /** Single-device call control and multi-device direct chat notifications. */
 @Component
+@Slf4j
 @RequiredArgsConstructor
-public class RealtimeNotifier {
+public class RealtimeNotifier implements ApplicationEventPublisherAware {
 
     private final SseSignalingHub hub;
     private final Optional<RedisChatRelay> relay;
     private final Optional<RedisCallRelay> calls;
+    private ApplicationEventPublisher events;
+
+    @Override
+    public void setApplicationEventPublisher(ApplicationEventPublisher publisher) {
+        this.events = publisher;
+    }
 
     public void notifyHangup(String toUserId, String fromUserId, String callId) {
         ObjectNode env = JsonNodeFactory.instance.objectNode();
@@ -37,6 +49,14 @@ public class RealtimeNotifier {
                 incoming.put("preview", preview.length() > 80 ? preview.substring(0, 77) + "..." : preview);
             }
             deliver(to, incoming);
+            if (events != null) {
+                try {
+                    events.publishEvent(new WebPushService.DirectMessage(to, from));
+                } catch (RuntimeException error) {
+                    // Persistence succeeded. A notification failure must never prompt a duplicate send.
+                    log.warn("Failed to enqueue a direct message push notification", error);
+                }
+            }
         }
         // Synchronize the sender's other tabs without an incoming-message toast.
         deliver(from, event);
@@ -46,6 +66,35 @@ public class RealtimeNotifier {
         ObjectNode event = chatEvent(from, to, messageId);
         deliver(from, event);
         if (!from.equals(to)) deliver(to, event);
+    }
+
+    public void notifyTyping(String from, String to, boolean typing) {
+        deliver(to, JsonNodeFactory.instance.objectNode().put("type", "chat-typing")
+                .put("from", from).put("to", to).put("typing", typing));
+    }
+
+    /** Receipt changes are visible to both sides, personal preferences only to their owner. */
+    public void notifyChatState(String from, String to, boolean both) {
+        ObjectNode event = JsonNodeFactory.instance.objectNode().put("type", "chat-state")
+                .put("from", from).put("to", to);
+        deliver(from, event);
+        if (both && !from.equals(to)) deliver(to, event);
+    }
+
+    /** A batch needs one refresh in the reader's other tabs, not one per peer. */
+    public void notifyReceipts(String owner, Set<String> peers) {
+        if (peers.isEmpty()) return;
+        if (peers.size() == 1) {
+            notifyChatState(owner, peers.iterator().next(), true);
+            return;
+        }
+        notifyChatState(owner, owner, false);
+        for (String peer : peers) {
+            if (!peer.equals(owner)) {
+                deliver(peer, JsonNodeFactory.instance.objectNode().put("type", "chat-state")
+                        .put("from", owner).put("to", peer));
+            }
+        }
     }
 
     private ObjectNode chatEvent(String from, String to, String messageId) {

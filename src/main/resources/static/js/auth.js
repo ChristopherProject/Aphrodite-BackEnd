@@ -42,6 +42,7 @@
     document.querySelectorAll('[data-logout]').forEach(btn => {
         btn.addEventListener('click', async e => {
             e.preventDefault();
+            await window.aphroditePush?.disconnect().catch(() => {});
             const res = await fetch('/web/logout', { method: 'POST' });
             const json = await res.json().catch(() => ({ redirect: '/login' }));
             window.location.href = json.redirect || '/login';

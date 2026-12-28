@@ -6,6 +6,7 @@ window.inbox = (() => {
     const search = document.getElementById('contactSearch');
     const filters = list.querySelectorAll('[data-filter]');
     const write = document.getElementById('newChat');
+    const directory = window.AphroditePeople?.directory(document.getElementById('findContact'), search, contacts);
     let filter = 'all';
     let composing = false;
 
@@ -13,13 +14,15 @@ window.inbox = (() => {
         const query = search.value.trim().toLocaleLowerCase();
         let visible = 0;
         for (const item of contacts.values()) {
-            const matches = filter === 'all' || (filter === 'unread'
-                ? item.querySelector('.unread-badge')
-                : item.querySelector('.contact-status.online'));
+            const archived = item.dataset.archived === 'true';
+            const matches = composing || (filter === 'archived' ? archived : !archived && (
+                filter === 'all' || (filter === 'unread'
+                    ? item.querySelector('.unread-badge')
+                    : item.querySelector('.contact-status.online'))));
             item.hidden = !matches || !item.dataset.username.toLocaleLowerCase().includes(query);
             if (!item.hidden) visible++;
         }
-        document.getElementById('noContacts').hidden = visible > 0;
+        document.getElementById('noContacts').hidden = composing || visible > 0;
     }
 
     function chooseFilter(value) {
@@ -33,6 +36,7 @@ window.inbox = (() => {
         list.classList.toggle('composing', value);
         write.setAttribute('aria-pressed', value);
         search.value = '';
+        directory?.(value);
         chooseFilter('all');
         if (value) search.focus();
     }
@@ -68,7 +72,7 @@ window.inbox = (() => {
         if (!item) return;
         const line = item.querySelector('.contact-preview');
         const text = row?.message || '';
-        line.textContent = /^https?:\/\/\S+\.(webm|ogg|mp3|m4a|mp4|jpe?g|png|gif)(\?\S*)?$/i.test(text)
+        line.textContent = /^(?:https?:\/\/|\/media\/)\S+\.(webm|ogg|mp3|m4a|mp4|jpe?g|png|gif)(\?\S*)?$/i.test(text)
             ? window.t('ui.chat.media') : text.slice(0, 100);
         line.dataset.messageId = row?._id || '';
         const date = parse(row?.timestamp);
@@ -97,6 +101,7 @@ window.inbox = (() => {
 
     function select(item) {
         if (composing) compose(false);
+        if (item.dataset.archived === 'true' && filter !== 'archived') chooseFilter('archived');
         const portrait = item.querySelector('.avatar-wrap').firstElementChild.cloneNode(true);
         document.getElementById('activeAvatar').replaceChildren(portrait);
         document.getElementById('activeName').textContent = item.dataset.username;
@@ -106,5 +111,28 @@ window.inbox = (() => {
         search.blur();
     }
 
-    return { select, history, time, preview, invalidate, apply };
+    document.addEventListener('DOMContentLoaded', () => {
+        const url = new URL(location.href);
+        const peer = url.searchParams.get('peer');
+        if (!peer || !contacts.has(peer)) return;
+        const showNotice = url.searchParams.get('requested') === '1';
+        url.searchParams.delete('peer');
+        url.searchParams.delete('requested');
+        window.history.replaceState(window.history.state, '', url);
+        contacts.get(peer).querySelector('.contact-open').click();
+        if (showNotice) {
+            const notice = document.createElement('p');
+            notice.className = 'request-notice';
+            notice.setAttribute('role', 'status');
+            const translate = () => { notice.textContent = window.t('ui.people.sent'); };
+            if (window.aphroditeI18nReady) translate();
+            else document.addEventListener('i18n-ready', translate, { once: true });
+            document.getElementById('chatHeader').after(notice);
+            setTimeout(() => notice.remove(), 6000);
+            list.addEventListener('click', () => notice.remove(), { once: true });
+        }
+    }, { once: true });
+
+    const pickContact = () => window.AphroditePeople.pickContact(contacts);
+    return { select, history, time, preview, invalidate, apply, pickContact };
 })();

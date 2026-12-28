@@ -11,6 +11,7 @@ import org.springframework.stereotype.Controller;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.ResponseBody;
 import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
 
@@ -34,8 +35,9 @@ public class WebSignalingController {
      * @return long-lived SSE stream of signaling events
      */
     @GetMapping(value = "/web/events", produces = MediaType.TEXT_EVENT_STREAM_VALUE)
-    public SseEmitter events(@AuthUser AuthenticatedUser caller) {
-        return sseHub.connect(caller.userId());
+    public SseEmitter events(@AuthUser AuthenticatedUser caller,
+                             @RequestParam(defaultValue = "false") boolean callsOnly) {
+        return sseHub.connect(caller.userId(), callsOnly);
     }
 
     /***

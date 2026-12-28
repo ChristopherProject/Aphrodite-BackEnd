@@ -195,7 +195,12 @@ public class RedisCallRelay {
         ObjectNode event = mapper.createObjectNode().put("type", type).put("callId", call)
                 .put("from", from).put("to", to);
         switch (type) {
-            case "incoming-offer", "answer" -> event.set("sdp", frame.path("sdp"));
+            case "incoming-offer", "answer" -> {
+                event.set("sdp", frame.path("sdp"));
+                // Voice calls can negotiate a dormant video sender for optional
+                // screen sharing without asking either party for camera access.
+                if ("audio".equals(frame.path("mode").asText())) event.put("mode", "audio");
+            }
             case "ice-candidate" -> event.set("candidate", frame.path("candidate"));
             case "hangup" -> { }
             default -> { return null; }

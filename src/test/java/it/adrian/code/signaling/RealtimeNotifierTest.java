@@ -1,10 +1,13 @@
 package it.adrian.code.signaling;
 
 import com.fasterxml.jackson.databind.node.ObjectNode;
+import it.adrian.code.service.WebPushService;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
+import org.springframework.context.ApplicationEventPublisher;
 
 import java.util.Optional;
+import java.util.Set;
 
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.Mockito.*;
@@ -13,6 +16,29 @@ class RealtimeNotifierTest {
     private final SseSignalingHub hub = mock(SseSignalingHub.class);
     private final RedisChatRelay relay = mock(RedisChatRelay.class);
     private final RealtimeNotifier notifier = new RealtimeNotifier(hub, Optional.of(relay), Optional.empty());
+
+    @Test
+    void onlyNewIncomingMessagesEnqueuePushWithoutMessageBodies() {
+        var events = mock(ApplicationEventPublisher.class);
+        notifier.setApplicationEventPublisher(events);
+        notifier.notifyNewMessage("bob", "alice", "m", "text");
+        notifier.notifyChange("bob", "alice", "m");
+        notifier.notifyNewMessage("alice", "alice", "n", "note");
+        notifier.notifyTyping("alice", "bob", true);
+        verify(events).publishEvent(new WebPushService.DirectMessage("bob", "alice"));
+        verifyNoMoreInteractions(events);
+    }
+
+    @Test
+    void preferenceInvalidationIsLocalToOwnerAndReceiptsCoalesceAcrossTabs() {
+        notifier.notifyChatState("a", "b", false);
+        verify(hub).pushToAll(eq("a"), argThat(frame -> "chat-state".equals(frame.path("type").asText())));
+        verifyNoMoreInteractions(hub);
+        clearInvocations(hub);
+        notifier.notifyReceipts("a", Set.of("b", "c"));
+        for (String id : Set.of("a", "b", "c")) verify(hub).pushToAll(eq(id), any());
+        verifyNoMoreInteractions(hub);
+    }
 
     @Test
     void senderSyncIsSilentAndIncomingToastHasABoundedPreview() {

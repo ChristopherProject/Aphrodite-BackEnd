@@ -48,6 +48,32 @@ class CallLifecycleIntegrationTest {
     }
 
     @Test
+    void onlyUnansweredIncomingCallsAreMissedAndHistoryIsScopedAndPaginated() {
+        var first = at(0);
+        String expired = first.tryCreate("alice", "bob", "video").orElseThrow();
+        assertTrue(at(59).history("bob", null, null, true, 10).isEmpty());
+        var next = at(60);
+        var missed = next.history("bob", null, null, true, 10);
+        assertEquals(1, missed.size());
+        assertEquals(expired, missed.get(0).getString("_id"));
+        assertEquals("video", missed.get(0).getString("mode"));
+        assertTrue(next.history("alice", null, null, true, 10).isEmpty());
+        String accepted = next.tryCreate("alice", "bob").orElseThrow();
+        assertTrue(next.answer(accepted, "bob", true).isPresent());
+        assertTrue(next.end(accepted, "bob", true).isEmpty(), "losing tab cannot end accepted call");
+        assertTrue(next.end(accepted, "alice").isPresent());
+        String rejected = next.tryCreate("alice", "bob").orElseThrow();
+        assertTrue(next.answer(rejected, "bob", false).isPresent());
+        assertTrue(next.history("stranger", null, null, false, 10).isEmpty());
+        assertEquals(1, next.history("bob", null, null, true, 10).size());
+        var head = next.history("bob", null, null, false, 1).get(0);
+        var tail = next.history("bob", head.getString("created_at"), head.getString("_id"), false, 10);
+        assertEquals(2, tail.size());
+        assertNotEquals(head.getString("_id"), tail.get(0).getString("_id"));
+        assertEquals(expired, tail.get(tail.size() - 1).getString("_id"));
+    }
+
+    @Test
     void timedOutOfferCannotBeAnsweredAndReleasesBothParticipants() {
         var first = at(0);
         String id = first.tryCreate("a", "b").orElseThrow();

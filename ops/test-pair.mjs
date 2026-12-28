@@ -92,11 +92,12 @@ async function addContact(user, peer) {
     assert.equal(ok, true, 'Add synthetic contact');
 }
 
-export async function makePair(browser, useBalancer = false) {
+export async function makePair(browser, useBalancer = false, addFriends = true) {
     const [alice, bob] = await Promise.all([
         account(browser, useBalancer ? balanced : first),
         account(browser, useBalancer ? balanced : second)
     ]);
+    if (!addFriends) return { alice, bob };
     await Promise.all([addContact(alice, bob), addContact(bob, alice)]);
     await Promise.all([alice, bob].map(async user => {
         await user.page.reload({ waitUntil: 'domcontentloaded' });
