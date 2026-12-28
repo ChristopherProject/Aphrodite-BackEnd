@@ -56,6 +56,11 @@ jobs:
           grep 'SSE_LOAD connections=' "$RUNNER_TEMP/sse-load.log" >> "$GITHUB_STEP_SUMMARY"
       - name: Include self-hosted browser libraries
         run: sh ops/browser-libs.sh
+      - name: Check the independent Go client and the packaged secret chat library
+        working-directory: ops/protocol-client
+        run: |
+          go test -v *.go
+          node --test box.test.cjs
       - name: Package WAR
         run: mvn -B -ntp -DskipTests package
 

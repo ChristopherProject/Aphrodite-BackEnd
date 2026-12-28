@@ -42,6 +42,7 @@ Back up existing data before switching profiles.
 
 ## Documentation
 
+- [Versioned protocol contracts, shared test vectors and offline reference client](docs/protocols/v1/README.md)
 - [BACKEND.md](BACKEND.md) — services, Mongo schema, REST and SSE
   surface, auth model, privacy and moderation primitives.
 - [FRONTEND.md](FRONTEND.md) — JSP/JS/CSS UI that ships in the same WAR.

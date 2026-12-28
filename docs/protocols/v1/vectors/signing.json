@@ -1,0 +1,159 @@
+{
+  "version": 1,
+  "sessions": [
+    {
+      "bootstrap": {
+        "chainKeyId": "fixture-1",
+        "chainKey": "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8=",
+        "chainIndex": 0
+      },
+      "steps": [
+        {
+          "kind": "http",
+          "method": "get",
+          "url": "/api/fixture?sort=recent&tag=a%20b&tag=c",
+          "body": "",
+          "auth": {
+            "keyId": "fixture-1",
+            "index": "0",
+            "timestamp": "1700000000",
+            "nonce": "000102030405060708090a0b0c0d0e0f",
+            "signature": "f1dd3a44422a6efc2b4484e2d36302dffe84423da874f6c9ee860a772f541d9d"
+          }
+        },
+        {
+          "kind": "signal",
+          "body": "{\"type\":\"incoming-offer\",\"to\":\"beta\",\"callId\":\"demo-1\",\"mode\":\"audio\",\"sdp\":{\"type\":\"offer\",\"sdp\":\"v=0\\r\\ns=Fixture\\r\\n\"}}",
+          "auth": {
+            "keyId": "fixture-1",
+            "index": "0",
+            "timestamp": "1700000001",
+            "nonce": "101112131415161718191a1b1c1d1e1f",
+            "signature": "8e5d18a31747ba9fa50d088988ea31c49a0ac74444fffc1ab14756b630d9929c"
+          }
+        },
+        {
+          "kind": "http",
+          "method": "POST",
+          "url": "https://fixture.invalid/api/fixture?x=1#notes",
+          "body": "{\"message\":\"Città ☀️\\nこんにちは\",\"data\":[true,42,null]}",
+          "auth": {
+            "keyId": "fixture-1",
+            "index": "1",
+            "timestamp": "1700000002",
+            "nonce": "202122232425262728292a2b2c2d2e2f",
+            "signature": "dee23e87166d902533579b35956ec2c04c04630fe686b4696050e00025adf599"
+          }
+        },
+        {
+          "kind": "signal",
+          "reload": true,
+          "body": "{\"type\":\"ice-candidate\",\"to\":\"beta\",\"callId\":\"demo-1\",\"candidate\":{\"sdpMid\":\"0\",\"sdpMLineIndex\":0}}",
+          "auth": {
+            "keyId": "fixture-1",
+            "index": "1",
+            "timestamp": "1700000003",
+            "nonce": "303132333435363738393a3b3c3d3e3f",
+            "signature": "1080ab0a33bc97acde035ed7666f32357f909d047e78a4c8acf673e2bc68e65c"
+          }
+        },
+        {
+          "kind": "signal",
+          "body": "{\"type\":\"hangup\",\"to\":\"beta\",\"callId\":\"demo-1\"}",
+          "auth": {
+            "keyId": "fixture-1",
+            "index": "2",
+            "timestamp": "1700000004",
+            "nonce": "404142434445464748494a4b4c4d4e4f",
+            "signature": "5e96b06d49bcb9046bfd1af3eef9034eec565c32e85c8fe23c543c0057cc4ff6"
+          }
+        },
+        {
+          "kind": "http",
+          "reload": true,
+          "method": "PUT",
+          "url": "/api/fixture/1",
+          "body": "{\"kept\": true, \"text\": \"é\"}\n",
+          "auth": {
+            "keyId": "fixture-1",
+            "index": "2",
+            "timestamp": "1700000005",
+            "nonce": "505152535455565758595a5b5c5d5e5f",
+            "signature": "e64e44941b1c9614e8c241ffbef6f3f2b46eee45c38f0d4377156e92b0e6acd5"
+          }
+        },
+        {
+          "kind": "http",
+          "method": "DELETE",
+          "url": "/api/fixture/1",
+          "body": "",
+          "auth": {
+            "keyId": "fixture-1",
+            "index": "3",
+            "timestamp": "1700000006",
+            "nonce": "606162636465666768696a6b6c6d6e6f",
+            "signature": "f33b7d5f1f29a62859256168eae43fda898ba0832b65de6793816b5841180dce"
+          }
+        }
+      ]
+    },
+    {
+      "bootstrap": {
+        "chainKeyId": "fixture-2",
+        "chainKey": "ICEiIyQlJicoKSorLC0uLzAxMjM0NTY3ODk6Ozw9Pj8=",
+        "chainIndex": 0
+      },
+      "steps": [
+        {
+          "kind": "signal",
+          "body": "{\"type\":\"answer\",\"to\":\"alpha\",\"callId\":\"demo-2\",\"sdp\":{\"type\":\"answer\",\"sdp\":\"v=0\\r\\ns=Été\\r\\n\"}}",
+          "auth": {
+            "keyId": "fixture-2",
+            "index": "0",
+            "timestamp": "1700000007",
+            "nonce": "707172737475767778797a7b7c7d7e7f",
+            "signature": "315b28b5497d135aea57dce3a46d4df0adf0e3f8987ff30b7eba9aa0ce1dce82"
+          }
+        },
+        {
+          "kind": "http",
+          "method": "POST",
+          "url": "/api/fixture",
+          "body": "{\"message\":\"Привіт 👋\",\"quote\":\"\\\"caffè\\\"\"}",
+          "auth": {
+            "keyId": "fixture-2",
+            "index": "0",
+            "timestamp": "1700000008",
+            "nonce": "808182838485868788898a8b8c8d8e8f",
+            "signature": "5ef40427892921be10bdb4ea7b11e42642c48334ccc49add4411d2cb27dc7502"
+          }
+        },
+        {
+          "kind": "signal",
+          "reload": true,
+          "body": "{\"type\":\"hangup\",\"to\":\"alpha\",\"callId\":\"demo-2\"}",
+          "auth": {
+            "keyId": "fixture-2",
+            "index": "1",
+            "timestamp": "1700000009",
+            "nonce": "909192939495969798999a9b9c9d9e9f",
+            "signature": "0d972aee1b2a887a8f7df7daa96f8944cd28fb3d04548ac334da7a29d5f83623"
+          }
+        },
+        {
+          "kind": "http",
+          "method": "GET",
+          "url": "/api/fixture?space=one+two&zero=0",
+          "body": "",
+          "auth": {
+            "keyId": "fixture-2",
+            "index": "1",
+            "timestamp": "1700000010",
+            "nonce": "a0a1a2a3a4a5a6a7a8a9aaabacadaeaf",
+            "signature": "82b94373d6241cdb10d63e79d699a898379531e885a753163e1857c337d6d16b"
+          }
+        }
+      ]
+    }
+  ]
+}
