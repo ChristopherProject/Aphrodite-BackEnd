@@ -5,8 +5,9 @@ Spring MVC renders JSP and JSTL views. Plain JavaScript updates the page through
 backend and has no separate build step.
 
 Follow the [setup guide](README.md), open `/chat` and sign in. Use HTTPS or
-localhost for calls, voice notes, queued texts, secret chat and the service worker. For a
-two-person test, use separate browser profiles so each has its own session.
+localhost for calls, voice notes, queued texts, secret chat and the service
+worker. For a two-person test, use separate browser profiles so each has its
+own session.
 
 ## Navigation and appearance
 
@@ -117,6 +118,8 @@ Expiration cannot remove copies a recipient has already saved elsewhere.
 
 The lock button switches to **Secret chat**. The browser encrypts messages
 and attachments before sending. History and the pending outbox use IndexedDB.
+The client also syncs an encrypted history backup automatically using a key
+provided by the server. It can restore that history on another signed-in device.
 Reopening secret mode retries pending messages. Search scans the secret
 messages displayed on this device. The client keeps secret unread IDs locally
 and skips direct-message read receipts and typing updates in this mode.
@@ -230,6 +233,7 @@ styles, the web manifest and `sw.js` live in
 | Authentication | `register.js`, `login.js` and `qr-login.js` handle sign-up, login and recovery. `refresh.js` renews the session. `auth.js` checks session continuity and handles sign-out. `settings.js` manages verification, sessions, export and deletion. |
 | Contacts | `people.js` provides account lookup and recipient selection. `contact-requests.js` updates the badge and opens the request list. |
 | Direct messages | `inbox.js` renders contacts, `direct.js` handles receipts and preferences, and `chat-history.js` reconciles pages. Load `direct-outbox.js` before `chat-tools.js` and `chat.js` for retries, scheduling, folders, global search and the composer. |
+| Secret chats | `secret-chat.js` uses `secret-chat-store.js`, `secret-chat-crypto.js` and `secret-chat-backup.js` to store, encrypt and sync history. |
 | Social | `layout/room.jspf`, `layout/room-row.jspf` and `groups.js` serve groups and channels. `feed.js` manages the timeline and `stories.js` the story viewer. `reports.js` handles submissions and moderation. |
 | Calls and push | Load `call-devices.js` and `call-history.js` before `call.js`. `room-video.js` handles group calls. `pwa.js` registers `/sw.js` and manages installation and push subscriptions. |
 

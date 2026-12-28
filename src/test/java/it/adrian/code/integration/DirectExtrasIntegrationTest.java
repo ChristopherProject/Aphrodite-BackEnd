@@ -127,8 +127,9 @@ class DirectExtrasIntegrationTest {
         var work = CompletableFuture.runAsync(first::dispatch);
         second.dispatch();
         work.join();
-        assertEquals(1, messages.conversation("b", "a").size());
-        verify(events, times(1)).notifyNewMessage(eq("b"), eq("a"), anyString(), eq("Later"));
+        var delivered = messages.conversation("b", "a");
+        assertEquals(1, delivered.size());
+        verify(events, times(1)).notifyNewMessage("b", "a", delivered.get(0).getString("_id"), "Later");
         var cancel = UUID.randomUUID().toString();
         first.submit("a", "b", cancel, "Cancelled", null, future, 0);
         assertTrue(second.cancel("a", "b", cancel));
