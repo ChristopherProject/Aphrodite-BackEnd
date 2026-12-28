@@ -44,6 +44,7 @@
         if (e.target.closest('button[data-call-user]')?.dataset.callUser) return;
         const li = e.target.closest('.contact');
         if (!li) return;
+        stopRecording();
         document.querySelectorAll('.contact.active').forEach(n => n.classList.remove('active'));
         li.classList.add('active');
         saveDraft();
@@ -64,7 +65,7 @@
         secretRead++;
         activePeerId = null;
         secretMode = false;
-        if (recorder?.state === 'recording') recorder.stop();
+        stopRecording();
         messages.replaceChildren();
         messageInput.value = '';
         chatHeader.hidden = composer.hidden = chatStatus.hidden = true;
@@ -87,6 +88,7 @@
     async function toggleSecretMode() {
         if (!activePeerId || !secretPrivateKey) return;
         saveDraft();
+        stopRecording();
         secretMode = !secretMode;
         updateChatHeader();
         refreshActiveStatus();
@@ -190,7 +192,7 @@
             const body = parsed.kind === 'media'
                 ? `<div class="secret-media" data-msg-id="${escapeHtml(m.id)}">🔒 media…</div>`
                 : escapeHtml(parsed.text || '');
-            return `<div class="bubble secret ${mine ? 'me' : 'other'}">${body}${pending}<div class="meta">${escapeHtml(m.timestamp || '')} 🔒</div></div>`;
+            return `<div class="bubble secret ${mine ? 'me' : 'other'}">${body}${pending}<span class="meta" title="${escapeHtml(m.timestamp || '')}">${escapeHtml(window.inbox?.time(m.timestamp) ?? m.timestamp ?? '')}<svg class="icon" aria-hidden="true"><use href="#i-lock"/></svg></span></div>`;
         }).join('');
         if (follow) messages.scrollTop = messages.scrollHeight;
 
@@ -392,8 +394,7 @@
 
     function setPicker(open) {
         stickerBtn.ariaExpanded = String(open);
-        if (open) stickerPicker.classList.add('open');
-        else stickerPicker.classList.remove?.('open');
+        stickerPicker.classList.toggle('open', open);
     }
 
     stickerBtn.addEventListener('click', () => setPicker(stickerBtn.ariaExpanded !== 'true'));
@@ -420,7 +421,10 @@
     messages.addEventListener('toggle', e => {
         const menu = e.target;
         if (menu.open && menu.matches('.message-menu')) {
-            menu.querySelector('.actions').scrollIntoView({ block: 'nearest', inline: 'nearest' });
+            const box = messages.getBoundingClientRect();
+            const top = menu.querySelector('summary').getBoundingClientRect().top;
+            const height = menu.querySelector('.actions').offsetHeight;
+            menu.classList.toggle('above', top + 32 + height > box.bottom && top - height > box.top);
         }
     }, true);
 
@@ -505,7 +509,16 @@
 
     const voiceBtn = document.getElementById('voiceBtn');
     let recorder = null;
-    let recorderChunks = [];
+    let recordingSession = 0;
+
+    // A draft recording belongs only to the conversation that started it.
+    function stopRecording() {
+        recordingSession++;
+        if (recorder?.state === 'recording') {
+            recorder.stop();
+            recorder.stream.getTracks().forEach(track => track.stop());
+        }
+    }
 
     if (voiceBtn) {
         document.addEventListener('aphrodite-call-start', () => { voiceBtn.disabled = true; });
@@ -521,9 +534,11 @@
                 return;
             }
             const recordingTarget = key();
+            const session = ++recordingSession;
+            let stream;
             try {
-                const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-                if (voiceBtn.disabled) {
+                stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+                if (voiceBtn.disabled || session !== recordingSession) {
                     stream.getTracks().forEach(track => track.stop());
                     return;
                 }
@@ -531,13 +546,14 @@
                     ? 'audio/webm;codecs=opus'
                     : (MediaRecorder.isTypeSupported('audio/mp4') ? 'audio/mp4' : '');
                 recorder = mime ? new MediaRecorder(stream, { mimeType: mime }) : new MediaRecorder(stream);
-                recorderChunks = [];
+                const recorderChunks = [];
+                const recording = recorder;
                 recorder.addEventListener('dataavailable', e => { if (e.data.size > 0) recorderChunks.push(e.data); });
                 recorder.addEventListener('stop', async () => {
-                    voiceBtn.classList.remove('recording');
+                    if (recording === recorder) voiceBtn.classList.remove('recording');
                     stream.getTracks().forEach(t => t.stop());
-                    if (recorderChunks.length === 0 || recordingTarget !== key()) return;
-                    const blob = new Blob(recorderChunks, { type: recorder.mimeType || 'audio/webm' });
+                    if (session !== recordingSession || recorderChunks.length === 0 || recordingTarget !== key()) return;
+                    const blob = new Blob(recorderChunks, { type: recording.mimeType || 'audio/webm' });
                     if (secretMode && secretPrivateKey) {
                         try {
                             await SecretChat.sendSecretMedia(
@@ -551,7 +567,7 @@
                         return;
                     }
                     const fd = new FormData();
-                    fd.append('audio', blob, 'voice.' + (recorder.mimeType.includes('mp4') ? 'm4a' : 'webm'));
+                    fd.append('audio', blob, 'voice.' + (recording.mimeType.includes('mp4') ? 'm4a' : 'webm'));
                     try {
                         await submit('/web/chat/' + activePeerId + '/voice', { method: 'POST', body: fd });
                         if (!connected && recordingTarget === key()) direct?.refresh();
@@ -562,7 +578,8 @@
                 recorder.start();
                 voiceBtn.classList.add('recording');
             } catch (e) {
-                alert('microphone access denied');
+                stream?.getTracks().forEach(track => track.stop());
+                if (session === recordingSession) alert(window.t('ui.call.micDenied'));
             }
         });
     }

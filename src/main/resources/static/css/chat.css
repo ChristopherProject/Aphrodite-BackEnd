@@ -140,7 +140,7 @@
 .contact-meta:has(.unread-badge) :is(.contact-preview, .contact-status) { grid-column-end: 2; }
 .contact-meta .unread-badge { grid-area: 2/2; justify-self: end; min-width: 20px; height: 20px; line-height: 18px; padding: 1px 5px; font-size: 11px; }
 .contact-meta:has(.unread-badge) .contact-time, .contact.active .contact-time { color: var(--accent); }
-.chat-list:not(.composing) .contact-preview:not(:empty) + .contact-status,
+.chat-list:not(.composing) .contact-preview:not(:empty) ~ .contact-status,
 .contact-preview:empty { display: none; }
 .contact-calls {
     display: flex;
@@ -195,7 +195,7 @@
 #chatStatus { margin: 6px 0; background: #fff3f4; }
 .chat-pane .messages {
     padding: 24px var(--gutter);
-    gap: 12px;
+    gap: 11px;
     overscroll-behavior: contain;
     scrollbar-width: thin;
     scrollbar-color: #797bb752 transparent;
@@ -250,8 +250,8 @@
 }
 .chat-pane .bubble :is(audio.inline-voice, video.inline-video, .secret-media img) { max-width: min(100%, 280px); }
 .chat-pane .music-card { min-width: 0; }
-.bubble .message-menu { position: absolute; top: 6px; left: calc(100% + 4px); }
-.bubble.me .message-menu { left: auto; right: calc(100% + 4px); }
+.message-menu summary { position: absolute; top: 5px; left: 100%; }
+.bubble.me .message-menu summary { left: auto; right: 100%; }
 .message-menu summary { list-style: none; background: #fffffff5; width: 32px; height: 32px; opacity: 0; }
 .message-menu summary::-webkit-details-marker { display: none; }
 .message-menu .icon { width: 18px; }
@@ -267,12 +267,14 @@
     box-shadow: 0 3px 14px #35366921;
     padding: 5px;
     position: absolute;
-    top: 33px;
-    right: 0;
+    top: 37px;
+    left: 0;
+    margin: 0;
     z-index: 4;
     border-radius: 14px;
 }
-.bubble.me .message-menu .actions { right: auto; left: 0; transform: translateX(-45%); }
+.bubble.me .message-menu .actions { left: auto; right: 0; }
+.bubble .message-menu.above[open] .actions { top: auto; bottom: calc(100% - 5px); }
 .message-menu .actions button { padding: 8px; border: 0; opacity: 1; }
 .message-menu .actions button:hover { background: var(--bg); }
 .message-menu .actions [data-action=delete] { color: var(--danger); }
@@ -336,7 +338,8 @@
     .filters button { padding-inline: 12px; }
 }
 @media (hover: none) {
-    .message-menu summary { opacity: .75; width: 28px; height: 28px; }
+    .message-menu summary { width: 32px; height: 32px; }
+    .message-menu:not([open]) summary:not(:focus) { opacity: .68; background: transparent; color: var(--text); }
 }
 @media (max-height: 480px) {
     .inbox { padding-block: 6px; }

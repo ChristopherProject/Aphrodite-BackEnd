@@ -17,7 +17,7 @@ function client(respond) {
     const timers = new Set();
     function element(id) {
         return {
-            value: '', dataset: {}, hidden: true, classList: { add() {}, remove() {} },
+            value: '', dataset: {}, hidden: true, classList: { add() {}, remove() {}, toggle() {} },
             addEventListener(type, fn) { (events[id + ':' + type] ??= []).push(fn); },
             appendChild() {}, querySelector() { return null; },
             children: [], scrollTop: 0, clientHeight: 100,
