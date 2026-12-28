@@ -16,8 +16,8 @@ import java.util.Map;
 
 /**
  * Browser-facing call lifecycle endpoints. Bridges the JS WebRTC client to the
- * persistent call state — WebRTC media flows over SSE/HTTP signaling
- * peer-to-peer channel once both peers are connected.
+ * persistent call state. SSE and HTTP carry signaling messages. WebRTC
+ * carries the microphone and optional video tracks.
  */
 @Controller
 @RequiredArgsConstructor
@@ -29,7 +29,7 @@ public class WebCallController {
      *
      * @param caller authenticated user (the caller)
      * @param calleeId callee user id
-     * @return {@code {ok, call_id}} on success.
+     * @return {@code {ok, call_id, ring_seconds}} on success.
      */
     @PostMapping("/web/call/initiate/{calleeId}")
     @ResponseBody
@@ -40,6 +40,7 @@ public class WebCallController {
                 id -> {
                     r.put("ok", true);
                     r.put("call_id", id);
+                    r.put("ring_seconds", calls.ringSeconds());
                 },
                 () -> {
                     r.put("ok", false);
@@ -66,12 +67,13 @@ public class WebCallController {
         return r;
     }
 
-    /***
-     *
-     * @param caller authenticated user (must be involved)
-     * @param callId unique call id
-     * @return success flag.
-     */
+    /** Renew this participant's presence only while both parties are still connected. */
+    @PostMapping("/web/call/{callId}/heartbeat")
+    @ResponseBody
+    public Map<String, Boolean> heartbeat(@AuthUser AuthenticatedUser caller, @PathVariable String callId) {
+        return Map.of("ok", calls.heartbeat(callId, caller.userId()));
+    }
+
     @PostMapping("/web/call/{callId}/end")
     @ResponseBody
     public Map<String, Object> end(@AuthUser AuthenticatedUser caller,

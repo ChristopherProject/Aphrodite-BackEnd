@@ -2,24 +2,49 @@
 (function () {
     if (!window.APHRODITE || !window.APHRODITE.meId) return;
 
-    const ICE_SERVERS = [{ urls: 'stun:stun.l.google.com:19302' }];
     const INITIAL_RETRY_MS = 2000;
     const MAX_RETRY_MS = 20000;
 
     let eventSource = null;
     let retryWindow = INITIAL_RETRY_MS;
-    let pc = null;
-    let localStream = null;
-    let activeCallId = null;
-    let activePeerId = null;
-    let pendingCandidates = [];
-    let starting = false;
+    let active = null;
+    let noticeTimer;
+    const fallback = {
+        "audio": "Chiamata vocale",
+        "video": "Videochiamata",
+        "preparing": "Preparazione…",
+        "outgoing": "Sto chiamando…",
+        "incoming": "Chiamata in arrivo",
+        "connecting": "Connessione…",
+        "reconnecting": "Riconnessione…",
+        "in-call": "In chiamata",
+        "accept": "Rispondi",
+        "reject": "Rifiuta",
+        "end": "Riaggancia",
+        "mute": "Disattiva microfono",
+        "unmute": "Riattiva microfono",
+        "play": "Attiva ascolto",
+        "timeout": "Tempo di attesa scaduto.",
+        "recording": "Termina prima la registrazione del messaggio vocale.",
+        "unavailable": "Contatto occupato o non raggiungibile.",
+        "unsupported": "Apri la chat tramite HTTPS con un browser compatibile con WebRTC.",
+        "micDenied": "Microfono non disponibile. Controlla i permessi del browser.",
+        "devicesDenied": "Microfono o fotocamera non disponibili. Verifica i permessi o prova una chiamata vocale.",
+        "failed": "Connessione interrotta. Riprova a chiamare."
+    };
+    const notice = document.createElement('div');
+    notice.className = 'call-notice';
+    notice.hidden = true;
+    notice.setAttribute('role', 'alert');
+    document.body.appendChild(notice);
 
     const overlay = buildOverlay();
     document.body.appendChild(overlay);
     const localVideo = overlay.querySelector('#localVideo');
     const remoteVideo = overlay.querySelector('#remoteVideo');
-    const overlayTitle = overlay.querySelector('.call-title');
+    const remoteAudio = overlay.querySelector('#remoteAudio');
+    const muteBtn = overlay.querySelector('#muteBtn');
+    const resumeBtn = overlay.querySelector('#resumeAudioBtn');
     const acceptBtn = overlay.querySelector('#acceptBtn');
     const rejectBtn = overlay.querySelector('#rejectBtn');
     const hangupBtn = overlay.querySelector('#hangupBtn');
@@ -30,9 +55,10 @@
     acceptBtn.addEventListener('click', acceptIncomingCall);
     rejectBtn.addEventListener('click', rejectIncomingCall);
     hangupBtn.addEventListener('click', hangup);
-    window.addEventListener('pagehide', () => {
-        if (activeCallId) hangup();
-    });
+    muteBtn.addEventListener('click', toggleMute);
+    resumeBtn.addEventListener('click', () => { if (active) playRemote(active); });
+    window.addEventListener('pagehide', hangup);
+    document.addEventListener('i18n-ready', () => { if (active) renderLabels(active); });
 
     // ---- Signaling (SSE in, signed HTTP POST out) ----
 
@@ -40,7 +66,7 @@
         const source = new EventSource('/web/events');
         eventSource = source;
         source.addEventListener('signal', e => {
-            try { handleSignalingMessage(JSON.parse(e.data)); } catch (err) { console.warn('bad signal', err); }
+            try { handleSignalingMessage(JSON.parse(e.data)).catch(() => console.warn('Signal handling failed')); } catch (err) { console.warn('bad signal', err); }
         });
         source.onopen = async () => {
             if (source !== eventSource) return;
@@ -87,7 +113,7 @@
                 await onIceCandidate(msg);
                 break;
             case 'hangup':
-                if (msg.callId === activeCallId && msg.from === activePeerId) cleanup();
+                if (matches(active, msg)) cleanup(active);
                 break;
             case 'peer-unreachable':
                 if (msg.secret) {
@@ -116,7 +142,7 @@
             const res = await fetch('/web/signaling/send', {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify(frame)
+                body: JSON.stringify(frame), signal: AbortSignal.timeout(12000)
             });
             const json = await res.json();
             if (!json.ok) {
@@ -139,121 +165,183 @@
 
     window.APHRODITE_SIGNALING = { send };
 
-    // ---- Outgoing call ----
+    // Each callback closes over one call. Late permissions, ICE and replies
+    // must not reopen an ended call or attach to a new one.
+    function begin(peerId, mode, id = null, offer = null) {
+        const call = { peerId, mode, id, offer, candidates: [], muted: false, state: '' };
+        active = call;
+        call.output = mode === 'audio' ? remoteAudio : remoteVideo;
+        call.previousFocus = document.activeElement;
+        document.dispatchEvent(new Event('aphrodite-call-start'));
+        show(call, offer ? 'incoming' : 'preparing');
+        armDeadline(call, 60000);
+        return call;
+    }
 
-    async function startCall(calleeId) {
-        if (starting || activeCallId) return;
-        starting = true;
-        let callId;
+    function armDeadline(call, ms) {
+        clearTimeout(call.deadline);
+        call.deadline = setTimeout(() => fail(call, 'timeout'), ms);
+    }
+
+    async function post(url, keepalive = false) {
+        const response = await fetch(url, { method: 'POST', keepalive, signal: AbortSignal.timeout(12000) });
+        if (!response.ok) throw new Error('call HTTP ' + response.status);
+        return response.json();
+    }
+
+    async function acquire(call) {
+        if (!navigator.mediaDevices?.getUserMedia || !window.RTCPeerConnection) {
+            fail(call, 'unsupported');
+            return false;
+        }
+        let stream;
         try {
-            const initRes = await fetch(`/web/call/initiate/${calleeId}`, { method: 'POST' });
-            const initJson = await initRes.json();
-            if (!initJson.ok) { alert(initJson.error || 'cannot initiate'); return; }
-            callId = initJson.call_id;
-            activeCallId = callId;
-            activePeerId = calleeId;
-            await connectMedia(callId, calleeId);
-        } catch (e) {
-            if (callId && activeCallId !== callId) return;
-            if (callId) await hangup();
-            console.error(e);
-            alert('errore durante la chiamata: ' + e.message);
-        } finally {
-            starting = false;
+            stream = await navigator.mediaDevices.getUserMedia({
+                audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
+                video: call.mode === 'video'
+            });
+        } catch (_) {
+            fail(call, call.mode === 'audio' ? 'micDenied' : 'devicesDenied');
+            return false;
+        }
+        if (active !== call) {
+            stream.getTracks().forEach(track => track.stop());
+            return false;
+        }
+        call.stream = stream;
+        if (!stream.getAudioTracks().length) {
+            fail(call, 'micDenied');
+            return false;
+        }
+        for (const track of stream.getAudioTracks()) {
+            track.addEventListener('ended', () => fail(call, 'micDenied'));
+        }
+        if (call.mode === 'video') localVideo.srcObject = stream;
+        const response = await fetch('/web/call/ice', { cache: 'no-store', signal: AbortSignal.timeout(10000) });
+        if (!response.ok) throw new Error('Could not load ICE configuration');
+        call.config = await response.json();
+        if (!Array.isArray(call.config.iceServers)) throw new Error('Missing ICE configuration');
+        return active === call;
+    }
+
+    function recordingNote() {
+        return document.querySelector('#voiceBtn')?.classList.contains('recording');
+    }
+
+    async function startCall(peerId, mode) {
+        if (active) return;
+        if (recordingNote()) return notify('recording');
+        const call = begin(peerId, mode);
+        try {
+            if (!await acquire(call)) return;
+            const data = await post('/web/call/initiate/' + encodeURIComponent(peerId));
+            if (!data.ok || !data.call_id) return fail(call, 'unavailable');
+            call.id = data.call_id;
+            if (active !== call) return endRemote(call);
+            armDeadline(call, (data.ring_seconds || 60) * 1000);
+            show(call, 'outgoing');
+            await connectMedia(call);
+        } catch (_) {
+            fail(call, 'failed');
         }
     }
 
-    async function onAnswer(msg) {
-        if (!pc || msg.callId !== activeCallId || msg.from !== activePeerId) return;
-        try {
-            await pc.setRemoteDescription(new RTCSessionDescription(msg.sdp));
-            if (msg.callId !== activeCallId) return;
-            await flushCandidates();
-            if (msg.callId === activeCallId) showOverlay('in-call', msg.from);
-        } catch (e) {
-            if (msg.callId === activeCallId) await hangup();
-            console.warn('call answer failed', e);
+    function onIncomingOffer(msg) {
+        if (!msg.callId || !msg.from || msg.sdp?.type !== 'offer' || typeof msg.sdp.sdp !== 'string') return;
+        if (active || recordingNote()) {
+            if (active?.id !== msg.callId) post('/web/call/' + encodeURIComponent(msg.callId) + '/answer?accept=false').catch(() => {});
+            return;
         }
-    }
-
-    // ---- Incoming call ----
-
-    let pendingOffer = null;
-
-    async function onIncomingOffer(msg) {
-        pendingOffer = msg;
-        activeCallId = msg.callId;
-        activePeerId = msg.from;
-        showOverlay('incoming', msg.from);
+        // SDP describes the actual media offered, including by older video clients.
+        const video = /^m=video [1-9]\d*(?:\/\d+)? /m.test(msg.sdp.sdp);
+        begin(msg.from, video ? 'video' : 'audio', msg.callId, msg);
     }
 
     async function acceptIncomingCall() {
-        if (!pendingOffer) return;
-        const offer = pendingOffer;
-        const { callId, from } = offer;
-        pendingOffer = null;
+        const call = active;
+        if (call?.state !== 'incoming') return;
+        show(call, 'preparing');
         try {
-            const response = await fetch(`/web/call/${callId}/answer?accept=true`, { method: 'POST' });
-            const result = await response.json();
-            if (callId !== activeCallId) return;
-            if (!result.ok) { cleanup(); return; }
-            await connectMedia(callId, from, offer);
-        } catch (e) {
-            if (activeCallId !== callId) return;
-            await hangup();
-            console.error(e);
-            alert('errore durante la risposta: ' + e.message);
+            if (!await acquire(call)) return;
+            const result = await post('/web/call/' + encodeURIComponent(call.id) + '/answer?accept=true');
+            if (active !== call) return;
+            if (!result.ok) return fail(call, 'unavailable');
+            await connectMedia(call);
+        } catch (_) {
+            fail(call, 'failed');
         }
     }
 
     async function rejectIncomingCall() {
-        if (!pendingOffer) return;
-        const callId = activeCallId;
-        pendingOffer = null;
+        const call = active;
+        if (call?.state !== 'incoming') return;
+        cleanup(call);
         try {
-            const response = await fetch(`/web/call/${callId}/answer?accept=false`, { method: 'POST' });
-            if (!response.ok) throw new Error('Rifiuto chiamata fallito');
-            if (activeCallId === callId) cleanup();
-        } catch (e) {
-            console.warn(e);
-            if (activeCallId === callId) await hangup();
+            const result = await post('/web/call/' + encodeURIComponent(call.id) + '/answer?accept=false');
+            if (!result.ok) await endRemote(call);
+        } catch (_) {
+            await endRemote(call);
         }
     }
 
-    // ---- ICE handling ----
+    function matches(call, msg) {
+        return !!call && call.id === msg.callId && call.peerId === msg.from;
+    }
+
+    async function onAnswer(msg) {
+        const call = active;
+        if (!matches(call, msg) || !call.pc || call.offer || call.state !== 'outgoing') return;
+        connecting(call);
+        try {
+            await call.pc.setRemoteDescription(msg.sdp);
+            await flushCandidates(call);
+        } catch (_) {
+            fail(call, 'failed');
+        }
+    }
 
     async function onIceCandidate(msg) {
-        if (!msg.candidate) return;
-        if (!pc || !pc.remoteDescription) {
-            pendingCandidates.push(msg.candidate);
-            return;
-        }
-        try { await pc.addIceCandidate(new RTCIceCandidate(msg.candidate)); }
-        catch (e) { console.warn('ice add failed', e); }
+        const call = active;
+        if (!matches(call, msg) || !msg.candidate) return;
+        call.candidates.push(msg.candidate);
+        await flushCandidates(call);
     }
 
-    async function flushCandidates() {
-        for (const c of pendingCandidates) {
-            try { await pc.addIceCandidate(new RTCIceCandidate(c)); }
-            catch (e) { console.warn('ice add failed', e); }
+    async function flushCandidates(call) {
+        if (!call.pc?.remoteDescription || call.flushing) return;
+        call.flushing = true;
+        try {
+            while (active === call && call.candidates.length) {
+                try { await call.pc.addIceCandidate(call.candidates.shift()); }
+                catch (_) { console.warn('ICE candidate could not be applied'); }
+            }
+        } finally {
+            call.flushing = false;
         }
-        pendingCandidates = [];
     }
 
-    // ---- WebRTC plumbing ----
+    function connecting(call) {
+        show(call, 'connecting');
+        armDeadline(call, 30000);
+    }
 
-    async function connectMedia(callId, peerId, incomingOffer) {
-        const stream = await navigator.mediaDevices.getUserMedia({ audio: true, video: true });
-        if (activeCallId !== callId) {
-            stream.getTracks().forEach(t => t.stop());
-            return;
+    async function playRemote(call) {
+        if (active !== call || !call.output.srcObject) return;
+        try {
+            await call.output.play();
+            if (active === call) resumeBtn.hidden = true;
+        } catch (_) {
+            if (active === call) resumeBtn.hidden = false;
         }
-        localStream = stream;
-        localVideo.srcObject = stream;
-        const connection = new RTCPeerConnection({ iceServers: ICE_SERVERS });
-        pc = connection;
-        // ICE gathering starts during setLocalDescription. Relay the description
-        // first, then drain the candidates in order without overlapping sends.
+    }
+
+    async function connectMedia(call) {
+        const connection = call.pc = new RTCPeerConnection(call.config);
+        const { id: callId, peerId: to } = call;
+        if (call.offer) connecting(call);
+
+        // Signal the description first, then drain ICE in order. The signed
+        // signaling channel never carries microphone samples or video frames.
         const gathered = [];
         let announced = false;
         let draining = false;
@@ -261,103 +349,196 @@
             if (!announced || draining) return;
             draining = true;
             try {
-                while (gathered.length && pc === connection && activeCallId === callId) {
-                    await send({ type: 'ice-candidate', to: peerId, callId, candidate: gathered.shift() });
+                while (gathered.length && active === call) {
+                    await send({ type: 'ice-candidate', to, callId, candidate: gathered.shift() });
                 }
             } finally {
                 draining = false;
             }
         }
         connection.addEventListener('icecandidate', e => {
-            if (e.candidate && activeCallId === callId) {
+            if (e.candidate && active === call) {
                 gathered.push(e.candidate);
                 sendCandidates();
             }
         });
         connection.addEventListener('track', e => {
-            if (activeCallId === callId && remoteVideo.srcObject !== e.streams[0]) {
-                remoteVideo.srcObject = e.streams[0];
-            }
+            if (active !== call) return;
+            if (call.mode === 'audio' && e.track.kind !== 'audio') return;
+            const stream = e.streams[0] || call.output.srcObject || new MediaStream();
+            if (!e.streams.length) stream.addTrack(e.track);
+            if (call.output.srcObject !== stream) call.output.srcObject = stream;
+            playRemote(call);
         });
         connection.addEventListener('connectionstatechange', () => {
-            if (connection.connectionState === 'failed' && activeCallId === callId) hangup();
+            if (active !== call) return;
+            if (connection.connectionState === 'connected') {
+                clearTimeout(call.deadline);
+                show(call, 'in-call');
+                if (!call.started) {
+                    call.started = Date.now();
+                    call.clock = setInterval(() => renderDuration(call), 1000);
+                    renderDuration(call);
+                    heartbeat(call);
+                }
+            } else if (connection.connectionState === 'disconnected') {
+                show(call, 'reconnecting');
+                armDeadline(call, 15000);
+            } else if (connection.connectionState === 'failed') {
+                fail(call, 'failed');
+            }
         });
-        stream.getTracks().forEach(t => connection.addTrack(t, stream));
-        if (incomingOffer) {
-            await connection.setRemoteDescription(new RTCSessionDescription(incomingOffer.sdp));
+        call.stream.getTracks().forEach(track => connection.addTrack(track, call.stream));
+        if (call.offer) {
+            await connection.setRemoteDescription(call.offer.sdp);
+            await flushCandidates(call);
         }
-        const sdp = incomingOffer ? await connection.createAnswer() : await connection.createOffer();
+        if (active !== call) return;
+        const sdp = call.offer ? await connection.createAnswer() : await connection.createOffer();
+        if (active !== call) return;
         await connection.setLocalDescription(sdp);
-        if (activeCallId !== callId) return;
-        const type = incomingOffer ? 'answer' : 'incoming-offer';
-        if (!await send({ type, to: peerId, callId, sdp })) {
-            throw new Error('Impossibile raggiungere il contatto');
+        if (active !== call) return;
+        const type = call.offer ? 'answer' : 'incoming-offer';
+        if (!await send({ type, to, callId, sdp })) {
+            fail(call, 'unavailable');
+            return;
         }
-        if (activeCallId !== callId) return;
         announced = true;
         sendCandidates();
-        if (incomingOffer) {
-            await flushCandidates();
-            if (activeCallId === callId) showOverlay('in-call', peerId);
-        } else if (!connection.remoteDescription) {
-            showOverlay('outgoing', peerId);
-        }
     }
 
-    async function hangup() {
-        const callId = activeCallId;
-        cleanup();
-        // The server notifies the other participant after closing the call.
-        if (!callId) return;
+    async function heartbeat(call) {
         try {
-            const response = await fetch(`/web/call/${callId}/end`, { method: 'POST', keepalive: true });
-            if (!response.ok) console.warn('call end failed', response.status);
-        } catch (e) { console.warn('call end failed', e); }
+            const result = await post('/web/call/' + encodeURIComponent(call.id) + '/heartbeat');
+            if (result.ok === false && active === call) return cleanup(call);
+        } catch (_) {
+            // A transient signaling interruption need not stop an active media stream.
+        }
+        if (active === call) call.heartbeat = setTimeout(() => heartbeat(call), 20000);
     }
 
-    function cleanup() {
-        if (pc) { try { pc.close(); } catch (e) {} pc = null; }
-        if (localStream) { localStream.getTracks().forEach(t => t.stop()); localStream = null; }
+    function toggleMute() {
+        if (!active?.stream) return;
+        active.muted = !active.muted;
+        for (const track of active.stream.getAudioTracks()) track.enabled = !active.muted;
+        renderLabels(active);
+    }
+
+    async function endRemote(call) {
+        if (!call.id) return;
+        try { await post('/web/call/' + encodeURIComponent(call.id) + '/end', true); }
+        catch (_) { console.warn('Call termination could not be signaled'); }
+    }
+
+    function hangup() {
+        const call = active;
+        if (!call) return;
+        cleanup(call);
+        return endRemote(call);
+    }
+
+    function cleanup(call) {
+        if (active !== call) return;
+        active = null;
+        clearInterval(call.clock);
+        clearTimeout(call.deadline);
+        clearTimeout(call.heartbeat);
+        call.pc?.close();
+        call.stream?.getTracks().forEach(track => track.stop());
+        remoteAudio.srcObject = null;
         remoteVideo.srcObject = null;
         localVideo.srcObject = null;
-        activeCallId = null;
-        activePeerId = null;
-        pendingCandidates = [];
-        pendingOffer = null;
-        hideOverlay();
-    }
-
-    // ---- UI ----
-
-    function showOverlay(state, peerId) {
-        overlay.classList.add('open');
-        overlay.dataset.state = state;
-        if (state === 'incoming') overlayTitle.textContent = `Chiamata in arrivo da ${peerId}`;
-        else if (state === 'outgoing') overlayTitle.textContent = `Chiamata in corso → ${peerId}`;
-        else overlayTitle.textContent = `In chiamata con ${peerId}`;
-    }
-
-    function hideOverlay() {
+        resumeBtn.hidden = true;
         overlay.classList.remove('open');
         delete overlay.dataset.state;
+        delete overlay.dataset.mode;
+        overlay.querySelector('.call-duration').textContent = '';
+        document.dispatchEvent(new Event('aphrodite-call-end'));
+        call.previousFocus?.focus();
+    }
+
+    function fail(call, reason) {
+        if (active !== call) return;
+        hangup();
+        notify(reason);
+    }
+
+    function label(name) {
+        const key = 'ui.call.' + name;
+        const translated = window.t?.(key);
+        return translated && translated !== key ? translated : fallback[name];
+    }
+
+    function notify(reason) {
+        notice.textContent = label(reason);
+        notice.hidden = false;
+        clearTimeout(noticeTimer);
+        noticeTimer = setTimeout(() => { notice.hidden = true; }, 6000);
+    }
+
+    function renderDuration(call) {
+        if (active !== call) return;
+        const seconds = Math.max(0, Math.floor((Date.now() - call.started) / 1000));
+        overlay.querySelector('.call-duration').textContent =
+            Math.floor(seconds / 60) + ':' + String(seconds % 60).padStart(2, '0');
+    }
+
+    function renderLabels(call) {
+        overlay.querySelector('.call-kind').textContent = label(call.mode);
+        overlay.querySelector('.call-state').textContent = label(call.state);
+        acceptBtn.textContent = label('accept');
+        rejectBtn.textContent = label('reject');
+        hangupBtn.textContent = label('end');
+        resumeBtn.textContent = label('play');
+        muteBtn.textContent = label(call.muted ? 'unmute' : 'mute');
+        muteBtn.setAttribute('aria-pressed', String(call.muted));
+    }
+
+    function show(call, state) {
+        if (active !== call) return;
+        notice.hidden = true;
+        const first = !call.state;
+        call.state = state;
+        overlay.dataset.mode = call.mode;
+        overlay.dataset.state = state;
+        overlay.classList.add('open');
+        const contact = [...document.querySelectorAll('#chatList .contact')]
+            .find(item => item.dataset.userId === call.peerId);
+        const name = contact?.dataset.username || call.peerId;
+        overlay.querySelector('.call-title').textContent = name;
+        overlay.querySelector('.call-monogram').textContent = Array.from(name)[0].toUpperCase();
+        renderLabels(call);
+        acceptBtn.hidden = rejectBtn.hidden = state !== 'incoming';
+        hangupBtn.hidden = state === 'incoming';
+        muteBtn.hidden = state !== 'in-call' && state !== 'reconnecting';
+        if (first || document.activeElement === acceptBtn) {
+            (state === 'incoming' ? acceptBtn : hangupBtn).focus();
+        }
     }
 
     function buildOverlay() {
         const el = document.createElement('div');
         el.className = 'call-overlay';
         el.innerHTML = `
-            <div class="call-card">
-                <div class="call-title"></div>
+            <section class="call-card" role="dialog" aria-modal="true" aria-labelledby="callName" aria-describedby="callStatus">
+                <div class="call-kind"></div>
+                <div class="call-monogram" aria-hidden="true"></div>
+                <div class="call-title" id="callName"></div>
+                <div class="call-state" id="callStatus" role="status"></div>
+                <div class="call-duration" role="timer"></div>
+                <audio id="remoteAudio" autoplay></audio>
                 <div class="video-grid">
                     <video id="remoteVideo" autoplay playsinline></video>
                     <video id="localVideo" autoplay playsinline muted></video>
                 </div>
                 <div class="call-actions">
-                    <button id="acceptBtn" class="primary">Accetta</button>
-                    <button id="rejectBtn" class="danger">Rifiuta</button>
-                    <button id="hangupBtn" class="danger">Riaggancia</button>
+                    <button type="button" id="resumeAudioBtn" class="primary" hidden></button>
+                    <button type="button" id="acceptBtn" class="primary"></button>
+                    <button type="button" id="rejectBtn" class="danger"></button>
+                    <button type="button" id="muteBtn" aria-pressed="false"></button>
+                    <button type="button" id="hangupBtn" class="danger"></button>
                 </div>
-            </div>
+            </section>
         `;
         return el;
     }
@@ -365,8 +546,7 @@
     function wireContactButtons() {
         document.body.addEventListener('click', e => {
             const btn = e.target.closest('button[data-call-user]');
-            if (!btn) return;
-            startCall(btn.dataset.callUser);
+            if (btn) startCall(btn.dataset.callUser, btn.dataset.callMode === 'video' ? 'video' : 'audio');
         });
     }
 })();

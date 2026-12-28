@@ -40,6 +40,7 @@
     });
 
     chatList.addEventListener('click', e => {
+        if (e.target.closest('button[data-call-user]')?.dataset.callUser) return;
         const li = e.target.closest('.contact');
         if (!li) return;
         document.querySelectorAll('.contact.active').forEach(n => n.classList.remove('active'));
@@ -474,6 +475,8 @@
     let recorderChunks = [];
 
     if (voiceBtn) {
+        document.addEventListener('aphrodite-call-start', () => { voiceBtn.disabled = true; });
+        document.addEventListener('aphrodite-call-end', () => { voiceBtn.disabled = false; });
         voiceBtn.addEventListener('click', async () => {
             if (!activePeerId) return;
             if (recorder && recorder.state === 'recording') {
@@ -487,6 +490,10 @@
             const recordingTarget = key();
             try {
                 const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+                if (voiceBtn.disabled) {
+                    stream.getTracks().forEach(track => track.stop());
+                    return;
+                }
                 const mime = MediaRecorder.isTypeSupported('audio/webm;codecs=opus')
                     ? 'audio/webm;codecs=opus'
                     : (MediaRecorder.isTypeSupported('audio/mp4') ? 'audio/mp4' : '');

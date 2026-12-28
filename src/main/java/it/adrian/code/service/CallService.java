@@ -35,14 +35,21 @@ public class CallService {
     public Optional<String> initiate(String callerId, String calleeId) {
         restrictions.assertAllowed(callerId, RestrictionService.RESTRICT_CALL);
         if (users.findById(calleeId).isEmpty()) return Optional.empty();
-        if (calls.isUserBusy(callerId) || calls.isUserBusy(calleeId)) return Optional.empty();
         if (social.eitherBlocked(callerId, calleeId)) return Optional.empty();
         PrivacyService privacy = privacyProvider.getIfAvailable();
         boolean allowed = privacy == null
                 ? social.areFriends(callerId, calleeId)
                 : privacy.canSee(calleeId, callerId, PrivacyService.FIELD_CALLS);
         if (!allowed) return Optional.empty();
-        return Optional.of(calls.create(callerId, calleeId));
+        return calls.tryCreate(callerId, calleeId);
+    }
+
+    public int ringSeconds() {
+        return calls.ringSeconds();
+    }
+
+    public boolean heartbeat(String callId, String userId) {
+        return calls.heartbeat(callId, userId);
     }
 
     /***

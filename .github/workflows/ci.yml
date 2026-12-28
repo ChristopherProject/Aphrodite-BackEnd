@@ -66,6 +66,7 @@ jobs:
       matrix:
         topology: [single, scaled]
     env:
+      APHRODITE_STUN_URLS: ""
       COMPOSE_FILE: ${{ matrix.topology == 'scaled' && 'compose.yaml:compose.scale.yaml' || 'compose.yaml' }}
       COMPOSE_PROJECT_NAME: aphrodite_ci_${{ github.run_id }}_${{ github.run_attempt }}
     steps:
@@ -95,6 +96,10 @@ jobs:
         if: matrix.topology == 'scaled'
         shell: bash
         run: node ops/browser-call.mjs | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: Transmit and mute audio in a voice call across two replicas
+        if: ${{ !cancelled() && matrix.topology == 'scaled' && steps.chromium.outcome == 'success' }}
+        shell: bash
+        run: node ops/browser-voice.mjs | tee -a "$GITHUB_STEP_SUMMARY"
       - name: Mixed application workload through Nginx
         if: ${{ !cancelled() && matrix.topology == 'scaled' && steps.chromium.outcome == 'success' }}
         shell: bash
@@ -116,6 +121,10 @@ jobs:
             curl -fsS --max-time 10 http://127.0.0.1:8082/login | grep 'action="/web/login"' >/dev/null
           done
           echo 'FAILOVER_OK 10/10 login reads' | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: Repeat the voice call with relay-only ICE through isolated coturn
+        if: ${{ !cancelled() && matrix.topology == 'scaled' && steps.chromium.outcome == 'success' }}
+        shell: bash
+        run: sh ops/test-turn.sh | tee -a "$GITHUB_STEP_SUMMARY"
       - name: Report container state
         if: failure()
         run: |
