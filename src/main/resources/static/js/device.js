@@ -78,7 +78,12 @@ window.DevicePrivacy = (() => {
     }
     function check(event) {
         if (modal.open || !guard) return;
-        if (Date.now() - last >= guard.minutes * 60000) return lock();
+        const elapsed = Date.now() - last;
+        if (elapsed < 0 || elapsed >= guard.minutes * 60000) return lock();
+        if (!event) {
+            clearTimeout(timer);
+            timer = setTimeout(check, guard.minutes * 60000 - elapsed);
+        }
         if (event?.isTrusted && !document.hidden && Date.now() - last > 1000 &&
             ['pointerdown','keydown','wheel'].includes(event.type)) touch();
     }
@@ -138,7 +143,6 @@ window.DevicePrivacy = (() => {
             document.addEventListener(type, check, {capture:true, passive:true});
         }
         window.addEventListener('pageshow', check);
-        timer = setTimeout(check, Math.max(0, last + guard.minutes * 60000 - Date.now()));
         check();
     }
     window.addEventListener('storage', event => {

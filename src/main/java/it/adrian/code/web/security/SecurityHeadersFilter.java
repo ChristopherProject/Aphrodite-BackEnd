@@ -18,8 +18,7 @@ import java.util.List;
 
 /**
  * Adds baseline HTTP security headers on every response. CSP is tuned for the
- * JSP UI (self-hosted static assets, blob: media previews, optional CDN on
- * QR login page).
+ * JSP UI (self-hosted static assets, local QR rendering and blob media previews).
  */
 @Component
 @Order(0)

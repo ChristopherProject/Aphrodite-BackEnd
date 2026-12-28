@@ -1,5 +1,13 @@
 # Privacy controls
 
+The standard admin console reviews individual reports. Unrestricted account
+inspection, admin conversation browsing and last-seen timestamps in the admin
+directory are disabled by default, including their REST and browser endpoints.
+Deployments intentionally retaining the older audited inspection tools must
+explicitly set `APHRODITE_ADMIN_INSPECTION=true`. The single-VPS profile leaves
+this option off. This limits the built-in admin console. The service operator
+still controls the server and keys for ordinary chats.
+
 Open **Settings → Privacy**. Each row has an audience and a list of exceptions.
 Choose **Everyone**, **Mutual contacts**, or **Nobody**. An exclusion overrides
 the audience. An explicit grant requires both people to remain contacts. A

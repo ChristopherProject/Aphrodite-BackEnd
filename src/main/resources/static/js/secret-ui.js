@@ -180,7 +180,9 @@ window.SecretUI = (() => {
             const key = await backup.generate();
             if (id !== generation) return;
             generate.remove();
-            node('code', key).id = 'snapshotKey';
+            const displayKey = node('code', key);
+            displayKey.id = 'snapshotKey';
+            displayKey.scrollIntoView({block:'nearest'});
             const saved = node('input', '', node('label', t.saved));
             saved.type = 'checkbox';
             saved.id = 'snapshotSaved';

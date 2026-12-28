@@ -31,6 +31,17 @@ public class AdminService {
     private final ChatService chat;
     private final SocialService social;
 
+    // Reviewing the specific item a user reported is independent of unrestricted inspection.
+    @org.springframework.beans.factory.annotation.Value("${APHRODITE_ADMIN_INSPECTION:false}")
+    private boolean inspectionEnabled;
+
+    public boolean inspectionEnabled() { return inspectionEnabled; }
+
+    private void requireInspection(AuthenticatedUser caller) {
+        requireAdmin(caller);
+        if (!inspectionEnabled) throw ApiException.forbidden("inspection disabled");
+    }
+
     /***
      *
      * @param caller authenticated caller (must hold the admin role)
@@ -56,7 +67,7 @@ public class AdminService {
             view.put("username", d.getString("username"));
             view.put("role", d.getString("role"));
             view.put("banned", Boolean.TRUE.equals(d.getBoolean("banned")));
-            view.put("last_seen", d.get("last_seen"));
+            if (inspectionEnabled) view.put("last_seen", d.get("last_seen"));
             out.add(view);
         }
         return out;
@@ -110,7 +121,7 @@ public class AdminService {
      *         Emits an audit log line: every ghost-mode access is recorded.
      */
     public Map<String, Object> ghostInspect(AuthenticatedUser caller, String userId) {
-        requireAdmin(caller);
+        requireInspection(caller);
         Document user = users.findById(userId).orElseThrow(() -> ApiException.notFound("user not found"));
         log.warn("AUDIT ghost-inspect admin={} target_user={}", caller.username(), userId);
         Map<String, Object> view = new LinkedHashMap<>();
@@ -136,7 +147,7 @@ public class AdminService {
      *         log line for traceability of moderation actions.
      */
     public List<JsonNode> ghostConversation(AuthenticatedUser caller, String userId, String peerId) {
-        requireAdmin(caller);
+        requireInspection(caller);
         log.warn("AUDIT ghost-conversation admin={} userA={} userB={}", caller.username(), userId, peerId);
         return chat.conversation(userId, peerId);
     }

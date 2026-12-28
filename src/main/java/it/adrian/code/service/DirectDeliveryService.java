@@ -181,7 +181,7 @@ public class DirectDeliveryService {
                 deliver(job);
             } catch (RuntimeException unavailable) {
                 // A failed worker releases this job automatically when its lease expires.
-                log.warn("Direct delivery interrupted, will retry after lease expiry", unavailable);
+                log.warn("Direct delivery interrupted, will retry after lease expiry");
                 break;
             }
         }

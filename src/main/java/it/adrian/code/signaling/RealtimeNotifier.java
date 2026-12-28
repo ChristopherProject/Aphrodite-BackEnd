@@ -79,7 +79,7 @@ public class RealtimeNotifier implements ApplicationEventPublisherAware {
             events.publishEvent(event);
         } catch (RuntimeException error) {
             // Persistence succeeded. A notification failure must never prompt a duplicate send.
-            log.warn("Failed to enqueue a notification", error);
+            log.warn("Failed to enqueue a notification");
         }
     }
 

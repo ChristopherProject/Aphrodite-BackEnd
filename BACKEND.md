@@ -892,7 +892,12 @@ Token list on `userData.restrictions`. `RestrictionService.assertAllowed(userId,
 
 ---
 
-## Ghost mode (admin · T&S)
+## Optional admin inspection
+
+Account and conversation inspection is disabled by default, including the REST
+endpoints. Moderators can still review individual reports. See [policy and
+deployment settings](ops/privacy.md). Only if explicitly enabled, these pages
+are available to administrators.
 
 - `GET /admin/inspect/{userId}` — 360° user view (profile, friends, enemies, restrictions)
 - `GET /web/admin/inspect/{userId}/conversation/{peerId}` — chat history of any pair
@@ -952,4 +957,4 @@ mvn spring-boot:run
 - Session and refresh cookies are HTTP-only, with `SameSite=Strict` by default.
   Production checks require `APHRODITE_COOKIE_SECURE=true` and `APHRODITE_REQUIRE_TLS=true`.
 - [Session revocation](#refresh-and-revocation) invalidates access before the JWT expires.
-- Admin actions (ban / restrict / ghost) are **audit-logged** at WARN level for compliance.
+- Optional broad admin inspection records audit events at WARN level.

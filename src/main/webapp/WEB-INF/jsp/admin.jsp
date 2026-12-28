@@ -14,7 +14,7 @@
                     <th><spring:message code="ui.label.username"/></th>
                     <th>user_id</th>
                     <th>role</th>
-                    <th><spring:message code="ui.label.last_seen"/></th>
+                    <c:if test="${inspection}"><th><spring:message code="ui.label.last_seen"/></th></c:if>
                     <th></th>
                 </tr>
             </thead>
@@ -24,7 +24,7 @@
                         <td>${u.username}</td>
                         <td>${u.user_id}</td>
                         <td>${u.role}</td>
-                        <td>${u.last_seen}</td>
+                        <c:if test="${inspection}"><td>${u.last_seen}</td></c:if>
                         <td>
                             <c:choose>
                                 <c:when test="${u.banned}">
@@ -38,7 +38,7 @@
                                     </button>
                                 </c:otherwise>
                             </c:choose>
-                            <a href="/admin/inspect/${u.user_id}" class="link"><spring:message code="ui.admin.ghost"/></a>
+                            <c:if test="${inspection}"><a href="/admin/inspect/${u.user_id}" class="link"><spring:message code="ui.admin.ghost"/></a></c:if>
                         </td>
                     </tr>
                 </c:forEach>

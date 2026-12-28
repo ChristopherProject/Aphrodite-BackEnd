@@ -40,6 +40,7 @@ public class WebAdminController {
     public String adminView(@AuthUser AuthenticatedUser caller, Model model) {
         admin.requireAdmin(caller);
         model.addAttribute("users", admin.listUsers(caller));
+        model.addAttribute("inspection", admin.inspectionEnabled());
         model.addAttribute("me", caller);
         return "admin";
     }

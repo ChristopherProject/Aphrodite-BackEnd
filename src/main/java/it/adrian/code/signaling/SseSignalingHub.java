@@ -171,7 +171,7 @@ public class SseSignalingHub implements MeterBinder {
             return true;
         } catch (IOException | RuntimeException e) {
             failed.increment();
-            log.debug("signaling SSE push failed for {}", userId, e);
+            log.debug("Signaling SSE push failed");
             detach(userId, emitter);
             complete(emitter);
             return false;
