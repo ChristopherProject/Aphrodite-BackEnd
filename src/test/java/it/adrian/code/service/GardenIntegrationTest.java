@@ -171,6 +171,29 @@ class GardenIntegrationTest {
         assertThrows(ApiException.class, () -> garden.contact("b",id,"a"));
     }
 
+    @Test void publicRegistrationReportsOpenSeatsByAreaWithoutExposingInvitationControls() {
+        var open = new GardenInvitations(db,0);
+        assertThrows(ApiException.class,open::issue);
+        var first = create(3,1);
+        var second = garden.create("a",new GardenService.Plan("Book","Read","books",
+                now+7_200_000,30,4,true,2,"Europe/Rome","milano",1));
+        var cancelled = garden.create("b",new GardenService.Plan("Film","Watch","film",
+                now+300_000,30,3,true,1,"Europe/Rome","bergamo",0));
+        garden.cancel("b",cancelled);
+        var summary = open.status();
+        assertEquals(0,summary.capacity());
+        assertTrue(summary.pending().isEmpty());
+        assertEquals(new GardenInvitations.Week(1,2,5,1), summary.week());
+        assertEquals(new GardenInvitations.Week(1,1,2,0), summary.areas().get("online"));
+        assertEquals(new GardenInvitations.Week(1,1,3,1), summary.areas().get("milano"));
+        assertEquals(new GardenInvitations.Week(0,0,0,0), summary.areas().get("bergamo"));
+        garden.join("b",second,true);
+        garden.join("c",first);
+        garden.join("d",first);
+        assertEquals(new GardenInvitations.Week(1,1,2,0), open.status().week());
+        assertEquals(0,open.status().areas().get("online").meetings());
+    }
+
     @Test void reservedSeatsAreIndependentAcrossDatesAndReturnOnDeparture() {
         var pilot = new GardenInvitations(db,100);
         var plan = new GardenService.Plan("Playtest","Find the door","gaming",

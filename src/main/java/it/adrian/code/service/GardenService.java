@@ -29,7 +29,7 @@ public class GardenService {
     static final int NOTICE = 15 * 60_000;
     private static final Set<String> TOPICS = Set.of("gaming","art","coding","music","film","books","sport","other");
     private static final Set<String> INTENTS = Set.of("", "friends", "collab", "both");
-    private static final Set<String> AREAS = Set.of("online", "milano", "bergamo");
+    static final Set<String> AREAS = Set.of("online", "milano", "bergamo");
     private final MongoCollection<Document> rooms, users, activity;
     private final GroupRepository groups;
     private final SocialService social;

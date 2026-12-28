@@ -4,6 +4,10 @@
 <main class="layout-main">
     <section class="profile-pane">
         <header class="panel-header"><spring:message code="ui.menu.settings"/></header>
+        <section class="profile-card security-card security-actions">
+            <a class="link" href="/support"><spring:message code="ui.support.title"/></a>
+            <a class="link" href="/beta"><spring:message code="ui.beta.link"/></a>
+        </section>
         <%@ include file="layout/privacy.jspf" %>
         <section class="profile-card security-card" id="deviceSettings"></section>
         <section class="profile-card security-card" id="chatKeyTransfer" hidden></section>

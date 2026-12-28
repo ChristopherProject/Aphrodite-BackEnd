@@ -70,6 +70,8 @@ public class WebAuthController {
     @GetMapping("/register")
     public String registerView(org.springframework.ui.Model model) {
         model.addAttribute("invitationRequired",registration.invitationRequired());
+        model.addAttribute("smsAvailable",twoFactor.smsAvailable());
+        model.addAttribute("beta",registration.notice());
         return "register";
     }
 
@@ -149,11 +151,14 @@ public class WebAuthController {
                                              @RequestParam(value = "email", required = false) String email,
                                              @RequestParam(value = "channel", required = false) String channel,
                                              @RequestParam(defaultValue = "") String interests,
-                                             @RequestParam(defaultValue = "") String invitation) {
+                                             @RequestParam(defaultValue = "") String invitation,
+                                             @RequestParam(value = "beta_version", defaultValue = "") String version,
+                                             @RequestParam(defaultValue = "false") boolean adult,
+                                             @RequestParam(defaultValue = "false") boolean terms) {
         Map<String, Object> body = new LinkedHashMap<>();
         try {
             String challenge = registration.startWithInterests(username, password, countryCode, number, email,
-                    it.adrian.code.service.OtpChannel.from(channel), interests, invitation);
+                    it.adrian.code.service.OtpChannel.from(channel), interests, invitation, version, adult, terms);
             body.put("ok", true);
             body.put("challenge_id", challenge);
         } catch (ApiException ex) {

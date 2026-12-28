@@ -63,6 +63,7 @@
         </a>
         <p class="muted"><spring:message code="ui.login.no_account"/> <a href="/register"><spring:message code="ui.register.submit"/></a></p>
     </div>
+    <p class="muted"><a href="/beta"><spring:message code="ui.beta.link"/></a></p>
 </main>
 <script src="/js/i18n.js"></script>
 <script src="/js/factors.js"></script>

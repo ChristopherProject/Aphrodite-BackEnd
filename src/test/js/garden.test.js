@@ -54,6 +54,32 @@ test('area and today are independent filters and never hide booked dates from th
     assert.ok(!file('street').includes('LOCATION:'));
 });
 
+test('filter recovery relaxes one condition at a time, keeping waitlists and excluding closed dates', () => {
+    const {alternatives} = require('../../main/resources/static/js/garden-model.js');
+    const list = [meeting('remote',40),meeting('full',50,{area:'milano',interest:'art',remaining:0}),
+        meeting('next',1440,{area:'milano'}),meeting('other',20,{area:'bergamo'}),
+        meeting('cancel',30,{area:'milano',interest:'film',cancelled:true}),meeting('old',-90)];
+    assert.deepEqual(alternatives(list,'gaming','milano',true,now),[
+        {action:'allDates',count:1},{action:'allTopics',count:1},{action:'allAreas',count:2}
+    ]);
+    assert.deepEqual(alternatives(list,'music','bergamo',false,now),[{action:'allTopics',count:1}]);
+    assert.deepEqual(alternatives([list[0]],'books','milano',false,now),[]);
+    assert.deepEqual(alternatives([],'books','milano',true,now),[]);
+});
+
+test('each selectable topic has an editable draft in every language within event limits', () => {
+    for (const lang of ['en','it','ru']) {
+        const values = Object.fromEntries(fs.readFileSync(__dirname + '/../../main/resources/i18n/messages_' + lang + '.properties','utf8')
+            .split(/\r?\n/).filter(s=>s.startsWith('ui.garden.')).map(s=>s.slice(10).split('=')));
+        for (const topic of ['gaming','art','coding','music','film','books','sport','other']) {
+            const title = values.draftTitle.replace('{0}',values[topic]);
+            assert.ok(title.length > 0 && title.length <= 100 && !title.includes('undefined'));
+            const task = values['draftTask.'+topic];
+            assert.ok(task.length > 0 && task.length <= 500);
+        }
+    }
+});
+
 test('local form time round trips and calendar downloads preserve times, multiline text and characters', () => {
     const start = +new Date('2027-01-21T20:45:00Z');
     assert.equal(+new Date(localStamp(new Date(start))), start);

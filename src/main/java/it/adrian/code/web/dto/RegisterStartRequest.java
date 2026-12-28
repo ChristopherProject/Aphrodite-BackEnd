@@ -23,5 +23,7 @@ public record RegisterStartRequest(
         @Size(max = 254)
         String email,
         String channel,
-        @Size(max = 64) String invitation
+        @Size(max = 64) String invitation,
+        @Size(max = 48) String beta_version,
+        boolean adult, boolean terms
 ) {}
