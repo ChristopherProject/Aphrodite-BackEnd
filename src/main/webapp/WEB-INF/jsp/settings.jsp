@@ -31,6 +31,34 @@
                 <button type="submit" class="primary"><spring:message code="ui.action.publish"/></button>
             </form>
         </div>
+        <div class="profile-card" id="appearanceSettings">
+            <h3><spring:message code="ui.style.title"/></h3>
+            <div class="profile-form">
+                <label><spring:message code="ui.style.theme"/>
+                    <select id="themeChoice">
+                        <option value="light"><spring:message code="ui.style.light"/></option>
+                        <option value="dark"><spring:message code="ui.style.dark"/></option>
+                        <option value="auto"><spring:message code="ui.style.auto"/></option>
+                    </select>
+                </label>
+                <label><spring:message code="ui.style.wall"/>
+                    <select id="wallChoice">
+                        <option value="sea"><spring:message code="ui.style.sea"/></option>
+                        <option value="iris"><spring:message code="ui.style.iris"/></option>
+                        <option value="sky"><spring:message code="ui.style.sky"/></option>
+                        <option value="plain"><spring:message code="ui.style.plain"/></option>
+                    </select>
+                </label>
+                <div class="wall-preview" aria-hidden="true"></div>
+            </div>
+        </div>
+        <div class="profile-card" id="appSettings">
+            <h3><spring:message code="ui.push.title"/></h3>
+            <button type="button" class="primary" id="pushToggle" disabled><spring:message code="ui.push.enable"/></button>
+            <p class="muted" role="status" id="pushStatus"></p>
+            <button type="button" class="primary" id="installApp" hidden><spring:message code="ui.push.install"/></button>
+            <p class="muted" id="installHint"><spring:message code="ui.push.hint"/></p>
+        </div>
     </section>
 </main>
 <script src="/js/settings.js"></script>

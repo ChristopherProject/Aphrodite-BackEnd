@@ -3,6 +3,7 @@ package it.adrian.code.service;
 import it.adrian.code.repository.MessageRepository;
 import it.adrian.code.repository.UserRepository;
 import it.adrian.code.signaling.RealtimeNotifier;
+import it.adrian.code.web.exception.ApiException;
 import org.bson.Document;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -16,6 +17,7 @@ import java.util.Optional;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.Mockito.*;
 
 @ExtendWith(MockitoExtension.class)
@@ -30,6 +32,33 @@ class ChatServiceTest {
     @BeforeEach
     void setUp() {
         chat = new ChatService(messages, users, restrictions, new PrivacyService(users, social), notifier);
+    }
+
+    @Test
+    void quotesAreScopedToBothParticipantsAndCreateANewMessage() {
+        when(users.messageRelationship("a", "b")).thenReturn(Optional.of(new MessageRelationship(false, true, null)));
+        Document parent = new Document("_id", "p").append("from", "b").append("message", "previous");
+        when(messages.findDirectMessage("a", "b", "p")).thenReturn(Optional.of(parent));
+        when(messages.insertQuoted(eq("a"), eq("b"), eq("next"), anyString(), eq(parent))).thenReturn("r");
+        assertEquals(Optional.of("r"), chat.send("a", "b", "next", "p"));
+        assertThrows(ApiException.class, () -> chat.send("a", "b", "next", "foreign"));
+        verify(notifier).notifyNewMessage("b", "a", "r", "next");
+        verifyNoMoreInteractions(notifier);
+    }
+
+    @Test
+    void typingAndReactionsRespectMessagingPolicy() {
+        when(users.messageRelationship("a", "b")).thenReturn(Optional.of(new MessageRelationship(false, true, null)));
+        when(users.messageRelationship("a", "c")).thenReturn(Optional.of(new MessageRelationship(true, true, "everyone")));
+        when(messages.react("a", "b", "m", "🔥")).thenReturn(true);
+        chat.react("a", "b", "m", "🔥");
+        chat.typing("a", "b", true);
+        assertThrows(ApiException.class, () -> chat.react("a", "b", "m", "other"));
+        assertThrows(ApiException.class, () -> chat.react("a", "c", "m", "🔥"));
+        assertThrows(ApiException.class, () -> chat.typing("a", "c", true));
+        verify(notifier).notifyChange("a", "b", "m");
+        verify(notifier).notifyTyping("a", "b", true);
+        verifyNoMoreInteractions(notifier);
     }
 
     @Test

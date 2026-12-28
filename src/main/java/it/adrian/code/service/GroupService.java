@@ -12,10 +12,13 @@ import org.bson.Document;
 import org.springframework.stereotype.Service;
 
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 
 /**
  * Group / broadcast channel orchestration. The owner controls membership and
@@ -27,6 +30,7 @@ import java.util.Optional;
 @RequiredArgsConstructor
 public class GroupService {
 
+    private static final int PAGE_SIZE = 50;
     private final GroupRepository groups;
     private final MessageRepository messages;
     private final UserRepository users;
@@ -43,7 +47,10 @@ public class GroupService {
      */
     public String create(String ownerId, String name, String description, boolean channel) {
         if (name == null || name.isBlank()) throw ApiException.badRequest("name is required");
-        return groups.create(ownerId, name, description, channel);
+        if (name.length() > 100 || description != null && description.length() > 1000) {
+            throw ApiException.badRequest("name or description too long");
+        }
+        return groups.create(ownerId, name.strip(), description, channel);
     }
 
     /***
@@ -52,9 +59,54 @@ public class GroupService {
      * @return summary view (id, name, description, owner_id, is_channel,
      *         members count, writers list).
      */
-    public Map<String, Object> view(String groupId) {
-        Document doc = groups.findById(groupId).orElseThrow(() -> ApiException.notFound("group not found"));
-        return toView(doc);
+    public Map<String, Object> view(String viewerId, String groupId) {
+        return toView(requireMember(viewerId, groupId));
+    }
+
+    public record Member(String userId, String username, boolean owner, boolean writer) {}
+    public record Page(List<Document> items, boolean hasMore, boolean canWrite, int memberCount,
+                       Map<String, String> authors) {}
+
+    private Map<String, String> names(Set<String> userIds) {
+        Map<String, String> names = new LinkedHashMap<>();
+        for (Document user : users.findAuthorProfiles(userIds)) {
+            names.put(user.getString("_id"), user.getString("username"));
+        }
+        return names;
+    }
+
+    /** Resolve usernames once, only when a member opens the participants panel. */
+    public List<Member> members(String viewerId, String groupId) {
+        Document doc = requireMember(viewerId, groupId);
+        Set<String> ids = new LinkedHashSet<>(doc.getList("members", String.class));
+        Map<String, String> names = names(ids);
+        List<String> writers = doc.getList("writers", String.class);
+        Set<String> allowed = writers == null
+                ? (Boolean.TRUE.equals(doc.getBoolean("is_channel")) ? Set.of() : ids)
+                : new LinkedHashSet<>(writers);
+        return ids.stream().map(id -> new Member(id, names.get(id),
+                id.equals(doc.getString("owner_id")), allowed.contains(id))).toList();
+    }
+
+    public Page page(String viewerId, String groupId, String before, String beforeId, boolean revisionsOnly) {
+        if ((before == null) != (beforeId == null)
+                || before != null && (before.isBlank() || beforeId.isBlank())) {
+            throw ApiException.badRequest("before and beforeId must be supplied together and non-empty");
+        }
+        GroupRepository.Access access = groups.access(groupId, viewerId)
+                .orElseThrow(() -> ApiException.forbidden("not a member"));
+        // The user and group id namespaces overlap for some legacy records.
+        boolean includeLegacy = !users.existsById(groupId);
+        List<Document> result = messages.groupPage(groupId, includeLegacy, before, beforeId,
+                PAGE_SIZE + 1, revisionsOnly);
+        List<Document> rows = new ArrayList<>(result.subList(0, Math.min(PAGE_SIZE, result.size())));
+        Collections.reverse(rows);
+        Set<String> authors = new LinkedHashSet<>();
+        if (!revisionsOnly) {
+            for (Document row : rows) authors.add(row.getString("from"));
+        }
+        return new Page(rows, result.size() > PAGE_SIZE, access.canWrite(),
+                access.memberCount(), authors.isEmpty() ? Map.of() : names(authors));
     }
 
     /***
@@ -91,7 +143,9 @@ public class GroupService {
      */
     public void addMember(String callerId, String groupId, String userId) {
         Document doc = requireOwner(callerId, groupId);
-        if (users.findById(userId).isEmpty()) throw ApiException.badRequest("user not found");
+        if (users.messageRelationship(callerId, userId).filter(pair -> !pair.blocked()).isEmpty()) {
+            throw ApiException.badRequest("user unavailable");
+        }
         groups.addMember(doc, userId);
     }
 
@@ -116,6 +170,7 @@ public class GroupService {
      */
     public void setWriter(String callerId, String groupId, String userId, boolean allowed) {
         requireOwner(callerId, groupId);
+        if (callerId.equals(userId) && !allowed) throw ApiException.badRequest("cannot mute the owner");
         if (!groups.setWriter(groupId, userId, allowed)) throw ApiException.badRequest("not a member");
     }
 
@@ -131,6 +186,9 @@ public class GroupService {
         Document doc = groups.findById(groupId).orElse(null);
         if (!groups.canWrite(doc, fromId)) return Optional.empty();
         String content = body == null ? "" : body.replace("%20", " ");
+        if (content.isBlank() || content.length() > ChatService.MAX_MESSAGE_LENGTH) {
+            throw ApiException.badRequest("invalid message length");
+        }
         return Optional.of(messages.insertGroupMessage(fromId, groupId, content, TimeUtil.nowFormatted()));
     }
 
@@ -141,8 +199,7 @@ public class GroupService {
      * @return the conversation as JSON nodes (decrypted bodies).
      */
     public List<JsonNode> conversation(String viewerId, String groupId) {
-        Document doc = groups.findById(groupId).orElseThrow(() -> ApiException.notFound("group not found"));
-        if (!groups.isMember(doc, viewerId)) throw ApiException.unauthorized("not a member");
+        requireMember(viewerId, groupId);
         List<JsonNode> out = new ArrayList<>();
         // Untyped legacy rows cannot be attributed if a user shares this group's ID.
         boolean includeLegacy = users.findById(groupId).isEmpty();
@@ -152,10 +209,16 @@ public class GroupService {
         return out;
     }
 
-    private Document requireOwner(String callerId, String groupId) {
+    private Document requireMember(String viewerId, String groupId) {
         Document doc = groups.findById(groupId).orElseThrow(() -> ApiException.notFound("group not found"));
+        if (!groups.isMember(doc, viewerId)) throw ApiException.forbidden("not a member");
+        return doc;
+    }
+
+    private Document requireOwner(String callerId, String groupId) {
+        Document doc = requireMember(callerId, groupId);
         if (!callerId.equals(doc.getString("owner_id"))) {
-            throw ApiException.unauthorized("only the owner can perform this action");
+            throw ApiException.forbidden("only the owner can perform this action");
         }
         return doc;
     }

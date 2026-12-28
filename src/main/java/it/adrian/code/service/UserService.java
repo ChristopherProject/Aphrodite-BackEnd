@@ -39,6 +39,10 @@ public class UserService {
         return users.findByUsername(username).map(this::projectFull);
     }
 
+    public Optional<Map<String, Object>> findPublicByUsername(String username) {
+        return users.findByUsername(username).map(this::projectPublic);
+    }
+
     /***
      *
      * @param userId unique account id

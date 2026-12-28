@@ -21,6 +21,19 @@ class SseSignalingHubTest {
     private final ObjectNode event = mapper.createObjectNode().put("type", "new-message");
 
     @Test
+    void nonChatPagesReceiveCallsWithoutConsumingSecretMessages() {
+        hub.connect("alice", true);
+        var secret = mapper.createObjectNode().put("type", "secret-message");
+        assertTrue(hub.pushToUser("alice", mapper.createObjectNode().put("type", "incoming-offer")));
+        assertFalse(hub.pushToUser("alice", secret));
+        assertFalse(hub.pushToAll("alice", event));
+        hub.connect("alice");
+        hub.connect("alice", true);
+        assertTrue(hub.pushToUser("alice", secret));
+        assertTrue(hub.pushToAll("alice", event));
+    }
+
+    @Test
     void chatReachesEveryTabOfTheRecipientButSignalingOnlyUsesTheNewest() throws IOException {
         try (var ignored = mockConstruction(SseEmitter.class)) {
             var first = hub.connect("alice");

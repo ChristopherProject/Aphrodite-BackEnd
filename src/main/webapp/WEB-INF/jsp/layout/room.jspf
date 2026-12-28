@@ -1,0 +1,107 @@
+<body class="app">
+<%@ include file="sidebar.jspf" %>
+<c:set var="channel" value="${kind == 'channel'}"/>
+<main class="layout-main rooms" id="rooms">
+    <section class="room-index" id="roomIndex">
+        <header class="room-top">
+            <h1><spring:message code="${channel ? 'ui.menu.channels' : 'ui.menu.groups'}"/></h1>
+            <button type="button" class="primary" id="newGroupBtn">
+                <spring:message code="${channel ? 'ui.action.new_channel' : 'ui.action.new_group'}"/>
+            </button>
+        </header>
+        <ul class="contact-list">
+            <c:if test="${empty groups}">
+                <li class="list-empty">
+                    <svg class="icon" aria-hidden="true"><use href="#i-${kind}s"/></svg>
+                    <spring:message code="${channel ? 'ui.channel.empty' : 'ui.group.empty'}"/>
+                </li>
+            </c:if>
+            <c:forEach var="g" items="${groups}">
+                <li>
+                    <button class="room-open" type="button" aria-pressed="false"
+                            data-group-id="<c:out value='${g.group_id}'/>"
+                            data-room-owner="<c:out value='${g.owner_id}'/>"
+                            data-description="<c:out value='${g.description}'/>">
+                        <span class="avatar placeholder tone-${kind}">
+                            <svg class="icon" aria-hidden="true"><use href="#i-${kind}s"/></svg>
+                        </span>
+                        <span class="contact-meta">
+                            <span class="contact-name"><c:out value="${g.name}"/></span>
+                            <span class="muted contact-sub"><span class="room-count">${g.member_count}</span>
+                                <spring:message code="${channel ? 'ui.label.subscribers' : 'ui.label.members'}"/></span>
+                        </span>
+                    </button>
+                </li>
+            </c:forEach>
+        </ul>
+    </section>
+    <div class="room-welcome"><span><spring:message code="ui.rooms.select"/></span></div>
+    <section class="room-pane" id="roomPane" hidden>
+        <header class="room-top">
+            <button class="link" id="roomBack" type="button" aria-label="<spring:message code='ui.rooms.back'/>">
+                <svg class="icon" aria-hidden="true"><use href="#i-back"/></svg>
+            </button>
+            <div class="contact-meta">
+                <h2 class="contact-name" id="roomTitle"></h2>
+                <span class="muted contact-sub" id="roomCount"></span>
+            </div>
+            <button type="button" class="link" id="roomMembers" aria-haspopup="dialog">
+                <svg class="icon" aria-hidden="true"><use href="#i-groups"/></svg>
+                <spring:message code="ui.rooms.members"/>
+            </button>
+        </header>
+        <button type="button" class="link room-chip" id="roomOlder" hidden><spring:message code="ui.chat.older"/></button>
+        <div class="messages" id="roomMessages" role="log" aria-labelledby="roomTitle"></div>
+        <p id="roomStatus" role="status" class="room-chip" hidden></p>
+        <button type="button" class="link room-chip" id="roomRetry" hidden><spring:message code="ui.rooms.retry"/></button>
+        <p id="roomReadonly" class="room-chip" hidden><spring:message code="ui.rooms.readonly"/></p>
+        <form id="roomComposer" hidden>
+            <input id="roomMessage" name="message" maxlength="4096" autocomplete="off" required
+                   aria-label="<spring:message code='ui.label.compose_placeholder'/>"
+                   placeholder="<spring:message code='ui.label.compose_placeholder'/>">
+            <button class="primary" type="submit" aria-label="<spring:message code='ui.action.send'/>">
+                <svg class="icon" aria-hidden="true"><use href="#i-send"/></svg>
+            </button>
+        </form>
+    </section>
+</main>
+
+<dialog id="newGroupDialog" aria-labelledby="newGroupTitle">
+    <h2 id="newGroupTitle"><spring:message code="${channel ? 'ui.action.new_channel' : 'ui.action.new_group'}"/></h2>
+    <form id="newGroupForm" data-is-channel="${channel}">
+        <label><spring:message code="ui.group.name"/>
+            <input type="text" name="name" maxlength="100" required>
+        </label>
+        <label><spring:message code="ui.group.description"/>
+            <input type="text" name="description" maxlength="1000">
+        </label>
+        <input type="hidden" name="is_channel" value="${channel}">
+        <span class="person-error" id="newGroupError" role="alert"></span>
+        <div class="dialog-actions">
+            <button type="button" class="link" id="newGroupCancel"><spring:message code="ui.action.cancel"/></button>
+            <button type="submit" class="primary"><spring:message code="ui.action.publish"/></button>
+        </div>
+    </form>
+</dialog>
+
+<dialog id="memberDialog" class="people-dialog" aria-labelledby="memberTitle">
+    <header>
+        <h2 id="memberTitle"><spring:message code="ui.rooms.members"/></h2>
+        <button type="button" class="link" id="memberClose"><spring:message code="ui.people.close"/></button>
+    </header>
+    <p id="roomDescription" class="muted"></p>
+    <div id="memberSearch" hidden>
+        <div class="member-query">
+            <input class="people-query" type="search" id="memberName" autocomplete="off"
+                   placeholder="<spring:message code='ui.people.exact'/>" aria-label="<spring:message code='ui.people.exact'/>">
+            <button type="button" class="primary" id="memberFind"><spring:message code="ui.action.search"/></button>
+        </div>
+        <div id="memberMatch" class="person-result" role="status"></div>
+    </div>
+    <div id="memberStatus" class="person-error" role="alert"></div>
+    <ul class="contact-list" id="roomRoster"></ul>
+</dialog>
+<script src="/js/people.js"></script>
+<script src="/js/groups.js"></script>
+</body>
+</html>

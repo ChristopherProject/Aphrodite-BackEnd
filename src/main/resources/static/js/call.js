@@ -51,6 +51,18 @@
     const acceptBtn = overlay.querySelector('#acceptBtn');
     const rejectBtn = overlay.querySelector('#rejectBtn');
     const hangupBtn = overlay.querySelector('#hangupBtn');
+    const devices = window.CallDevices?.(overlay, label, () => active);
+    const history = window.CallHistory?.(label, startCall);
+    const tabs = window.BroadcastChannel
+        ? new window.BroadcastChannel('aphrodite-calls-' + window.APHRODITE.meId) : null;
+    const callFrames = new Set(['incoming-offer', 'answer', 'ice-candidate', 'hangup']);
+    tabs?.addEventListener('message', ({ data }) => {
+        if (data.type === 'dismiss-ring') {
+            if (active?.id === data.callId && active.offer && !active.accepted) cleanup(active);
+        } else if (callFrames.has(data.type)) {
+            handleSignalingMessage(data).catch(() => console.warn('Call tab update failed'));
+        }
+    });
 
     connectSignaling();
     wireContactButtons();
@@ -65,16 +77,38 @@
         if (active?.state === 'incoming') rejectIncomingCall();
         else hangup();
     });
-    window.addEventListener('pagehide', hangup);
+    function guardNavigation(event) {
+        if (!active || active.state === 'incoming') return;
+        event.preventDefault();
+        event.returnValue = true;
+    }
+
+    window.addEventListener('pagehide', () => {
+        // A newly opened page can still take this pending call.
+        if (active?.offer && !active.accepted) cleanup(active);
+        else hangup();
+    });
+    window.addEventListener('pageshow', event => {
+        if (!event.persisted) return;
+        eventSource?.close();
+        connectSignaling();
+    });
     document.addEventListener('i18n-ready', () => { if (active) renderLabels(active); });
 
     // ---- Signaling (SSE in, signed HTTP POST out) ----
 
     function connectSignaling() {
-        const source = new EventSource('/web/events');
+        const source = new EventSource(document.querySelector('#chatList') ? '/web/events' : '/web/events?callsOnly=true');
         eventSource = source;
         source.addEventListener('signal', e => {
-            try { handleSignalingMessage(JSON.parse(e.data)).catch(() => console.warn('Signal handling failed')); } catch (err) { console.warn('bad signal', err); }
+            if (source !== eventSource) return;
+            try {
+                const frame = JSON.parse(e.data);
+                // SSE routes a call to one stream. Other tabs of this account
+                // may hold the peer connection, or answer an incoming ring.
+                if (callFrames.has(frame.type)) tabs?.postMessage(frame);
+                handleSignalingMessage(frame).catch(() => console.warn('Signal handling failed'));
+            } catch (_) { console.warn('bad signal'); }
         });
         source.onopen = async () => {
             if (source !== eventSource) return;
@@ -96,7 +130,7 @@
             // Spread reconnects after a node drains, even when every tab failed together.
             const delay = Math.floor(retryWindow * (1 + Math.random()) / 2);
             retryWindow = Math.min(MAX_RETRY_MS, retryWindow * 2);
-            setTimeout(connectSignaling, delay);
+            setTimeout(() => { if (!eventSource) connectSignaling(); }, delay);
             document.dispatchEvent(new Event('aphrodite-disconnected'));
         };
     }
@@ -121,7 +155,10 @@
                 await onIceCandidate(msg);
                 break;
             case 'hangup':
-                if (matches(active, msg)) cleanup(active);
+                if (matches(active, msg)) {
+                    if (active.state === 'incoming') history?.missed();
+                    cleanup(active);
+                }
                 break;
             case 'peer-unreachable':
                 if (msg.secret) {
@@ -130,6 +167,10 @@
                 break;
             case 'message-changed':
                 document.dispatchEvent(new CustomEvent('aphrodite-message-changed', { detail: msg }));
+                break;
+            case 'chat-state':
+            case 'chat-typing':
+                document.dispatchEvent(new CustomEvent('aphrodite-' + msg.type, { detail: msg }));
                 break;
             case 'new-message':
                 document.dispatchEvent(new CustomEvent('aphrodite-new-message', { detail: msg }));
@@ -140,7 +181,14 @@
         }
     }
 
-    async function send(payload) {
+    // Keep retries ordered with trickle ICE and other signed events.
+    let deliveryQueue = Promise.resolve();
+    function send(payload) {
+        deliveryQueue = deliveryQueue.then(() => transmit(payload));
+        return deliveryQueue;
+    }
+
+    async function transmit(payload) {
         try {
             let frame = payload;
             if (window.AphroditeRequestAuth) {
@@ -155,14 +203,15 @@
             const json = await res.json();
             if (!json.ok) {
                 console.warn('signaling send rejected:', json.error);
-                if (window.AphroditeRequestAuth) {
+                if (window.AphroditeRequestAuth && json.error !== 'relay denied') {
                     try { await AphroditeRequestAuth.rotateChainViaWebRefresh(); } catch (_) {}
                 }
                 return false;
             }
             if (!json.delivered && json.event) {
                 await handleSignalingMessage(json.event);
-                return false;
+                // An authenticated push may still be waking a closed browser.
+                return payload.type === 'incoming-offer' && json.event.type === 'peer-unreachable';
             }
             return !!json.delivered;
         } catch (e) {
@@ -175,9 +224,10 @@
 
     // Each callback closes over one call. Late permissions, ICE and replies
     // must not reopen an ended call or attach to a new one.
-    function begin(peerId, mode, id = null, offer = null) {
-        const call = { peerId, mode, id, offer, candidates: [], muted: false, state: '' };
+    function begin(peerId, mode, id = null, offer = null, profile = null) {
+        const call = { peerId, mode, id, offer, profile, candidates: [], muted: false, state: '', senders: {} };
         active = call;
+        window.addEventListener('beforeunload', guardNavigation);
         call.output = mode === 'audio' ? remoteAudio : remoteVideo;
         call.previousFocus = document.activeElement;
         document.dispatchEvent(new Event('aphrodite-call-start'));
@@ -238,13 +288,13 @@
         return document.querySelector('#voiceBtn')?.classList.contains('recording');
     }
 
-    async function startCall(peerId, mode) {
+    async function startCall(peerId, mode, profile = null) {
         if (active) return;
         if (recordingNote()) return notify('recording');
-        const call = begin(peerId, mode);
+        const call = begin(peerId, mode, null, null, profile);
         try {
             if (!await acquire(call)) return;
-            const data = await post('/web/call/initiate/' + encodeURIComponent(peerId));
+            const data = await post('/web/call/initiate/' + encodeURIComponent(peerId) + (mode === 'video' ? '?mode=video' : ''));
             if (!data.ok || !data.call_id) return fail(call, 'unavailable');
             call.id = data.call_id;
             if (active !== call) return endRemote(call);
@@ -263,7 +313,7 @@
             return;
         }
         // SDP describes the actual media offered, including by older video clients.
-        const video = /^m=video [1-9]\d*(?:\/\d+)? /m.test(msg.sdp.sdp);
+        const video = msg.mode !== 'audio' && /^m=video [1-9]\d*(?:\/\d+)? /m.test(msg.sdp.sdp);
         begin(msg.from, video ? 'video' : 'audio', msg.callId, msg);
     }
 
@@ -274,8 +324,12 @@
         try {
             if (!await acquire(call)) return;
             const result = await post('/web/call/' + encodeURIComponent(call.id) + '/answer?accept=true');
-            if (active !== call) return;
-            if (!result.ok) return fail(call, 'unavailable');
+            // MongoDB's conditional transition selects one answering tab.
+            // A losing tab must never hang up the winner's connection.
+            if (!result.ok) return cleanup(call);
+            call.accepted = true;
+            tabs?.postMessage({ type: 'dismiss-ring', callId: call.id });
+            if (active !== call) return endRemote(call);
             await connectMedia(call);
         } catch (_) {
             fail(call, 'failed');
@@ -288,7 +342,7 @@
         cleanup(call);
         try {
             const result = await post('/web/call/' + encodeURIComponent(call.id) + '/answer?accept=false');
-            if (!result.ok) await endRemote(call);
+            if (result.ok) tabs?.postMessage({ type: 'dismiss-ring', callId: call.id });
         } catch (_) {
             await endRemote(call);
         }
@@ -331,6 +385,7 @@
     }
 
     function connecting(call) {
+        clearTimeout(call.reoffer);
         show(call, 'connecting');
         armDeadline(call, 30000);
         // Start the lease at answer time, even if ICE never finishes connecting.
@@ -376,7 +431,18 @@
         });
         connection.addEventListener('track', e => {
             if (active !== call) return;
-            if (call.mode === 'audio' && e.track.kind !== 'audio') return;
+            if (call.mode === 'audio' && e.track.kind === 'video') {
+                // The optional presentation track never goes into remoteAudio.
+                remoteVideo.muted = true;
+                remoteVideo.srcObject = new MediaStream([e.track]);
+                const present = () => {
+                    if (active !== call) return;
+                    overlay.dataset.receiving = String(!e.track.muted && e.track.readyState === 'live');
+                };
+                for (const event of ['unmute', 'mute', 'ended']) e.track.addEventListener(event, present);
+                present();
+                return;
+            }
             const stream = e.streams[0] || call.output.srcObject || new MediaStream();
             if (!e.streams.length) stream.addTrack(e.track);
             if (call.output.srcObject !== stream) call.output.srcObject = stream;
@@ -399,10 +465,23 @@
                 fail(call, 'failed');
             }
         });
-        call.stream.getTracks().forEach(track => connection.addTrack(track, call.stream));
+        call.stream.getTracks().forEach(track => {
+            call.senders[track.kind] = connection.addTrack(track, call.stream);
+        });
         if (call.offer) {
             await connection.setRemoteDescription(call.offer.sdp);
+            if (call.mode === 'audio') {
+                const slot = connection.getTransceivers?.().find(t => t.receiver.track.kind === 'video');
+                if (slot) {
+                    slot.direction = 'sendrecv';
+                    call.senders.video = slot.sender;
+                }
+            }
             await flushCandidates(call);
+        } else if (call.mode === 'audio' && connection.addTransceiver) {
+            // Reserve a presentation sender without opening the camera or
+            // producing any video packets until the user chooses a display.
+            call.senders.video = connection.addTransceiver('video', { direction: 'sendrecv' }).sender;
         }
         if (active !== call) return;
         const sdp = call.offer ? await connection.createAnswer() : await connection.createOffer();
@@ -410,12 +489,24 @@
         await connection.setLocalDescription(sdp);
         if (active !== call) return;
         const type = call.offer ? 'answer' : 'incoming-offer';
-        if (!await send({ type, to, callId, sdp })) {
+        const frame = { type, to, callId, sdp, mode: call.mode };
+        if (!await send(frame)) {
             fail(call, 'unavailable');
             return;
         }
         announced = true;
         sendCandidates();
+        if (!call.offer) {
+            // Reannounce only a still-ringing offer. The current local
+            // description includes any candidates gathered while the other
+            // browser was asleep. Never persist SDP/ICE or put it in a push.
+            const remind = async () => {
+                if (active !== call || call.state !== 'outgoing') return;
+                await send({ ...frame, sdp: connection.localDescription || sdp });
+                if (active === call && call.state === 'outgoing') call.reoffer = setTimeout(remind, 4500);
+            };
+            call.reoffer = setTimeout(remind, 3500);
+        }
     }
 
     async function heartbeat(call) {
@@ -437,7 +528,12 @@
 
     async function endRemote(call) {
         if (!call.id) return;
-        try { await post('/web/call/' + encodeURIComponent(call.id) + '/end', true); }
+        const pending = call.offer && !call.accepted;
+        try {
+            const result = await post('/web/call/' + encodeURIComponent(call.id) + '/end' +
+                (pending ? '?pendingOnly=true' : ''), true);
+            if (pending && result.ok) tabs?.postMessage({ type: 'dismiss-ring', callId: call.id });
+        }
         catch (_) { console.warn('Call termination could not be signaled'); }
     }
 
@@ -454,16 +550,21 @@
         clearInterval(call.clock);
         clearTimeout(call.deadline);
         clearTimeout(call.heartbeat);
+        clearTimeout(call.reoffer);
+        window.removeEventListener('beforeunload', guardNavigation);
+        devices?.close(call);
         call.pc?.close();
         call.stream?.getTracks().forEach(track => track.stop());
         remoteAudio.srcObject = null;
         remoteVideo.srcObject = null;
+        remoteVideo.muted = false;
         localVideo.srcObject = null;
         resumeBtn.hidden = true;
         overlay.close();
         overlay.classList.remove('open');
         delete overlay.dataset.state;
         delete overlay.dataset.mode;
+        delete overlay.dataset.receiving;
         overlay.querySelector('.call-duration').textContent = '';
         document.dispatchEvent(new Event('aphrodite-call-end'));
         call.previousFocus?.focus();
@@ -471,6 +572,7 @@
 
     function fail(call, reason) {
         if (active !== call) return;
+        if (call.state === 'incoming' && reason === 'timeout') history?.missed();
         hangup();
         notify(reason);
     }
@@ -478,7 +580,7 @@
     function label(name) {
         const key = 'ui.call.' + name;
         const translated = window.t?.(key);
-        return translated && translated !== key ? translated : fallback[name];
+        return translated && translated !== key ? translated : fallback[name] || name;
     }
 
     function notify(reason) {
@@ -504,6 +606,7 @@
         resumeBtn.querySelector('.call-caption').textContent = label('play');
         muteBtn.querySelector('.call-caption').textContent = label(call.muted ? 'unmute' : 'mute');
         muteBtn.setAttribute('aria-pressed', String(call.muted));
+        devices?.render(call);
     }
 
     function show(call, state) {
@@ -517,13 +620,24 @@
         if (first) {
             const contact = [...document.querySelectorAll('#chatList .contact')]
                 .find(item => item.dataset.userId === call.peerId);
-            const name = contact?.dataset.username || call.peerId;
+            const name = contact?.dataset.username || call.profile?.username || call.peerId;
             overlay.querySelector('.call-title').textContent = name;
             overlay.querySelector('.call-monogram').textContent = Array.from(name)[0].toUpperCase();
             const image = contact?.querySelector('img.avatar, .avatar img');
-            const src = image?.currentSrc || image?.getAttribute('src');
+            const src = image?.currentSrc || image?.getAttribute('src') || window.APHRODITE_SAFE_URL?.safeMediaUrl(call.profile?.avatar);
             portrait.hidden = !src || src.endsWith('/default-avatar.svg');
             if (!portrait.hidden) portrait.src = src;
+            if (!contact) history?.identify(call, profile => {
+                if (active !== call) return;
+                if (profile.username) {
+                    overlay.querySelector('.call-title').textContent = profile.username;
+                    overlay.querySelector('.call-monogram').textContent = Array.from(profile.username)[0].toUpperCase();
+                }
+                if (profile.avatar) {
+                    portrait.hidden = false;
+                    portrait.src = profile.avatar;
+                }
+            });
         }
         renderLabels(call);
         acceptBtn.hidden = rejectBtn.hidden = state !== 'incoming';
@@ -564,6 +678,24 @@
                     <video id="remoteVideo" autoplay playsinline></video>
                     <video id="localVideo" autoplay playsinline muted></video>
                 </div>
+                <div class="call-tools" hidden>
+                    <button id="shareScreenBtn" type="button" hidden>
+                        <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
+                            <rect x="2" y="3" width="20" height="14" rx="3"/><path d="M8 21h8m-4-4v4M8 11l4-4 4 4m-4-4v7"/>
+                        </svg>
+                        <span></span>
+                    </button>
+                    <button id="callDevicesBtn" type="button" aria-expanded="false" aria-controls="callDevices" hidden>
+                        <svg class="icon" aria-hidden="true"><use href="#i-settings"/></svg>
+                        <span></span>
+                    </button>
+                </div>
+                <div id="callDevices" hidden>
+                    <label hidden><span></span><select id="callMic"></select></label>
+                    <label hidden><span></span><select id="callCamera"></select></label>
+                    <label hidden><span></span><select id="callSpeaker"></select></label>
+                </div>
+                <div class="call-device-error" role="status"></div>
                 <div class="call-actions">
                     ${control('resumeAudioBtn', speaker)}
                     ${control('acceptBtn', receiver)}

@@ -9,6 +9,7 @@ import org.springframework.stereotype.Service;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
+import java.util.Locale;
 
 /** Bounded history and individual updates for the browser's active direct chat. */
 @Service
@@ -16,9 +17,36 @@ import java.util.List;
 public class ChatHistoryService {
 
     private static final int PAGE_SIZE = 50;
+    private static final int SEARCH_SCAN = 200;
+    private static final int SEARCH_HITS = 25;
     private final MessageRepository messages;
 
     public record Page(List<Document> items, boolean hasMore) {}
+    public record SearchPage(List<Document> items, boolean hasMore, String before, String beforeId) {}
+
+    /**
+     * Bodies are encrypted at rest. Search a bounded, keyset-paged window in memory,
+     * with no text index or server-side regular expression on sensitive message bodies.
+     * The cursor advances even when this particular window contains zero matches.
+     */
+    public SearchPage search(String userId, String peerId, String query, String before, String beforeId) {
+        validateCursor(before, beforeId);
+        if (query == null || query.isBlank() || query.length() > 200) {
+            throw ApiException.badRequest("expected 1–200 characters");
+        }
+        String needle = query.strip().toLowerCase(Locale.ROOT);
+        var rows = messages.searchWindow(userId, peerId, before, beforeId, SEARCH_SCAN + 1);
+        var hits = new ArrayList<Document>();
+        int scanned = 0;
+        while (scanned < Math.min(rows.size(), SEARCH_SCAN) && hits.size() < SEARCH_HITS) {
+            var row = rows.get(scanned++);
+            String text = row.getString("message");
+            if (text != null && text.toLowerCase(Locale.ROOT).contains(needle)) hits.add(row);
+        }
+        if (scanned == rows.size()) return new SearchPage(hits, false, null, null);
+        Document cursor = rows.get(scanned - 1);
+        return new SearchPage(hits, true, cursor.getString("timestamp"), cursor.getString("_id"));
+    }
 
     public Page page(String userId, String peerId, String before, String beforeId) {
         validateCursor(before, beforeId);

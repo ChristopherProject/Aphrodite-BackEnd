@@ -1,5 +1,6 @@
 // Direct and secret conversations, media, drafts and notifications.
 (function () {
+    const panel = window.DirectPanel;
     const chatList = document.getElementById('chatList');
     const chatHeader = document.getElementById('chatHeader');
     const messages = document.getElementById('messages');
@@ -64,6 +65,7 @@
         restartRecovery();
         secretRead++;
         activePeerId = null;
+        panel?.select(null, null);
         secretMode = false;
         stopRecording();
         messages.replaceChildren();
@@ -129,8 +131,12 @@
             direct = new window.DirectHistory(peer, messages, older, renderBubble, () => {
                 showError();
                 scheduleRecovery();
-            }, entries => window.inbox?.history(peer, entries));
+            }, entries => {
+                window.inbox?.history(peer, entries);
+                panel?.afterRender();
+            });
         }
+        panel?.select(activePeerId, direct);
         loadMessages();
         restartRecovery();
     }
@@ -195,6 +201,7 @@
             return `<div class="bubble secret ${mine ? 'me' : 'other'}">${body}${pending}<span class="meta" title="${escapeHtml(m.timestamp || '')}">${escapeHtml(window.inbox?.time(m.timestamp) ?? m.timestamp ?? '')}<svg class="icon" aria-hidden="true"><use href="#i-lock"/></svg></span></div>`;
         }).join('');
         if (follow) messages.scrollTop = messages.scrollHeight;
+        panel?.afterRender();
 
         for (const m of list) {
             const parsed = SecretChat.parsePayload(m.plaintext || '');
@@ -230,18 +237,24 @@
         const fwd = m.forwarded_from
             ? `<div class="forwarded">${window.t('ui.label.forwarded_from')} ${escapeHtml(m.forwarded_from.username || m.forwarded_from.user_id)}</div>`
             : '';
-        const actions = mine ? `
-            <div class="actions">
-                <button data-action="edit" data-id="${escapeHtml(m._id)}">${window.t('ui.action.edit')}</button>
-                <button data-action="delete" data-id="${escapeHtml(m._id)}">${window.t('ui.action.delete')}</button>
-                <button data-action="forward" data-id="${escapeHtml(m._id)}">${window.t('ui.action.forward')}</button>
-            </div>` : `
-            <div class="actions">
-                <button data-action="forward" data-id="${escapeHtml(m._id)}">${window.t('ui.action.forward')}</button>
-            </div>`;
-        const sent = mine ? '<svg class="icon" aria-hidden="true"><use href="#i-check"/></svg>' : '';
+        const id = escapeHtml(m._id);
+        const buttons = ['reply', 'forward', ...(mine ? ['edit', 'delete'] : [])].map(action =>
+            `<button data-action="${action}" data-id="${id}">${window.t('ui.action.' + action)}</button>`).join('');
+        const emoji = ['❤️', '👍', '😂', '😮', '😢', '🙏', '🔥', '👏', '👎', '😍', '🎉', '😄'];
+        const mineReaction = m.reactions?.[meId];
+        const reactions = Object.values(m.reactions || {});
+        const reactionButton = mark => `<button data-action="react" data-id="${id}" data-emoji="${mark}"
+            aria-pressed="${mineReaction === mark}">${mark}</button>`;
+        const summary = emoji.filter(mark => reactions.includes(mark)).map(mark => {
+            const count = reactions.filter(item => item === mark).length;
+            return reactionButton(mark).replace('</button>', (count > 1 ? ' ' + count : '') + '</button>');
+        }).join('');
+        const actions = `<div class="actions"><div class="react-picker">${emoji.map(reactionButton).join('')}</div>${buttons}</div>`;
+        const parent = m.reply_to;
+        const quote = parent ? `<blockquote>${ico("reply")}${escapeHtml(parent.message)}</blockquote>` : '';
+        const sent = mine ? '<span class="receipt" role="img"><svg class="icon" aria-hidden="true"><use href="#i-check"/></svg><svg class="icon" aria-hidden="true"><use href="#i-check"/></svg></span>' : '';
         const time = escapeHtml(window.inbox?.time(m.timestamp) ?? m.timestamp ?? '');
-        return `<div class="message-line"><div class="bubble ${mine ? 'me' : 'other'}">${fwd}${renderBody(m.message || '')}<span class="meta" title="${escapeHtml(m.timestamp || '')} UTC">${time}${sent}</span>
+        return `<div class="message-line"><div class="bubble ${mine ? 'me' : 'other'}">${fwd}${quote}${renderBody(m.message || '')}<span class="meta" title="${escapeHtml(m.timestamp || '')} UTC">${time}${sent}</span>${summary ? `<div class="reaction-bar">${summary}</div>` : ''}
             <details class="message-menu">
                 <summary class="icon-btn" aria-label="${window.t('ui.chat.actions')}"><svg class="icon" aria-hidden="true"><use href="#i-more"/></svg></summary>
                 ${actions}
@@ -260,21 +273,26 @@
     messages.addEventListener('click', async e => {
         const btn = e.target.closest('button[data-action]');
         if (!btn || !direct) return;
-        btn.closest('details').open = false;
+        const menu = btn.closest('details');
+        if (menu) menu.open = false;
         const history = direct;
         const id = btn.dataset.id;
         const url = '/web/chat/message/' + encodeURIComponent(id);
         try {
-            if (btn.dataset.action === 'delete') {
+            if (btn.dataset.action === 'react') {
+                return panel.react(id, btn.dataset.emoji);
+            } else if (btn.dataset.action === 'reply') {
+                return panel.setQuote(history.entries.get(id)?.row);
+            } else if (btn.dataset.action === 'delete') {
                 await submit(url, { method: 'DELETE' });
                 history.update(id);
             } else if (btn.dataset.action === 'edit') {
-                const content = prompt(window.t('ui.action.edit'));
+                const content = await panel.edit(history.entries.get(id)?.row);
                 if (!content) return;
                 await submit(url + '/edit', { method: 'POST', body: new URLSearchParams({ content }) });
                 history.update(id);
             } else if (btn.dataset.action === 'forward') {
-                const to = prompt(window.t('ui.action.forward') + ' → user_id');
+                const to = await window.inbox.pickContact();
                 if (!to) return;
                 const result = await submit(url + '/forward', { method: 'POST', body: new URLSearchParams({ to }) });
                 if (to === activePeerId) direct?.update(result.message_id);
@@ -289,6 +307,8 @@
         const text = draft.trim();
         const target = key();
         if (!text || !activePeerId || pending.has(target)) return;
+        panel?.stopTyping();
+        const replyTo = panel?.replyId();
         pending.add(target);
         sendBtn.disabled = true;
         chatStatus.hidden = true;
@@ -298,10 +318,14 @@
                 if (target === key()) loadMessages();
             } else {
                 const result = await submit('/web/chat/' + activePeerId + '/send', {
-                    method: 'POST', body: new URLSearchParams({ message: text })
+                    method: 'POST', body: new URLSearchParams(replyTo ? { message: text, replyTo } : { message: text })
                 });
                 if (!result.message_id) throw new Error('Missing message id');
-                if (target === key()) direct.update(result.message_id, true);
+                if (target === key()) {
+                    direct.update(result.message_id, true);
+                    if (replyTo && panel?.replyId() === replyTo) panel.setQuote(null);
+                }
+                panel?.schedule();
             }
             if (drafts.get(target) === draft) drafts.delete(target);
             if (target === key() && messageInput.value === draft) messageInput.value = '';
@@ -430,7 +454,7 @@
 
     function renderBody(raw) {
         // 1) URL to media uploaded by us → inline player / preview
-        if (typeof raw === 'string' && /^https?:\/\/\S+\.(?:webm|ogg|mp3|m4a|mp4|jpg|jpeg|png|gif)(?:\?\S*)?$/i.test(raw.trim())) {
+        if (typeof raw === 'string' && /^(?:https?:\/\/|\/media\/)\S+\.(?:webm|ogg|mp3|m4a|mp4|jpg|jpeg|png|gif)(?:\?\S*)?$/i.test(raw.trim())) {
             const url = safeUrl(raw.trim());
             if (!url) return escapeHtml(raw);
             const lower = url.toLowerCase().split('?')[0];
@@ -592,7 +616,6 @@
     const toastContainer = document.createElement('div');
     toastContainer.className = 'toast-stack';
     document.body.appendChild(toastContainer);
-    const unreadByPeer = new Map();
     const beep = createBeep();
 
     document.addEventListener('aphrodite-new-message', e => {
@@ -604,12 +627,9 @@
             return;
         }
         window.inbox?.preview(fromId, { _id: msg.message_id, message: msg.preview, timestamp: msg.timestamp });
-        bumpUnread(fromId);
+        if (panel?.muted(fromId)) return;
         showToast(fromId, msg.preview || '');
         beep();
-        if (typeof Notification !== "undefined" && Notification.permission === 'granted') {
-            new Notification(window.t('ui.notify.new_message'), { body: msg.preview || '' });
-        }
     });
 
     document.addEventListener('aphrodite-secret-message', async e => {
@@ -619,9 +639,9 @@
         if (!fromId || !payload || !secretPrivateKey) return;
         try {
             await SecretChat.decryptIncoming(window.APHRODITE.meId, fromId, payload, secretPrivateKey);
+            panel?.secretCount(fromId, payload.id);
             if (fromId === activePeerId && secretMode) loadMessages();
-            else {
-                bumpUnread(fromId);
+            else if (!panel?.muted(fromId)) {
                 showToast(fromId, '🔒 ' + (window.t ? window.t('ui.notify.new_message') : 'new secret message'));
                 beep();
             }
@@ -635,36 +655,6 @@
         if (msg.from === activePeerId && secretMode) {
             showToast(activePeerId, 'Peer offline — message queued locally');
         }
-    });
-
-    if (typeof Notification !== 'undefined' && Notification.permission === 'default') {
-        Notification.requestPermission().catch(() => {});
-    }
-
-    function bumpUnread(peerId) {
-        const next = (unreadByPeer.get(peerId) || 0) + 1;
-        unreadByPeer.set(peerId, next);
-        const li = chatList.querySelector(`.contact[data-user-id="${cssEscape(peerId)}"]`);
-        if (!li) return;
-        let badge = li.querySelector('.unread-badge');
-        if (!badge) {
-            badge = document.createElement('span');
-            badge.className = 'unread-badge';
-            li.querySelector('.contact-meta').appendChild(badge);
-        }
-        badge.textContent = next;
-        window.inbox?.apply();
-    }
-
-    chatList.addEventListener('click', e => {
-        const li = e.target.closest('.contact');
-        if (!li) return;
-        if (e.target.closest('button[data-call-user]')?.dataset.callUser) return;
-        const uid = li.dataset.userId;
-        unreadByPeer.delete(uid);
-        const badge = li.querySelector('.unread-badge');
-        if (badge) badge.remove();
-        window.inbox?.apply();
     });
 
     function showToast(fromId, preview) {

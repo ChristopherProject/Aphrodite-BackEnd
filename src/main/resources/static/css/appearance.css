@@ -1,0 +1,58 @@
+.wall-preview { height: 136px; border-radius: 16px; background: url("../images/aegean.svg") center 66% / cover; }
+:root[data-wall=iris] :is(.chat-pane,.wall-preview,.room-pane) { background: linear-gradient(155deg,#d9d3ff,#f9e3f7 65%,#feebe7); }
+:root[data-wall=sky] :is(.chat-pane,.wall-preview,.room-pane) { background: linear-gradient(145deg,#e1f3fc,#cee9f3 60%,#c2d1f6); }
+:root[data-wall=plain] :is(.chat-pane,.wall-preview,.room-pane) { background: var(--bg); }
+:root[data-theme=dark] {
+    color-scheme: dark;
+    --surface: #1d1d30;
+    --surface-2: #2a2a41;
+    --bg: #141422;
+    --text: #f3f2ff;
+    --text-secondary: #b6b5ce;
+    --border: #34344e;
+    --accent: #aa9dff;
+    --accent-hover: #c1b6ff;
+    --success: #5de4b5;
+    --bubble-other: #2a2b46;
+    --bubble-other-fg: var(--text);
+    --bubble-me: #6150ce;
+    --danger: #ff8296;
+}
+[data-theme=dark] :is(.chat-list,.composer,.auth-card,.account-menu,.lang-select,.message-menu summary,
+    .message-menu[open] .actions,.chat-welcome,#olderMessages,[data-day]::before,.call-history,dialog:not(.call-overlay)) {
+    background: var(--surface);
+    color: var(--text);
+    border-color: var(--border);
+}
+[data-theme=dark] .chat-list .contact { --row: var(--surface); }
+[data-theme=dark] .chat-list .contact:is(.active,:hover,:focus-within) { --row: #343056; }
+[data-theme=dark] :is(.filters button,.contact-time,.nav-link,.icon-btn,.call-btn,.composer .icon-btn,.chat-welcome,.auth-qr) { color: var(--text-secondary); }
+[data-theme=dark] :is(.filters [aria-pressed=true],.nav-link.active,.nav-link:hover,.icon-btn:hover,.account summary,#newChat,.call-btn:hover,.recipient:hover) {
+    color: var(--accent);
+    background: #373253;
+}
+[data-theme=dark] :is(input:not([type=search]),textarea,select,.contact-search,.auth-qr,.call-history button) {
+    background-color: var(--surface-2);
+    color: var(--text);
+    border-color: var(--border);
+}
+[data-theme=dark] .composer input { background: none; }
+[data-theme=dark] input::placeholder, [data-theme=dark] textarea::placeholder { color: #aaa9c3; }
+[data-theme=dark] .bubble.other .meta { color: #cbc9dd; }
+[data-theme=dark] .bubble.other img.inline-photo + .meta { color: white; }
+[data-theme=dark] :is(button.primary,#sendBtn,#secretToggle[aria-pressed=true],.unread-badge,.call-history [aria-pressed=true]) {
+    background: #6853da;
+    color: white;
+}
+[data-theme=dark] .auth-page, [data-theme=dark][data-wall=sea] :is(.chat-pane,.wall-preview,.room-pane,.room-welcome) {
+    background-color: #222442;
+    background-blend-mode: multiply;
+}
+[data-theme=dark][data-wall=iris] :is(.chat-pane,.wall-preview,.room-pane) { background: linear-gradient(150deg,#211f48,#3c2545); }
+[data-theme=dark][data-wall=sky] :is(.chat-pane,.wall-preview,.room-pane) { background: linear-gradient(150deg,#1d3043,#222947); }
+[data-theme=dark] .avatar-wrap::after { border-color: var(--row, var(--surface)); }
+[data-theme=dark] .toast { background: #3d365d; }
+[data-theme=dark] .auth-card .error, [data-theme=dark] #chatStatus { background: #47263b; color: #ffbdca; }
+@media (max-width: 360px) {
+    .sidebar .nav-link:not(.account-menu *) { width: 38px; }
+}

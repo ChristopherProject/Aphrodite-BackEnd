@@ -3,13 +3,18 @@ package it.adrian.code.service;
 import it.adrian.code.repository.CallRepository;
 import it.adrian.code.repository.UserRepository;
 import it.adrian.code.signaling.RealtimeNotifier;
+import it.adrian.code.web.exception.ApiException;
 import lombok.RequiredArgsConstructor;
 import org.bson.Document;
 import org.springframework.stereotype.Service;
 
+import java.util.HashMap;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 
 /**
  * Call lifecycle and SSE notifications for terminal state changes.
@@ -33,6 +38,13 @@ public class CallService {
      *         friends.
      */
     public Optional<String> initiate(String callerId, String calleeId) {
+        return initiate(callerId, calleeId, "audio");
+    }
+
+    public Optional<String> initiate(String callerId, String calleeId, String mode) {
+        if (!"audio".equals(mode) && !"video".equals(mode)) {
+            throw ApiException.badRequest("unsupported call mode");
+        }
         restrictions.assertAllowed(callerId, RestrictionService.RESTRICT_CALL);
         if (users.findById(calleeId).isEmpty()) return Optional.empty();
         if (social.eitherBlocked(callerId, calleeId)) return Optional.empty();
@@ -41,7 +53,7 @@ public class CallService {
                 ? social.areFriends(callerId, calleeId)
                 : privacy.canSee(calleeId, callerId, PrivacyService.FIELD_CALLS);
         if (!allowed) return Optional.empty();
-        return calls.tryCreate(callerId, calleeId);
+        return calls.tryCreate(callerId, calleeId, mode);
     }
 
     public int ringSeconds() {
@@ -73,11 +85,47 @@ public class CallService {
      * @return true if the call status was set to ended.
      */
     public boolean end(String callId, String userId) {
-        Document call = calls.end(callId, userId).orElse(null);
+        return end(callId, userId, false);
+    }
+
+    public boolean end(String callId, String userId, boolean pendingOnly) {
+        // An expired ringing dialog in another tab cannot tear down an accepted call.
+        Document call = (pendingOnly ? calls.end(callId, userId, true) : calls.end(callId, userId)).orElse(null);
         if (call == null) return false;
         String from = call.getString("from");
         notifier.notifyHangup(userId.equals(from) ? call.getString("to") : from, userId, callId);
         return true;
+    }
+
+    public record HistoryItem(String id, String peerId, String username, String avatar, String mode,
+                              String createdAt, String status, boolean incoming, boolean missed) {}
+    public record HistoryPage(List<HistoryItem> items, boolean hasMore) {}
+
+    public HistoryPage history(String userId, String before, String beforeId, boolean missedOnly) {
+        if ((before == null) != (beforeId == null) || (before != null
+                && (before.isBlank() || beforeId.isBlank() || before.length() > 32 || beforeId.length() > 128))) {
+            throw ApiException.badRequest("invalid call history cursor");
+        }
+        final int limit = 40;
+        List<Document> rows = calls.history(userId, before, beforeId, missedOnly, limit + 1);
+        var peers = new HashSet<String>();
+        rows.forEach(row -> peers.add(peerId(row, userId)));
+        var profiles = new HashMap<String, Document>();
+        users.findAuthorProfiles(peers).forEach(profile -> profiles.put(profile.getString("_id"), profile));
+        return new HistoryPage(rows.stream().limit(limit).map(row -> {
+            String peer = peerId(row, userId);
+            Document profile = profiles.getOrDefault(peer, new Document());
+            boolean incoming = userId.equals(row.getString("to"));
+            boolean missed = incoming && CallRepository.STATUS_ENDED.equals(row.getString("status"))
+                    && row.containsKey("mode") && !row.containsKey("answered_at");
+            return new HistoryItem(row.getString("_id"), peer, profile.getString("username"),
+                    profile.getString("profile_pic"), row.getString("mode"), row.getString("created_at"),
+                    row.getString("status"), incoming, missed);
+        }).toList(), rows.size() > limit);
+    }
+
+    private String peerId(Document call, String userId) {
+        return call.getString(userId.equals(call.getString("from")) ? "to" : "from");
     }
 
     /***
@@ -100,6 +148,10 @@ public class CallService {
         info.put("status", call.getString("status"));
         info.put("created_at", call.getString("created_at"));
         info.put("updated_at", call.getString("updated_at"));
+        users.findAuthorProfiles(Set.of(peerId(call, userId))).stream().findFirst().ifPresent(profile -> {
+            info.put("username", profile.getString("username"));
+            info.put("avatar", profile.getString("profile_pic"));
+        });
         return Optional.of(info);
     }
 }

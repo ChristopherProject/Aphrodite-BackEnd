@@ -88,6 +88,21 @@ public class WebGroupController {
         return groups.conversation(caller.userId(), groupId);
     }
 
+    @GetMapping("/web/groups/{groupId}/history")
+    @ResponseBody
+    public GroupService.Page history(@AuthUser AuthenticatedUser caller, @PathVariable String groupId,
+                                     @RequestParam(required = false) String before,
+                                     @RequestParam(required = false) String beforeId,
+                                     @RequestParam(defaultValue = "false") boolean revisions) {
+        return groups.page(caller.userId(), groupId, before, beforeId, revisions);
+    }
+
+    @GetMapping("/web/groups/{groupId}/members")
+    @ResponseBody
+    public List<GroupService.Member> members(@AuthUser AuthenticatedUser caller, @PathVariable String groupId) {
+        return groups.members(caller.userId(), groupId);
+    }
+
     /***
      *
      * @param caller authenticated user (must be writer)

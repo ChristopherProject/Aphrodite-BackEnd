@@ -7,12 +7,15 @@ import com.mongodb.client.MongoClients;
 import com.mongodb.client.MongoDatabase;
 import com.mongodb.event.CommandListener;
 import com.mongodb.event.CommandStartedEvent;
+import it.adrian.code.config.AphroditeProperties;
 import it.adrian.code.repository.CollectionNames;
+import it.adrian.code.repository.DirectStateRepository;
 import it.adrian.code.repository.GroupRepository;
 import it.adrian.code.repository.MessageRepository;
 import it.adrian.code.repository.PostRepository;
 import it.adrian.code.repository.UserRepository;
 import it.adrian.code.service.ChatHistoryService;
+import it.adrian.code.service.CryptoService;
 import it.adrian.code.service.FeedService;
 import it.adrian.code.service.MessageCryptoService;
 import it.adrian.code.service.UserService;
@@ -25,6 +28,7 @@ import org.springframework.beans.factory.support.DefaultListableBeanFactory;
 
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.stream.IntStream;
@@ -68,6 +72,93 @@ class MongoIntegrationTest {
     private Document row(String id, String from, String to) {
         return new Document("_id", id).append("from", from).append("to", to)
                 .append("timestamp", TIME).append("message", id);
+    }
+
+    @Test
+    void inboxResolvesCurrentPreviewsAndMonotonicReceiptsForBothPeers() {
+        var repo = messages();
+        var states = new DirectStateRepository(db, new MessageCryptoService(null));
+        db.getCollection(CollectionNames.USERS).insertMany(List.of(
+                new Document("_id", "a").append("friends", List.of("b", "c", "d", "e")),
+                new Document("_id", "b").append("friends", List.of("a")),
+                new Document("_id", "c").append("friends", List.of("a")),
+                new Document("_id", "d").append("enemies", List.of("a")),
+                new Document("_id", "e")));
+        db.getCollection(CollectionNames.GROUPS).insertOne(new Document("_id", "a"));
+        db.getCollection(CollectionNames.MESSAGES).insertMany(List.of(
+                row("a1", "b", "a").append("group_id", null),
+                row("a2", "b", "a").append("group_id", null),
+                row("a3", "a", "b").append("group_id", null),
+                row("a4", "c", "a").append("group_id", null),
+                row("a5", "b", "a"), row("a6", "b", "a").append("group_id", "a"),
+                row("a7", "d", "a").append("group_id", null)));
+
+        finds.set(0);
+        var inbox = states.inbox("a", null);
+        assertEquals(2, finds.get(), "one contact query and one legacy group query for the entire inbox");
+        assertEquals(Set.of("b", "c", "e"), inbox.keySet());
+        assertNull(inbox.get("e").get("last"));
+        assertEquals(2, inbox.get("b").getInteger("unread").intValue());
+        assertEquals("a3", inbox.get("b").get("last", Document.class).getString("_id"));
+        assertEquals("a2", inbox.get("b").get("incoming", Document.class).getString("_id"));
+        assertFalse(states.preferences("a", "d", true, null, null));
+        assertTrue(states.preferences("a", "b", true, true, true));
+        assertTrue(states.isMuted("a", "b"));
+        assertFalse(states.isMuted("b", "a"));
+        assertTrue(states.acknowledge("a", Map.of("b", "a4", "c", "a2", "d", "a7"), true).isEmpty());
+        assertTrue(states.acknowledge("a", Map.of("b", "a3"), true).isEmpty());
+        assertTrue(states.acknowledge("a", Map.of("b", "a5"), true).isEmpty());
+        assertEquals(Set.of("b", "c"), states.acknowledge("a", Map.of("b", "a2", "c", "a4"), false));
+        var remote = states.inbox("b", "a").get("a");
+        assertFalse(remote.getBoolean("muted"));
+        assertEquals("a2", remote.get("delivered", Document.class).getString("_id"));
+        assertNull(remote.get("read"));
+        assertEquals(Set.of("b"), states.acknowledge("a", Map.of("b", "a1"), true));
+        assertEquals(1, states.inbox("a", "b").get("b").getInteger("unread").intValue());
+        assertEquals(Set.of("b"), states.acknowledge("a", Map.of("b", "a2"), true));
+        assertTrue(states.acknowledge("a", Map.of("b", "a1"), true).isEmpty());
+        assertTrue(states.acknowledge("a", Map.of("b", "a2"), true).isEmpty());
+        assertTrue(states.preferences("a", "b", null, false, null));
+        var local = new DirectStateRepository(db, new MessageCryptoService(null)).inbox("a", "b").get("b");
+        assertEquals(0, local.getInteger("unread").intValue());
+        assertTrue(local.getBoolean("pinned"));
+        assertTrue(local.getBoolean("muted"));
+        assertFalse(local.getBoolean("archived"));
+        assertEquals(local.get("myRead"), states.inbox("b", "a").get("a").get("read"));
+        assertTrue(repo.updateContent("a3", "edited"));
+        assertEquals("edited", states.inbox("a", "b").get("b").get("last", Document.class).getString("message"));
+        assertTrue(repo.delete("a3"));
+        assertEquals("a2", states.inbox("a", "b").get("b").get("last", Document.class).getString("message"));
+    }
+
+    @Test
+    void reactionsAndQuotesStayWithTheirDirectConversation() {
+        var properties = new AphroditeProperties();
+        properties.getJwt().setSecret(UUID.randomUUID().toString());
+        var beans = new DefaultListableBeanFactory();
+        beans.registerSingleton("crypto", new MessageCryptoService(new CryptoService(properties)));
+        var repo = new MessageRepository(db, beans.getBeanProvider(MessageCryptoService.class), new GroupRepository(db));
+        var history = new ChatHistoryService(repo);
+        String first = repo.insertMessage("a", "b", "Saluti 🌊", TIME);
+        var parent = history.message("a", "b", first);
+        String second = repo.insertQuoted("b", "a", "Ciao!", TIME, parent);
+        var raw = db.getCollection(CollectionNames.MESSAGES).find(new Document("_id", second)).first();
+        assertNotNull(raw);
+        assertTrue(raw.getString("message").startsWith("enc:"));
+        assertTrue(raw.get("reply_to", Document.class).getString("message").startsWith("enc:"));
+        assertEquals("Saluti 🌊", history.message("b", "a", second).get("reply_to", Document.class).getString("message"));
+        assertTrue(repo.react("a", "b", first, "👋"));
+        assertTrue(repo.react("b", "a", first, "🔥"));
+        assertFalse(repo.react("c", "a", first, "😂"));
+        assertTrue(repo.react("a", "b", first, ""));
+        var row = history.message("b", "a", first);
+        assertEquals(new Document("b", "🔥"), row.get("reactions"));
+        assertEquals(3L, row.getLong("revision").longValue());
+        String group = repo.insertGroupMessage("a", "b", "Saluti", TIME);
+        assertFalse(repo.react("b", "a", group, "😂"));
+        var found = history.search("b", "a", "saluti", null, null);
+        assertEquals(List.of(first), found.items().stream().map(r -> r.getString("_id")).toList());
+        assertTrue(history.search("a", "c", "saluti", null, null).items().isEmpty());
     }
 
     @Test

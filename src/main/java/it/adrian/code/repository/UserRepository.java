@@ -54,6 +54,10 @@ public class UserRepository {
         return Optional.ofNullable(users.find(Filters.eq("_id", userId)).first());
     }
 
+    public boolean existsById(String userId) {
+        return users.find(Filters.eq("_id", userId)).projection(Projections.include("_id")).first() != null;
+    }
+
     /** Only the account fields needed for author attribution in a page. */
     public List<Document> findAuthorProfiles(Set<String> ids) {
         if (ids.isEmpty()) return List.of();
@@ -322,8 +326,32 @@ public class UserRepository {
      * @return true if added; false if already present.
      */
     public boolean addFriend(String userId, String friendId) {
-        return users.updateOne(Filters.eq("_id", userId), Updates.addToSet("friends", friendId))
+        return users.updateOne(Filters.and(Filters.eq("_id", userId), Filters.ne("enemies", friendId)),
+                Updates.combine(Updates.addToSet("friends", friendId), Updates.pull("contact_requests", friendId)))
                 .getModifiedCount() == 1;
+    }
+
+    /** A request never adds a contact on behalf of its recipient. */
+    public void requestContact(String from, String to) {
+        users.updateOne(Filters.and(Filters.eq("_id", to), Filters.ne("friends", from),
+                        Filters.ne("enemies", from)),
+                Updates.addToSet("contact_requests", from));
+    }
+
+    public void dismissContact(String recipient, String requester) {
+        users.updateOne(Filters.eq("_id", recipient), Updates.pull("contact_requests", requester));
+    }
+
+    public List<Document> contactRequests(String recipient) {
+        Document account = users.find(Filters.eq("_id", recipient))
+                .projection(Projections.include("contact_requests")).first();
+        if (account == null) return List.of();
+        List<String> ids = account.getList("contact_requests", String.class, List.of());
+        if (ids.isEmpty()) return List.of();
+        return users.find(Filters.and(Filters.in("_id", ids), Filters.eq("friends", recipient),
+                        Filters.ne("enemies", recipient)))
+                .projection(Projections.include("_id", "username", "profile_pic"))
+                .limit(50).into(new ArrayList<>());
     }
 
     /***
@@ -333,6 +361,7 @@ public class UserRepository {
      */
     public void removeFriend(String userId, String friendId) {
         users.updateOne(Filters.eq("_id", userId), Updates.pull("friends", friendId));
+        dismissContact(friendId, userId);
     }
 
     /***
@@ -342,7 +371,9 @@ public class UserRepository {
      */
     public void addBlocked(String userId, String blockedId) {
         users.updateOne(Filters.eq("_id", userId), Updates.combine(
-                Updates.addToSet("enemies", blockedId), Updates.pull("friends", blockedId)));
+                Updates.addToSet("enemies", blockedId), Updates.pull("friends", blockedId),
+                Updates.pull("contact_requests", blockedId)));
+        dismissContact(blockedId, userId);
     }
 
     /***

@@ -50,6 +50,12 @@
             <artifactId>spring-boot-starter-mail</artifactId>
         </dependency>
 
+        <dependency>
+            <groupId>com.zerodeplibs</groupId>
+            <artifactId>zerodep-web-push-java</artifactId>
+            <version>2.1.5</version>
+        </dependency>
+
         <!-- BCrypt only (no full Spring Security stack). -->
         <dependency>
             <groupId>org.springframework.security</groupId>

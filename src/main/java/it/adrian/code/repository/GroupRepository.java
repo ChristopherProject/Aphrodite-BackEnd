@@ -1,11 +1,14 @@
 package it.adrian.code.repository;
 
+import com.mongodb.MongoException;
 import com.mongodb.client.MongoCollection;
 import com.mongodb.client.MongoDatabase;
 import com.mongodb.client.model.Filters;
+import com.mongodb.client.model.Indexes;
 import com.mongodb.client.model.Updates;
 import it.adrian.code.util.IdGenerator;
 import it.adrian.code.util.TimeUtil;
+import lombok.extern.slf4j.Slf4j;
 import org.bson.Document;
 import org.bson.conversions.Bson;
 import org.springframework.stereotype.Repository;
@@ -20,6 +23,7 @@ import java.util.Optional;
  * allowed to post (writers). For channels the writer set is typically just
  * the owner; for plain groups it's the entire member list.
  */
+@Slf4j
 @Repository
 public class GroupRepository {
 
@@ -27,6 +31,11 @@ public class GroupRepository {
 
     public GroupRepository(MongoDatabase database) {
         this.groups = database.getCollection(CollectionNames.GROUPS);
+        try {
+            groups.createIndex(Indexes.ascending("members"));
+        } catch (MongoException e) {
+            log.warn("Could not ensure the group membership index", e);
+        }
     }
 
     /***
@@ -80,6 +89,22 @@ public class GroupRepository {
         return out;
     }
 
+    public record Access(boolean canWrite, int memberCount) {}
+
+    /** Do not transfer whole membership and writer arrays on every history refresh. */
+    public Optional<Access> access(String groupId, String viewerId) {
+        Bson member = Filters.and(Filters.eq("_id", groupId), Filters.eq("members", viewerId));
+        Document permission = new Document("$in", List.of(new Document("$literal", viewerId), writerIds()));
+        Document fields = new Document("canWrite", permission).append("memberCount", new Document("$size", "$members"));
+        Document row = groups.find(member).projection(fields).first();
+        return Optional.ofNullable(row).map(doc -> new Access(doc.getBoolean("canWrite"), doc.getInteger("memberCount")));
+    }
+
+    private Document writerIds() {
+        Document defaults = new Document("$cond", List.of("$is_channel", List.of(), "$members"));
+        return new Document("$ifNull", List.of("$writers", defaults));
+    }
+
     /***
      *
      * @param group group loaded for the ownership check
@@ -115,8 +140,12 @@ public class GroupRepository {
      */
     public boolean setWriter(String groupId, String userId, boolean allowed) {
         Bson member = Filters.and(Filters.eq("_id", groupId), Filters.eq("members", userId));
-        Bson update = allowed ? Updates.addToSet("writers", userId) : Updates.pull("writers", userId);
-        return groups.updateOne(member, update).getMatchedCount() > 0;
+        // Legacy groups have no writers array. Materialize the correct default
+        // and change just one member in the same write, preserving concurrent edits.
+        Document change = new Document(allowed ? "$setUnion" : "$setDifference",
+                List.of(writerIds(), new Document("$literal", List.of(userId))));
+        return groups.updateOne(member, List.of(new Document("$set", new Document("writers", change))))
+                .getMatchedCount() > 0;
     }
 
     /***

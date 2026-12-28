@@ -126,12 +126,17 @@ public class RedisChatRelay implements MeterBinder {
     // Rebuild on both boundaries so previews, bodies and unrelated signal types cannot cross.
     private ObjectNode project(String target, JsonNode event) {
         String type = event.path("type").textValue();
-        if (!"new-message".equals(type) && !"message-changed".equals(type)) return null;
         String from = event.path("from").textValue();
         String to = event.path("to").textValue();
-        String id = event.path("message_id").textValue();
-        if (from == null || from.isBlank() || to == null || to.isBlank() || id == null || id.isBlank()
+        if (from == null || from.isBlank() || to == null || to.isBlank()
                 || (!from.equals(target) && !to.equals(target))) return null;
-        return mapper.createObjectNode().put("type", type).put("from", from).put("to", to).put("message_id", id);
+        ObjectNode frame = mapper.createObjectNode().put("type", type).put("from", from).put("to", to);
+        if ("chat-state".equals(type)) return frame;
+        if ("chat-typing".equals(type) && to.equals(target) && event.path("typing").isBoolean()) {
+            return frame.put("typing", event.path("typing").booleanValue());
+        }
+        if (!"new-message".equals(type) && !"message-changed".equals(type)) return null;
+        String id = event.path("message_id").textValue();
+        return id == null || id.isBlank() ? null : frame.put("message_id", id);
     }
 }

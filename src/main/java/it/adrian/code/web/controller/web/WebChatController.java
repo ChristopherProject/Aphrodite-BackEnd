@@ -80,6 +80,43 @@ public class WebChatController {
         return history.page(caller.userId(), peerId, before, beforeId);
     }
 
+    @GetMapping("/web/chat/{peerId}/search")
+    @ResponseBody
+    public ChatHistoryService.SearchPage search(@AuthUser AuthenticatedUser caller,
+                                                 @PathVariable String peerId,
+                                                 @RequestParam("q") String query,
+                                                 @RequestParam(required = false) String before,
+                                                 @RequestParam(required = false) String beforeId) {
+        return history.search(caller.userId(), peerId, query, before, beforeId);
+    }
+
+    @PostMapping("/web/chat/{peerId}/messages/{messageId}/reaction")
+    @ResponseBody
+    public Map<String, Boolean> react(@AuthUser AuthenticatedUser caller, @PathVariable String peerId,
+                                      @PathVariable String messageId, @RequestParam String emoji) {
+        chat.react(caller.userId(), peerId, messageId, emoji);
+        return Map.of("ok", true);
+    }
+
+    @PostMapping("/web/chat/{peerId}/typing")
+    @ResponseBody
+    public Map<String, Boolean> typing(@AuthUser AuthenticatedUser caller, @PathVariable String peerId,
+                                       @RequestParam boolean typing) {
+        chat.typing(caller.userId(), peerId, typing);
+        return Map.of("ok", true);
+    }
+
+    @PostMapping("/web/chat/{peerId}/attachment")
+    @ResponseBody
+    public Map<String, Object> attachment(@AuthUser AuthenticatedUser caller, @PathVariable String peerId,
+                                           @RequestParam("file") MultipartFile file) throws IOException {
+        if (file.isEmpty()) throw ApiException.badRequest("missing file");
+        try (var input = file.getInputStream()) {
+            var result = media.sendAttachment(input, caller.userId(), peerId, file.getContentType());
+            return Map.of("ok", true, "media_url", result.url(), "message_id", result.messageId());
+        }
+    }
+
     @GetMapping("/web/chat/{peerId}/revisions")
     @ResponseBody
     public ChatHistoryService.Page revisions(@AuthUser AuthenticatedUser caller,
@@ -101,15 +138,17 @@ public class WebChatController {
      * @param caller authenticated user (the sender)
      * @param peerId recipient user id
      * @param message form param with the message body
+     * @param replyTo optional id in this same direct conversation
      * @return success/error JSON.
      */
     @PostMapping("/web/chat/{peerId}/send")
     @ResponseBody
     public Map<String, Object> send(@AuthUser AuthenticatedUser caller,
                                     @PathVariable String peerId,
-                                    @RequestParam("message") String message) {
+                                    @RequestParam("message") String message,
+                                    @RequestParam(required = false) String replyTo) {
         Map<String, Object> response = new LinkedHashMap<>();
-        chat.send(caller.userId(), peerId, message).ifPresentOrElse(
+        chat.send(caller.userId(), peerId, message, replyTo).ifPresentOrElse(
                 id -> { response.put("ok", true); response.put("message_id", id); },
                 () -> { response.put("ok", false); response.put("error", "cannot send message"); }
         );

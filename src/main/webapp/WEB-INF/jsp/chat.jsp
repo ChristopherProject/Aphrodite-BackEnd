@@ -18,8 +18,10 @@
                 <button type="button" data-filter="all" aria-pressed="true"><spring:message code='ui.chat.all'/></button>
                 <button type="button" data-filter="unread" aria-pressed="false"><spring:message code='ui.chat.unread'/></button>
                 <button type="button" data-filter="online" aria-pressed="false"><spring:message code='ui.label.online'/></button>
+                <button type="button" data-filter="archived" aria-pressed="false" title="<spring:message code='ui.direct.archived'/>" aria-label="<spring:message code='ui.direct.archived'/>"><svg class="icon" aria-hidden="true"><use href="#i-archive"/></svg></button>
             </div>
             <div class="choose-contact"><spring:message code='ui.chat.choose'/></div>
+            <div id="findContact" hidden></div>
         </header>
         <ul class="contact-list">
             <c:forEach var="friend" items="${friends}">
@@ -34,7 +36,8 @@
                             </c:choose>
                         </span>
                         <span class="contact-meta">
-                            <span class="contact-name"><c:out value="${friend.username}"/></span>
+                            <span class="contact-name"><c:out value="${friend.username}"/><svg class="icon pin-flag" aria-hidden="true"><use href="#i-pin"/></svg><svg class="icon muted-flag" aria-hidden="true"><use href="#i-mute"/></svg></span>
+                            <span class="typing-label"><spring:message code="ui.direct.typing"/></span>
                             <time class="contact-time"></time>
                             <span class="contact-preview"></span>
                             <span class="contact-status" data-status-for="${friend.user_id}"></span>
@@ -59,17 +62,40 @@
             <div class="contact-meta">
                 <strong class="contact-name" id="activeName"></strong>
                 <span class="contact-status" id="activeStatus"></span>
+                <span id="activeTyping" hidden></span>
             </div>
             <button type="button" class="icon-btn" id="audioCall" data-call-mode="audio" title="<spring:message code='ui.call.audio'/>" aria-label="<spring:message code='ui.call.audio'/>"><svg class="icon" aria-hidden="true"><use href="#i-audio"/></svg></button>
             <button type="button" class="icon-btn" id="videoCall" data-call-mode="video" title="<spring:message code='ui.call.video'/>" aria-label="<spring:message code='ui.call.video'/>"><svg class="icon" aria-hidden="true"><use href="#i-video"/></svg></button>
             <button type="button" class="icon-btn" id="secretToggle" aria-pressed="false" title="<spring:message code='ui.chat.secret'/>" aria-label="<spring:message code='ui.chat.secret'/>"><svg class="icon" aria-hidden="true"><use href="#i-lock"/></svg></button>
+            <details id="peerMenu">
+                <summary class="icon-btn" aria-label="<spring:message code='ui.direct.options'/>"><svg class="icon" aria-hidden="true"><use href="#i-more"/></svg></summary>
+                <div>
+                    <button id="findMessages" type="button"><svg class="icon" aria-hidden="true"><use href="#i-search"/></svg><spring:message code='ui.direct.search'/></button>
+                    <button type="button" data-pref="pinned"><svg class="icon" aria-hidden="true"><use href="#i-pin"/></svg><span><spring:message code='ui.direct.pin'/></span></button>
+                    <button type="button" data-pref="muted"><svg class="icon" aria-hidden="true"><use href="#i-mute"/></svg><span><spring:message code='ui.direct.mute'/></span></button>
+                    <button type="button" data-pref="archived"><svg class="icon" aria-hidden="true"><use href="#i-archive"/></svg><span><spring:message code='ui.direct.archive'/></span></button>
+                </div>
+            </details>
         </header>
+        <section id="messageSearch" hidden>
+            <form>
+                <svg class="icon" aria-hidden="true"><use href="#i-search"/></svg>
+                <input type="search" required maxlength="100" placeholder="<spring:message code='ui.direct.search'/>" aria-label="<spring:message code='ui.direct.search'/>">
+                <button class="link" type="submit"><spring:message code='ui.action.search'/></button>
+                <button type="button" class="icon-btn" id="closeSearch" title="<spring:message code='ui.action.cancel'/>" aria-label="<spring:message code='ui.action.cancel'/>"><svg class="icon" aria-hidden="true"><use href="#i-close"/></svg></button>
+            </form>
+            <div id="matches" aria-live="polite"></div>
+            <button id="moreMatches" type="button" class="link" hidden><spring:message code='ui.direct.more'/></button>
+        </section>
         <button id="olderMessages" type="button" class="link" hidden><spring:message code='ui.chat.older'/></button>
         <div class="messages" id="messages"></div>
         <div id="chatStatus" role="status" hidden></div>
+        <div id="quoteDraft" hidden><span></span><button type="button" class="icon-btn" id="cancelQuote" title="<spring:message code='ui.action.cancel'/>" aria-label="<spring:message code='ui.action.cancel'/>"><svg class="icon" aria-hidden="true"><use href="#i-close"/></svg></button></div>
         <footer class="composer" id="composer" hidden>
             <button type="button" class="icon-btn" id="stickerBtn" aria-expanded="false" aria-controls="stickerPicker" title="<spring:message code='ui.chat.sticker'/>" aria-label="<spring:message code='ui.chat.sticker'/>"><svg class="icon" aria-hidden="true"><use href="#i-smile"/></svg></button>
             <button type="button" class="icon-btn" id="secretAttachBtn" hidden title="<spring:message code='ui.chat.attach'/>" aria-label="<spring:message code='ui.chat.attach'/>"><svg class="icon" aria-hidden="true"><use href="#i-attach"/></svg></button>
+            <button type="button" class="icon-btn" id="attachBtn" title="<spring:message code='ui.chat.attach'/>" aria-label="<spring:message code='ui.chat.attach'/>"><svg class="icon" aria-hidden="true"><use href="#i-attach"/></svg></button>
+            <input id="attachment" type="file" accept="image/jpeg,image/png,video/mp4,audio/mpeg,audio/mp4,audio/webm,audio/ogg" hidden>
             <input type="text" id="messageInput" placeholder="<spring:message code='ui.label.compose_placeholder'/>" aria-label="<spring:message code='ui.label.compose_placeholder'/>" autocomplete="off">
             <button type="button" class="icon-btn" id="voiceBtn" title="<spring:message code='ui.action.voice'/>" aria-label="<spring:message code='ui.action.voice'/>"><svg class="icon" aria-hidden="true"><use href="#i-mic"/></svg></button>
             <button type="button" class="icon-btn" id="sendBtn" title="<spring:message code='ui.action.send'/>" aria-label="<spring:message code='ui.action.send'/>"><svg class="icon" aria-hidden="true"><use href="#i-send"/></svg></button>
@@ -77,15 +103,24 @@
         </footer>
     </section>
 </main>
-<script src="/js/viewer.js" data-user-id="<c:out value='${me.user_id}'/>"></script>
+<dialog id="editDialog" aria-labelledby="editTitle">
+    <form method="dialog">
+        <h2 id="editTitle"><spring:message code='ui.action.edit'/></h2>
+        <textarea required rows="4" aria-label="<spring:message code='ui.action.edit'/>"></textarea>
+        <div class="dialog-actions">
+            <button type="button" class="link"><spring:message code='ui.action.cancel'/></button>
+            <button type="submit" class="primary" value="save"><spring:message code='ui.action.edit'/></button>
+        </div>
+    </form>
+</dialog>
 <script src="/js/secret-chat-crypto.js"></script>
 <script src="/js/secret-chat-store.js"></script>
 <script src="/js/secret-chat-backup.js"></script>
 <script src="/js/secret-chat.js"></script>
-<script src="/js/i18n.js"></script>
 <script src="/js/chat-history.js"></script>
+<script src="/js/people.js"></script>
 <script src="/js/inbox.js"></script>
+<script src="/js/direct.js"></script>
 <script src="/js/chat.js"></script>
-<script src="/js/call.js" data-ring-seconds="${callRingSeconds}"></script>
 </body>
 </html>

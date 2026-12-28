@@ -26,7 +26,22 @@ public class SocialService {
      * @return true on insertion, false if already friends or caller missing.
      */
     public boolean addFriend(String userId, String friendId) {
-        return users.addFriend(userId, friendId);
+        if (userId.equals(friendId) || users.messageRelationship(userId, friendId)
+                .filter(pair -> !pair.blocked()).isEmpty()) return false;
+        if (!users.addFriend(userId, friendId)) return false;
+        users.requestContact(userId, friendId);
+        return true;
+    }
+
+    public record ContactRequest(String user_id, String username, String profile_pic) {}
+
+    public List<ContactRequest> contactRequests(String recipient) {
+        return users.contactRequests(recipient).stream().map(user -> new ContactRequest(
+                user.getString("_id"), user.getString("username"), user.getString("profile_pic"))).toList();
+    }
+
+    public void dismissContact(String recipient, String requester) {
+        users.dismissContact(recipient, requester);
     }
 
     /***

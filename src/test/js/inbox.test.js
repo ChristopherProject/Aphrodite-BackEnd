@@ -10,7 +10,7 @@ function client() {
     const button = filter => Object.assign(new EventTarget(), {
         dataset: { filter }, setAttribute(key, value) { this[key] = String(value); }
     });
-    const filters = ['all', 'unread', 'online'].map(button);
+    const filters = ['all', 'unread', 'online', 'archived'].map(button);
     const contacts = ['Alice', 'Bob'].map(username => ({
         dataset: { username, userId: username.toLowerCase() },
         '.contact-preview': { dataset: {} }, '.contact-time': {},
@@ -55,9 +55,25 @@ test('search intersects unread and live presence filters, composing resets both'
     newChat.dispatchEvent(new Event('click'));
     assert.equal(contactSearch.value, '');
     assert.equal(contacts.every(c => !c.hidden), true);
-    assert.deepEqual(filters.map(b => b['aria-pressed']), ['true', 'false', 'false']);
+    assert.deepEqual(filters.map(b => b['aria-pressed']), ['true', 'false', 'false', 'false']);
     document.dispatchEvent(Object.assign(new Event('keydown'), { key: 'Escape' }));
     assert.equal(newChat['aria-pressed'], 'false');
+});
+
+test('archived contacts have their own filter but can still be found in New chat', () => {
+    const { inbox, filters, contacts, newChat } = client();
+    const [alice, bob] = contacts;
+    alice.dataset.archived = 'true';
+    alice['.unread-badge'] = {};
+    inbox.apply();
+    assert.equal(alice.hidden, true);
+    filters[1].dispatchEvent(new Event('click'));
+    assert.equal(alice.hidden, true);
+    filters[3].dispatchEvent(new Event('click'));
+    assert.equal(alice.hidden, false);
+    assert.equal(bob.hidden, true);
+    newChat.dispatchEvent(new Event('click'));
+    assert.equal(contacts.every(item => !item.hidden), true);
 });
 
 test('only the current preview can be invalidated, revealing the existing presence label', () => {

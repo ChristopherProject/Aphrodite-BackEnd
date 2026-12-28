@@ -7,12 +7,19 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <meta name="theme-color" content="#ffffff">
+    <link rel="manifest" href="/manifest.webmanifest">
+    <link rel="icon" type="image/png" href="/images/aphrodite-192.png">
+    <link rel="apple-touch-icon" href="/images/aphrodite-192.png">
+    <script src="/js/appearance.js"></script>
     <title><spring:message code="ui.title.app"/></title>
     <link rel="stylesheet" href="/css/telegram.css">
     <link rel="stylesheet" href="/css/shell.css">
     <link rel="stylesheet" href="/css/pages.css">
     <c:if test="${chatPage}">
         <link rel="stylesheet" href="/css/chat.css">
-        <link rel="stylesheet" href="/css/calls.css">
+        <link rel="stylesheet" href="/css/direct.css">
     </c:if>
+    <link rel="stylesheet" href="/css/social.css">
+    <link rel="stylesheet" href="/css/calls.css">
+    <link rel="stylesheet" href="/css/appearance.css">
 </head>

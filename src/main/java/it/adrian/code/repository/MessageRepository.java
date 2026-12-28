@@ -51,6 +51,14 @@ public class MessageRepository {
         } catch (MongoException e) {
             log.warn("Could not ensure the direct chat history index", e);
         }
+        try {
+            messages.createIndex(Indexes.compoundIndex(Indexes.ascending("group_id"),
+                    Indexes.descending("timestamp", "_id")));
+            messages.createIndex(Indexes.compoundIndex(Indexes.ascending("to"),
+                    Indexes.descending("timestamp", "_id")));
+        } catch (MongoException e) {
+            log.warn("Could not ensure group history indexes", e);
+        }
     }
 
     /***
@@ -93,6 +101,22 @@ public class MessageRepository {
     }
 
     private String insert(String fromId, String toId, String content, String timestamp, String groupId, Document origin) {
+        return insert(fromId, toId, content, timestamp, groupId, origin, null);
+    }
+
+    /** A quoted reply is a normal message, with an encrypted, bounded excerpt of its parent. */
+    public String insertQuoted(String from, String to, String content, String timestamp, Document parent) {
+        String text = parent.getString("message");
+        if (text == null) text = "";
+        int length = text.codePointCount(0, text.length());
+        if (length > 180) text = text.substring(0, text.offsetByCodePoints(0, 180)) + "…";
+        Document quote = new Document("_id", parent.getString("_id"))
+                .append("from", parent.getString("from")).append("message", encryptIfPossible(text));
+        return insert(from, to, content, timestamp, null, null, quote);
+    }
+
+    private String insert(String fromId, String toId, String content, String timestamp,
+                          String groupId, Document origin, Document quote) {
         // Keep BSON strings and the existing cursor ordering, without a finite pool of short IDs
         // or a read-before-insert race between application instances.
         String id = new ObjectId().toHexString();
@@ -105,6 +129,7 @@ public class MessageRepository {
                 .append("message", encryptIfPossible(content))
                 .append("timestamp", timestamp);
         if (origin != null) doc.append("forwarded_from", origin);
+        if (quote != null) doc.append("reply_to", quote);
         messages.insertOne(doc);
         return id;
     }
@@ -127,6 +152,28 @@ public class MessageRepository {
     public Optional<Document> findDirectMessage(String userA, String userB, String messageId) {
         return directMessages(Filters.and(Filters.eq("_id", messageId), pair(userA, userB)))
                 .stream().findFirst();
+    }
+
+    /** Atomic per-actor updates keep concurrent reactions by the other participant intact. */
+    public boolean react(String actor, String peer, String id, String emoji) {
+        if (!actor.matches("[a-zA-Z0-9_-]{1,128}")) return false;
+        var direct = pageQuery(actor, peer, null, null, true);
+        String field = "reactions." + actor;
+        var change = emoji.isEmpty() ? Updates.unset(field) : Updates.set(field, emoji);
+        return messages.updateOne(Filters.and(Filters.eq("_id", id), direct),
+                Updates.combine(change, Updates.inc("revision", 1L))).getMatchedCount() == 1;
+    }
+
+    /** Only the searchable body and metadata, not nested replies or attachments. */
+    public List<Document> searchWindow(String user, String peer, String before, String beforeId, int limit) {
+        if (limit <= 0) throw new IllegalArgumentException("Expected a positive window");
+        var fields = Projections.include("_id", "from", "to", "timestamp", "message");
+        var result = new ArrayList<Document>();
+        for (Document row : messages.find(pageQuery(user, peer, before, beforeId, true))
+                .projection(fields).sort(Sorts.descending("timestamp", "_id")).limit(limit)) {
+            result.add(decryptDoc(row));
+        }
+        return result;
     }
 
     /** Newest first. Resolve ambiguous legacy recipients before Mongo applies the limit. */
@@ -195,13 +242,37 @@ public class MessageRepository {
         return out;
     }
 
-    public List<Document> groupConversation(String groupId, boolean includeLegacy) {
+    private Bson groupMessages(String groupId, boolean includeLegacy) {
         Bson query = Filters.eq("group_id", groupId);
         if (includeLegacy) {
             query = Filters.or(query, Filters.and(Filters.exists("group_id", false), Filters.eq("to", groupId)));
         }
+        return query;
+    }
+
+    public List<Document> groupConversation(String groupId, boolean includeLegacy) {
+        Bson query = groupMessages(groupId, includeLegacy);
         List<Document> out = new ArrayList<>();
         for (Document d : messages.find(query)) out.add(conversationEntry(d));
+        return out;
+    }
+
+    /** Bounded keyset reads. Idle groups only request message IDs and revisions. */
+    public List<Document> groupPage(String groupId, boolean includeLegacy, String before, String beforeId,
+                                    int limit, boolean revisionsOnly) {
+        if (limit <= 0) throw new IllegalArgumentException("Expected a positive history limit");
+        Bson query = groupMessages(groupId, includeLegacy);
+        if (before != null) {
+            query = Filters.and(query, Filters.or(Filters.lt("timestamp", before),
+                    Filters.and(Filters.eq("timestamp", before), Filters.lt("_id", beforeId))));
+        }
+        Bson fields = revisionsOnly ? Projections.include("_id", "revision")
+                : Projections.include("_id", "from", "timestamp", "message", "revision");
+        List<Document> out = new ArrayList<>();
+        for (Document row : messages.find(query).projection(fields)
+                .sort(Sorts.descending("timestamp", "_id")).limit(limit)) {
+            out.add(revisionsOnly ? row : conversationEntry(row));
+        }
         return out;
     }
 
@@ -295,6 +366,10 @@ public class MessageRepository {
         Document copy = new Document(d);
         if (crypto == null) return copy;
         copy.put("message", crypto.decrypt(d.getString("message")));
+        Document quote = d.get("reply_to", Document.class);
+        if (quote != null) {
+            copy.put("reply_to", new Document(quote).append("message", crypto.decrypt(quote.getString("message"))));
+        }
         List<Document> replies = d.getList("replies", Document.class);
         if (replies != null) {
             List<Document> dec = new ArrayList<>(replies.size());
