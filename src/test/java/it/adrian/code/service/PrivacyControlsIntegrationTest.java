@@ -30,14 +30,18 @@ class PrivacyControlsIntegrationTest {
             "mongodb://127.0.0.1:27017/?serverSelectionTimeoutMS=5000");
     private final MongoDatabase db = mongo.getDatabase("aphrodite_test_" + UUID.randomUUID());
     private final UserRepository users = new UserRepository(db);
-    private final UserService profiles = new UserService(users, null, new AphroditeProperties(), null);
+    private final AphroditeProperties properties = new AphroditeProperties();
+    private final UserService profiles = new UserService(users, null, properties, null);
     private final PrivacyService rules = new PrivacyService(users, mock(SocialService.class));
 
     @BeforeEach
     void open() {
+        // This fixture does not load application.yml. Match its five-minute presence
+        // window so a second boundary during the MongoDB reads cannot change status.
+        properties.setOnlineThresholdSeconds(300);
         db.getCollection(CollectionNames.USERS).insertMany(List.of(
                 new Document("_id", "a").append("username", "Alice").append("number", "not-public")
-                        .append("profile_pic", "/a.png").append("friends", List.of("b")).append("last_seen", TimeUtil.nowSeconds()),
+                        .append("profile_pic", "/a.png").append("friends", List.of("b")).append("last_seen", TimeUtil.nowSeconds() - 10),
                 new Document("_id", "b").append("username", "Bob").append("friends", List.of("a")),
                 new Document("_id", "c").append("username", "Carol")));
     }
@@ -67,6 +71,9 @@ class PrivacyControlsIntegrationTest {
         assertTrue(profiles.search("c", "Alice").isEmpty());
         assertNull(profiles.profileFor("c", "a").orElseThrow().get("profile_pic"));
         assertEquals(Map.of("is_online", true, "last_seen", "private"), profiles.contactStatuses("b").get("a"));
+        assertEquals(profiles.contactStatuses("b").get("a"), profiles.getStatus("a", "b").orElseThrow());
+        users.touchLastSeen("Alice", TimeUtil.nowSeconds() - 301);
+        assertEquals(Map.of("is_online", false, "last_seen", "private"), profiles.contactStatuses("b").get("a"));
         assertEquals(profiles.contactStatuses("b").get("a"), profiles.getStatus("a", "b").orElseThrow());
         users.removeFriend("a", "b");
         assertFalse(rules.canMessage("b", "a", false));

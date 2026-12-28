@@ -4,7 +4,7 @@ on:
   push:
     branches: [master]
   pull_request:
-    branches: [master, codex/open-garden-pilot]
+    branches: [master]
 
 permissions:
   contents: read
