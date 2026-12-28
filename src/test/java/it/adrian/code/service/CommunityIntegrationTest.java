@@ -162,10 +162,37 @@ class CommunityIntegrationTest {
         return new MessageRepository(db, beans.getBeanProvider(MessageCryptoService.class), groups);
     }
 
+    @Test
+    void encryptedReportsAreOptInScopedAndTemporary() {
+        props.getJwt().setSecret(UUID.randomUUID().toString());
+        var messages = messages();
+        var reports = reports(messages);
+        String id = messages.insertMessage("b","a","e2e1:opaque",TimeUtil.nowFormatted());
+        rejected(HttpStatus.BAD_REQUEST, () -> reports.submit("a","direct",id,"b","spam","",false,"unapproved"));
+        reports.submit("a","direct",id,"b","spam","");
+        String first = reports.queue(ADMIN).get(0).getString("_id");
+        assertNull(reports.inspect(ADMIN,first).text());
+        reports.close(ADMIN,first,"dismissed");
+        reports.submit("a","direct",id,"b","abuse","",true,"selected text");
+        var entry = reports.queue(ADMIN).get(0);
+        String report = entry.getString("_id");
+        assertFalse(entry.containsKey("excerpt"));
+        assertTrue(reports.inspect(ADMIN,report).supplied());
+        assertEquals("selected text",reports.inspect(ADMIN,report).text());
+        var cases = db.getCollection("moderation_reports");
+        var key = Filters.eq("_id",report);
+        assertFalse(cases.find(key).first().toJson().contains("selected text"));
+        cases.updateOne(key, new Document("$set",new Document("excerptUntil",new Date(0))));
+        assertNull(reports.inspect(ADMIN,report).text());
+        reports.expireExcerpts();
+        assertFalse(cases.find(key).first().containsKey("excerpt"));
+        reports.close(ADMIN,report,"resolved");
+    }
+
     private ReportService reports(MessageRepository messages) {
         var admin = new AdminService(users, mock(ChatService.class), social);
         return new ReportService(db, users, messages, groups, new PostRepository(db), stories,
-                admin, new RateLimiter(), props);
+                admin, new RateLimiter(), props, new MessageCryptoService(new CryptoService(props)));
     }
 
     @Test

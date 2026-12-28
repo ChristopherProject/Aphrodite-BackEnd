@@ -18,6 +18,10 @@ window.ChatE2EE = (() => {
     const missing = t('Ogni partecipante deve aprire la chat su un dispositivo connesso prima di poter ricevere messaggi.',
         'Each participant must open chat on a signed-in device before receiving messages.',
         'Каждый участник должен открыть чат на своём устройстве для получения сообщений.');
+    const partial = count => t(
+        'Membri senza un dispositivo registrato: ' + count + '. Non potranno leggere questo messaggio.',
+        'Members without a registered device: ' + count + '. They cannot read this message.',
+        'Участники без зарегистрированного устройства: ' + count + '. Они не смогут прочитать это сообщение.');
     const locked = t('Messaggio cifrato non disponibile su questo dispositivo',
         'Encrypted message unavailable on this device', 'Зашифрованное сообщение недоступно на этом устройстве');
     const status = document.getElementById('e2eeStatus');
@@ -51,8 +55,10 @@ window.ChatE2EE = (() => {
     function ready() {
         return pending ||= register().catch(error => { pending = null; throw error; });
     }
-    ready().catch(() => { /* retry on reconnection or before sending */ });
-    window.addEventListener('online', () => ready().catch(() => {}));
+    if (!document.getElementById('chatKeyTransfer')) {
+        ready().catch(() => { /* retry on reconnection or before sending */ });
+        window.addEventListener('online', () => ready().catch(() => {}));
+    }
 
     async function directory(kind, target) {
         const device = await ready();
@@ -71,7 +77,8 @@ window.ChatE2EE = (() => {
             const key = raw(d.key);
             if (key.length !== nacl.box.publicKeyLength || !key.some(Boolean)) fail();
         }
-        return roster;
+        const absent = kind === 'group' ? Number(res.headers?.get('X-Aphrodite-Unavailable-Members') || 0) : 0;
+        return {roster, absent};
     }
 
     function checkDevices(roster) {
@@ -98,11 +105,21 @@ window.ChatE2EE = (() => {
 
     const binding = frame => hash([prefix, frame.kind, frame.from, frame.to, frame.sender,
         frame.slots.map(({user, key}) => [user, key]), frame.iv, frame.ciphertext]);
+    const acknowledged = new Map();
 
     async function seal(kind, target, payload) {
         target = String(target);
         if (!['direct', 'group'].includes(kind) || typeof payload.text !== 'string' || payload.text.length > 4096) fail();
-        const roster = await directory(kind, target);
+        const {roster, absent} = await directory(kind, target);
+        if (kind === 'group') {
+            const recipients = JSON.stringify([absent, roster]);
+            if (absent && acknowledged.get(target) !== recipients) {
+                if (!window.confirm(partial(absent) + ' ' + t('Inviare comunque?', 'Send anyway?', 'Всё равно отправить?'))) {
+                    fail(partial(absent));
+                }
+            }
+            acknowledged.set(target, recipients);
+        }
         checkDevices(roster);
         const device = await localPair();
         const contentKey = await C.generateAesKey();
@@ -120,12 +137,14 @@ window.ChatE2EE = (() => {
         material.fill(0);
         const wire = prefix + JSON.stringify(frame);
         if (wire.length > 262144) fail();
-        if (status) status.hidden = true;
+        if (status) {
+            status.hidden = !absent;
+            if (absent) status.textContent = partial(absent);
+        }
         return wire;
     }
 
-    async function open(kind, target, from, wire) {
-        const frame = JSON.parse(wire.slice(prefix.length));
+    async function contentKey(kind, target, from, frame) {
         const device = await localPair();
         const here = b64(device.publicKey);
         const matches = kind === 'group' ? frame.to === target :
@@ -133,13 +152,37 @@ window.ChatE2EE = (() => {
         if (frame.kind !== kind || !matches || (from && frame.from !== String(from)) ||
                 !frame.slots.some(d => d.user === frame.from && d.key === frame.sender)) throw Error(locked);
         const slot = frame.slots.find(d => d.user === me && d.key === here);
-        if (!slot) throw Error(locked);
+        if (!frame.slots.some(d => d.user === me)) throw Error(locked);
+        const digest = await binding(frame);
+        const id = b64(digest);
+        if (!slot) {
+            const key = await readArchived?.(id);
+            if (!key) throw Error(locked);
+            return {id, key};
+        }
         const material = nacl.box.open(raw(slot.box), raw(slot.nonce), raw(frame.sender), device.secretKey);
-        if (!material || material.length !== 64 || !nacl.verify(material.subarray(32), await binding(frame))) {
+        if (!material || material.length !== 64 || !nacl.verify(material.subarray(32), digest)) {
             throw Error(locked);
         }
         const key = await C.importRawKey(b64(material.subarray(0, 32)));
         material.fill(0);
+        return {id, key};
+    }
+
+    // Export only keys for authenticated, still accessible records. Static device secrets
+    // never travel to a new phone. Each phone registers its own independent identity.
+    const readArchived = shared ? undefined : window.ChatArchive?.(me, t, async row => {
+        if (row.channel || row.expires_at || !row.message?.startsWith(prefix)) return null;
+        const frame = JSON.parse(row.message.slice(prefix.length));
+        const {id, key} = await contentKey(row.group_id ? 'group' : 'direct',
+            row.group_id || row.peerId, row.from, frame);
+        await C.decryptJson(key, frame.iv, frame.ciphertext);
+        return [id, await C.exportRawKey(key)];
+    });
+
+    async function open(kind, target, from, wire) {
+        const frame = JSON.parse(wire.slice(prefix.length));
+        const {key} = await contentKey(kind, target, from, frame);
         const payload = await C.decryptJson(key, frame.iv, frame.ciphertext);
         if (typeof payload?.text !== 'string' || payload.text.length > 4096) throw Error(locked);
         return payload;
@@ -233,6 +276,11 @@ window.ChatE2EE = (() => {
     });
 
     const details = document.getElementById('e2eeDetails');
+    const transfer = document.getElementById('chatTransferLink');
+    if (!shared && transfer && readArchived) {
+        transfer.textContent = t('Trasferisci le chiavi della cronologia', 'Transfer history keys', 'Перенести ключи истории');
+        transfer.hidden = false;
+    }
     if (details) {
         details.textContent = '🔒 ' + t('Cifratura end-to-end', 'End-to-end encrypted', 'Сквозное шифрование');
         details.onclick = async () => {
@@ -241,7 +289,7 @@ window.ChatE2EE = (() => {
             const target = group?.dataset.groupId || document.querySelector('#chatList .contact.active')?.dataset.userId;
             if (!target) return;
             try {
-                const roster = await directory(kind, target);
+                const {roster, absent} = await directory(kind, target);
                 const code = hex(await hash(['Aphrodite e2e1', kind, group ? target : '',
                     roster.map(d => [d.user, d.key])])).match(/.{8}/g).join(' ');
                 const dialog = document.getElementById('e2eeDialog');
@@ -249,6 +297,7 @@ window.ChatE2EE = (() => {
                     'Confrontate il codice completo di persona o tramite un altro canale fidato. Cambia quando cambiano dispositivi o partecipanti. I nuovi dispositivi possono leggere solo i messaggi successivi.',
                     'Compare the full code in person or over another trusted channel. It changes with devices or members. New devices only receive future messages.',
                     'Сверьте весь код лично или через другой надёжный канал. При смене устройств или участников код изменится. Новые устройства получат только новые сообщения.');
+                if (absent) dialog.querySelector('p').append(' ' + partial(absent));
                 dialog.querySelector('output').textContent = code;
                 dialog.showModal();
             } catch {

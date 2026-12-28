@@ -1,0 +1,69 @@
+// The server owns membership and time checks. These functions only decide what to show.
+(() => {
+    'use strict';
+    const minute = 60000;
+
+    function when(event, now) {
+        if (event.cancelled) return 'cancelled';
+        if (now >= event.start + event.duration * minute) return 'ended';
+        if (now >= event.start) return 'live';
+        if (now >= event.start - 15 * minute) return 'opening';
+        return 'upcoming';
+    }
+
+    function following(events, current, now) {
+        if (!current.series) return null;
+        return events.filter(e => e.id !== current.id && e.series === current.series &&
+            e.start > current.start && e.start > now && !e.cancelled && (e.joined || e.remaining > 0))
+            .sort((a,b) => a.start - b.start)[0] || null;
+    }
+
+    // Fill the top of Explore with joinable opportunities. Keep ongoing sessions first.
+    function visible(events, interests, filter, calendar, now) {
+        if (calendar) {
+            return events.filter(e => e.joined || e.attended).sort((a,b) => {
+                const past = row => ['ended', 'cancelled'].includes(when(row, now));
+                if (past(a) !== past(b)) return past(a) ? 1 : -1;
+                return past(a) ? b.start - a.start : a.start - b.start;
+            });
+        }
+        const rank = event => {
+            if (['live', 'opening'].includes(when(event, now))) return 0;
+            const today = new Date(event.start).toDateString() === new Date(now).toDateString();
+            return (today ? 1 : 3) + (interests.includes(event.interest) ? 0 : 1);
+        };
+        return events.filter(e => !['cancelled', 'ended'].includes(when(e, now)) &&
+            (e.remaining > 0 || e.joined) && (!filter || filter === e.interest))
+            .sort((a,b) => rank(a) - rank(b) || a.start - b.start);
+    }
+
+    function localStamp(date) {
+        return new Date(+date - date.getTimezoneOffset() * minute).toISOString().slice(0, 16);
+    }
+
+    // Keep host text in iCalendar text values. Fold by UTF-8 bytes, including continuation spaces.
+    function calendarFile(event, href, now) {
+        const utc = ms => new Date(ms).toISOString().replace(/[-:]/g, '').replace(/\.\d{3}Z$/, 'Z');
+        const clean = text => String(text).replace(/([\\;,])/g, '\\$1').replace(/\r\n?|\n/g, '\\n');
+        const encoder = new TextEncoder();
+        function fold(line) {
+            let count = 0, out = '';
+            for (const point of line) {
+                const size = encoder.encode(point).length;
+                if (count + size > 75) { out += '\r\n '; count = 1; }
+                count += size;
+                out += point;
+            }
+            return out;
+        }
+        return ['BEGIN:VCALENDAR','VERSION:2.0','PRODID:-//Aphrodite//Open Garden//EN',
+            'BEGIN:VEVENT','UID:' + clean(event.id) + '@' + new URL(href).host, 'DTSTAMP:' + utc(now),
+            'DTSTART:' + utc(event.start), 'DTEND:' + utc(event.start + event.duration * minute),
+            'SUMMARY:' + clean(event.title), 'DESCRIPTION:' + clean(event.task),
+            'URL:' + href, 'CLASS:PRIVATE', 'END:VEVENT','END:VCALENDAR',''].map(fold).join('\r\n');
+    }
+
+    const model = Object.freeze({when, following, visible, localStamp, calendarFile});
+    if (typeof module !== 'undefined') module.exports = model;
+    else window.GardenModel = model;
+})();

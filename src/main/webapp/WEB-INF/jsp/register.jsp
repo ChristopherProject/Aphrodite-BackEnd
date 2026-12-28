@@ -30,6 +30,16 @@
                 <option value="sms"><spring:message code="ui.channel.sms"/></option>
             </select>
         </label>
+        <c:if test="${invitationRequired}">
+            <label><spring:message code="ui.garden.inviteCode"/>
+                <input type="text" name="invitation" maxlength="64" required autocomplete="off" spellcheck="false">
+            </label>
+        </c:if>
+        <details class="garden-signup">
+            <summary><spring:message code="ui.garden.signup"/></summary>
+            <p><spring:message code="ui.garden.signupNote"/></p>
+            <%@ include file="layout/garden-interests.jspf" %>
+        </details>
         <button type="submit" class="primary"><spring:message code="ui.register.submit"/></button>
     </form>
 

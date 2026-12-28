@@ -24,7 +24,16 @@ import static com.mongodb.client.model.Filters.*;
 
 @Service
 public class ReportService {
-    public record Subject(String author, String text, String media) {}
+    private final MessageCryptoService storage;
+    public record Subject(String author, String text, String media, boolean encrypted, boolean supplied) {
+        public Subject(String author, String text, String media) { this(author,text,media,false,false); }
+    }
+
+    private static Subject message(Document row) {
+        var text = row.getString("message");
+        boolean encrypted = ChatEnvelopeService.encrypted(text);
+        return new Subject(row.getString("from"), encrypted ? null : text, null, encrypted, false);
+    }
     private static final Set<String> REASONS = Set.of("spam", "abuse", "impersonation", "other");
     private final MongoCollection<Document> reports;
     private final UserRepository users;
@@ -38,7 +47,8 @@ public class ReportService {
 
     public ReportService(MongoDatabase db, UserRepository users, MessageRepository messages, GroupRepository groups,
                          PostRepository posts, StoryRepository stories, AdminService admin, RateLimiter rate,
-                         AphroditeProperties props) {
+                         AphroditeProperties props, MessageCryptoService storage) {
+        this.storage = storage;
         this.users = users;
         this.messages = messages;
         this.groups = groups;
@@ -56,16 +66,22 @@ public class ReportService {
     private static ApiException missing() { return ApiException.notFound("content no longer available"); }
 
     // Re-check the reporter's visibility when a moderator opens the case. Never
-    // retain a private message, story or expiring attachment in the report itself.
+    // include a chat body automatically. Optional excerpts are independent reporter statements.
     private Subject subject(String actor, String kind, String target, String context) {
         return switch (kind) {
             case "user" -> {
                 var row = users.findById(target).orElseThrow(ReportService::missing);
                 yield new Subject(target, row.getString("username"), null);
             }
+            case "garden" -> {
+                var row = groups.findById(target).filter(g -> g.containsKey("garden")).orElseThrow(ReportService::missing);
+                String owner = row.getString("owner_id");
+                if (users.messageRelationship(actor,owner).filter(p -> !p.blocked()).isEmpty()) throw missing();
+                yield new Subject(owner,row.getString("name") + "\n" + row.getString("description"),null);
+            }
             case "direct" -> {
                 var row = messages.findDirectMessage(actor, context, target).orElseThrow(ReportService::missing);
-                yield new Subject(row.getString("from"), row.getString("message"), null);
+                yield message(row);
             }
             case "room" -> {
                 if (groups.access(context, actor).isEmpty()) throw missing();
@@ -73,7 +89,7 @@ public class ReportService {
                 boolean legacy = !row.containsKey("group_id") && context.equals(row.getString("to"))
                         && !users.existsById(context);
                 if (!legacy && !context.equals(row.getString("group_id"))) throw missing();
-                yield new Subject(row.getString("from"), row.getString("message"), null);
+                yield message(row);
             }
             case "post" -> {
                 var row = posts.findById(target).orElseThrow(ReportService::missing);
@@ -100,6 +116,13 @@ public class ReportService {
     }
 
     public void submit(String actor, String kind, String target, String context, String reason, String detail) {
+        submit(actor,kind,target,context,reason,detail,false,"");
+    }
+
+    public void submit(String actor, String kind, String target, String context, String reason, String detail,
+                       boolean consent, String excerpt) {
+        if (consent == excerpt.isBlank() || excerpt.length() > 4096)
+            throw ApiException.badRequest("explicit consent and a single excerpt required");
         if (target.isBlank() || target.length() > 128 || context.length() > 128 || detail.length() > 600
                 || !REASONS.contains(reason)) throw ApiException.badRequest("invalid report");
         if (!rate.tryAcquire("report:" + actor, 20, 60000)) throw ApiException.tooMany("try again later");
@@ -110,6 +133,14 @@ public class ReportService {
                 .append("kind", kind).append("target", target).append("context", context)
                 .append("reason", reason).append("detail", detail.strip()).append("status", "open")
                 .append("author", item.author()).append("createdAt", new Date());
+        if (consent) {
+            if (!item.encrypted()) throw ApiException.badRequest("unsupported excerpt");
+            var source = messages.findById(target).orElseThrow(ReportService::missing);
+            if (source.containsKey("expires_at") || source.containsKey("document_size") || source.containsKey("room_file"))
+                throw ApiException.badRequest("file or disappearing message");
+            row.append("excerpt",storage.encrypt("report " + excerpt))
+                    .append("excerptUntil",new Date(System.currentTimeMillis() + 7 * 86_400_000L));
+        }
         try {
             reports.insertOne(row);
         } catch (MongoWriteException duplicate) {
@@ -119,7 +150,7 @@ public class ReportService {
 
     public List<Document> queue(AuthenticatedUser reviewer) {
         admin.requireAdmin(reviewer);
-        return reports.find(eq("status", "open")).sort(Indexes.ascending("createdAt")).limit(40).into(new ArrayList<>());
+        return reports.find(eq("status", "open")).projection(new Document("excerpt",0)).sort(Indexes.ascending("createdAt")).limit(40).into(new ArrayList<>());
     }
 
     public Subject inspect(AuthenticatedUser reviewer, String id) {
@@ -129,16 +160,27 @@ public class ReportService {
         Subject result = subject(row.getString("reporter"), row.getString("kind"),
                 row.getString("target"), row.getString("context"));
         if (!result.author().equals(row.getString("author"))) throw missing();
+        if (result.encrypted() && row.containsKey("excerpt") && row.getDate("excerptUntil").after(new Date())) {
+            String statement = storage.decrypt(row.getString("excerpt"));
+            if (statement != null && statement.startsWith("report "))
+                return new Subject(result.author(), statement.substring(7), null, true, true);
+        }
         if ("story".equals(row.getString("kind")))
             return new Subject(result.author(), result.text(), result.media() + "?review=" + id);
         return result;
+    }
+
+    @org.springframework.scheduling.annotation.Scheduled(fixedDelay = 60000)
+    public void expireExcerpts() {
+        reports.updateMany(lte("excerptUntil",new Date()),
+                Updates.combine(Updates.unset("excerpt"),Updates.unset("excerptUntil")));
     }
 
     public void close(AuthenticatedUser reviewer, String id, String decision) {
         admin.requireAdmin(reviewer);
         if (!Set.of("resolved", "dismissed").contains(decision)) throw ApiException.badRequest("invalid decision");
         var result = reports.updateOne(and(eq("_id", id), eq("status", "open")),
-                Updates.combine(Updates.set("status", decision), Updates.set("reviewedBy", reviewer.userId()),
+                Updates.combine(Updates.unset("excerpt"), Updates.unset("excerptUntil"), Updates.set("status", decision), Updates.set("reviewedBy", reviewer.userId()),
                         Updates.set("reviewedAt", new Date())));
         if (result.getMatchedCount() == 0) throw missing();
     }

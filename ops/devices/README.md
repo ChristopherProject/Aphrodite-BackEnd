@@ -9,7 +9,7 @@ services. No device is contacted by a build or a test run.
 
 Copy only `ops/devices/public/` into a temporary static directory on the
 existing HTTPS ingress. Serve it on the **same origin** as the staging app
-so that the links to Settings, Chat and Groups open the correct installation.
+so the links to Open Garden, Settings, Chat and Groups open the correct installation.
 Use the staging team's existing access controls. Keep the directory out of
 public production builds.
 
@@ -43,7 +43,10 @@ to the staging app follow its own operational logging and retention settings.
    Android phone and one iPhone for A and B. Use a third device C for
    the group scenario. Enable Web Push and configure a reachable TURN
    service on the staging environment. Sign in through the usual app UI.
-   Make the test users mutual contacts and members of one group.
+   Make A and B mutual contacts. Invite all three into a test group by
+   link. Keep C outside A's private contacts for the Garden refusal check.
+   Arrange a separate staging moderator and a second personal browser
+   profile for each A/B tester. Never use live accounts or real messages.
 2. On A, generate the eight-letter session code. Tell B and C the code in
    person. Enter the same code and select a distinct role on each device.
    Pairing groups exported observations. It never authenticates an account
@@ -64,7 +67,7 @@ to the staging app follow its own operational logging and retention settings.
    switch one phone at a time from Wi-Fi to mobile data and back. The
    other tester times recovery. Record whole seconds or failure if a redial
    was necessary. Test group media with all three accounts. C only needs
-   the loopback and group checks.
+   the loopback, group and two Garden checks.
 6. On the isolated staging deployment, use
    `APHRODITE_ICE_TRANSPORT_POLICY=relay` across **all** application
    replicas. Verify that setting with the staging operator before placing
@@ -73,7 +76,24 @@ to the staging app follow its own operational logging and retention settings.
    relay-only behavior. The page never reads a remote candidate or the
    application's TURN credentials. Restore the original staging policy
    afterward. SFU media is a separate check covered in [calls.md](../calls.md).
-7. Export each result with **Esporta risultati JSON**, then use
+7. All three testers use **Open Garden**. A schedules two weekly dates
+   with three seats, starting 20 minutes from now. B and C reserve the
+   first date. Verify the seat count, local calendar time and reminder.
+   Check in when the 15-minute window opens. C uses text without a mic,
+   refuses A's contact request and books again independently. Verify
+   the private contact was not established and repeat participation works.
+8. A and B each report two disposable encrypted messages in chat and in a
+   group. Leave the first unchecked. For the second, check the consent box
+   and verify the preview. Ask the moderator to confirm which text is visible.
+   Do not include any content or screenshots in the device checklist.
+9. A and B each use **Settings → History keys** to move earlier text and
+   photo access to another personal browser, following the [transfer
+   instructions](../chat-encryption.md#move-history-to-a-new-personal-browser).
+   Verify the original session can be revoked while new messages arrive
+   on the new profile. Keep the checklist in the original browser. Never
+   share recovery files, codes, keys or copies of the test messages. Delete
+   local test artifacts and discard the test accounts after verification.
+10. Export each result with **Esporta risultati JSON**, then use
    **Cancella prova locale**. Local state expires on read 24 hours after
    the last change. Keep the three files together only for the test review.
    Remove the temporary static route and files after testing.
@@ -86,10 +106,12 @@ node ops/devices/compare.mjs aphrodite-A.json aphrodite-B.json aphrodite-C.json
 
 The checker outputs a count and any missing, failed or pending checks.
 Exit status 0 requires a single shared code, distinct roles, Android and
-iOS across A and B, all A/B checks and C's two required checks. Status 1
+iOS across A and B, all A/B checks and C's four required checks. Status 1
 identifies gaps. Status 2 indicates invalid or mismatched inputs. The JSON
 contains a random session label, role, selected platform, fixed outcomes,
-tested media counters, optional recovery seconds and manual TURN confirmation.
+tested media counters, optional recovery seconds and fixed confirmation flags.
+Older reports leave newly added checks pending. For a release, run the
+whole checklist on a single build. Use the [release worksheet](../single/GARDEN-RELEASE.md).
 It contains no account names, addresses, identifiers from devices, exact
 timestamps, free text or raw browser diagnostics. Reports are self-attested
 and do not constitute independent telemetry.
@@ -102,6 +124,7 @@ node --test ops/devices/devices.test.mjs
 ```
 
 Tests exercise the report allowlist, expiry, incomplete runs, offline CLI,
+manual Garden, consent and transfer confirmations,
 counter extraction, local peer cleanup, late permission cancellation and
 network-free assets. They simulate WebRTC and never perform a real call,
 send a push, or access a deployment.

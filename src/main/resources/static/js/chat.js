@@ -382,6 +382,11 @@
         const id = btn.dataset.id;
         const url = '/web/chat/message/' + encodeURIComponent(id);
         try {
+            if (btn.dataset.action === 'report') {
+                const row = history.entries.get(id)?.row;
+                if (row?.encrypted && !row.locked && !row.file && !row.expires_at) e.reportText = row.message;
+                return;
+            }
             if (btn.dataset.action === 'bookmark' || btn.dataset.action === 'pinMessage') {
                 await window.Personal.mark(id, btn.dataset.action === 'pinMessage');
             } else if (btn.dataset.action === 'react') {

@@ -351,3 +351,5 @@ audio.room-media { min-width: min(64vw, 260px); }
     #roomToolbar { gap: 2px; padding-inline: 5px; }
     #roomToolbar .link { font-size: 12px; padding-inline: 5px; }
 }
+
+#roomGarden:not([hidden]) { display:block; padding: 8px 14px; background:var(--surface); text-align:center; font-size:14px; }

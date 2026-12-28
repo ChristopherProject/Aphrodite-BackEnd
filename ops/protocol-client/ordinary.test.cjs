@@ -9,7 +9,8 @@ const nacl = require(scripts + 'nacl-fast.min.js');
 
 function device(meId, directory) {
     const pair = nacl.box.keyPair();
-    const window = {APHRODITE: {meId}, crypto: webcrypto, nacl, addEventListener() {}};
+    const window = {APHRODITE: {meId}, crypto: webcrypto, nacl, addEventListener() {},
+        confirm(text) { return directory.confirm(text); }};
     const storage = new Map();
     const sandbox = vm.createContext({
         window, nacl, crypto: webcrypto, atob, btoa, TextEncoder, TextDecoder, URL, Uint8Array, Blob,
@@ -25,7 +26,8 @@ function device(meId, directory) {
             }
             if (url === '/file') return {ok:true, arrayBuffer: () => directory.bytes.arrayBuffer()};
             if (!directory.available) return {ok:false, status:409};
-            return {ok:true, json:async () => directory.keys.filter(d => directory.members.includes(d.user))};
+            return {ok:true, headers:{get:() => String(directory.absent || 0)},
+                json:async () => directory.keys.filter(d => directory.members.includes(d.user))};
         }
     });
     vm.runInContext(fs.readFileSync(scripts + 'secret-chat-crypto.js', 'utf8'), sandbox);
@@ -81,4 +83,25 @@ test('group membership at send determines which devices can read each record', a
     const former = await read(b);
     assert.equal(former[0].message, 'before');
     assert.ok(former[2].locked);
+});
+
+test('dormant members are counted, require an explicit choice and never receive past keys', async () => {
+    let accepted = false, prompts = 0;
+    const directory = {keys:[], members:['a','b','c'], available:true, absent:1,
+        confirm(text) { prompts++; assert.match(text, /without a registered device: 1/); return accepted; }};
+    const a = device('a', directory), b = device('b', directory);
+    await Promise.all([a.ready(), b.ready()]);
+    const send = async () => ({from:'a', message:await a.seal('group', 'r', {text:'ready'})});
+    await assert.rejects(send(), {permanent:true});
+    accepted = true;
+    const sent = await send();
+    assert.equal((await b.rows('group', 'r', [sent]))[0].message, 'ready');
+    await send();
+    assert.equal(prompts, 2);
+    const c = device('c', directory);
+    await c.ready();
+    directory.absent = 0;
+    const [before, after] = await c.rows('group', 'r', [sent, await send()]);
+    assert.ok(before.locked);
+    assert.equal(after.message, 'ready');
 });

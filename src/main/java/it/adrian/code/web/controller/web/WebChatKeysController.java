@@ -28,6 +28,9 @@ public class WebChatKeysController {
     @GetMapping("/{kind}/{target}")
     public ResponseEntity<List<ChatEnvelopeService.Device>> directory(@AuthUser AuthenticatedUser caller,
             @PathVariable String kind, @PathVariable String target) {
-        return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(keys.directory(caller.userId(), kind, target));
+        var recipients = keys.recipients(caller.userId(), kind, target);
+        return ResponseEntity.ok().cacheControl(CacheControl.noStore())
+                .header("X-Aphrodite-Unavailable-Members", String.valueOf(recipients.unavailable()))
+                .body(recipients.devices());
     }
 }

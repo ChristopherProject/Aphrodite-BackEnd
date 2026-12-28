@@ -34,7 +34,7 @@ public class AccountArchive {
     static Document profile(Document user) {
         Document result = new Document();
         for (String key : List.of("_id", "username", "number", "recovery_email", "biography", "profile_pic",
-                "last_seen", "friends", "enemies", "contact_requests")) {
+                "last_seen", "friends", "enemies", "contact_requests", "garden_interests", "garden_intent")) {
             if (user.containsKey(key)) result.put(key, user.get(key));
         }
         Document privacy = user.get("privacy", new Document());
@@ -76,7 +76,10 @@ public class AccountArchive {
                     "folders.id", "folders.name", "folders.peers");
             rows(out, "calls", CALLS, or(eq("from", id), eq("to", id)), null,
                     "from", "to", "mode", "created_at", "answered_at", "updated_at", "status");
-            rows(out, "groups", GROUPS, eq("members", id), null, "name", "description", "is_channel", "owner_id");
+            rows(out, "groups", GROUPS, eq("members", id), null, "name", "description", "is_channel", "owner_id",
+                    "garden.start", "garden.interest", "garden.duration", "garden.cancelled");
+            rows(out, "gardenSurvey", GardenSurvey.STUDY, eq("_id",id), null,
+                    "since","answered7","answered30","wave7","wave30");
             rows(out, "posts", PostRepository.COLLECTION, eq("author_id", id), null,
                     "content", "media_url", "media_type", "created_at", "reposted_from.post_id");
             rows(out, "likes", PostRepository.COLLECTION, eq("likes", id), null, "_id");

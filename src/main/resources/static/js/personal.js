@@ -42,6 +42,7 @@
             label.textContent = row.name;
             link.append(label, document.createTextNode(t(row.kind) + ' · ' + new Date(row.time).toLocaleString()));
             link.href = row.kind === 'ring' ? '/chat#calls' : row.kind === 'contact' ? '/chat#requests'
+                : row.kind === 'garden' || row.kind === 'gardenCancelled' ? '/garden?event=' + encodeURIComponent(row.room)
                 : row.room ? (row.channel ? '/channels?' : '/groups?') + new URLSearchParams({room:row.room,messageId:row.message})
                 : '/chat?peer=' + encodeURIComponent(row.user);
             link.onclick = async event => {

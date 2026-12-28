@@ -24,6 +24,21 @@ import org.springframework.stereotype.Service;
 public class RegistrationService {
 
     private final PendingRegistrationRepository pending;
+    private final GardenSurvey garden;
+    private final GardenInvitations invites;
+
+    public boolean invitationRequired() { return invites.active(); }
+
+    public String startWithInterests(String username, String password, String countryCode, String number,
+                                     String email, OtpChannel channel, String interests, String invitation) {
+        var choices = interests.isBlank() ? java.util.List.<String>of()
+                : GardenService.topics(java.util.Arrays.asList(interests.split(",", -1)));
+        String id = start(username, password, countryCode, number, email, channel, invitation);
+        if (!choices.isEmpty()) pending.preferences(id, choices);
+        return id;
+    }
+
+    public record SignUp(AuthTokens tokens, boolean hasInterests) {}
     private final UserRepository users;
     private final PasswordService passwords;
     private final MailService mail;
@@ -43,7 +58,8 @@ public class RegistrationService {
      * @return challenge id the caller passes to {@link #confirm}.
      */
     public String start(String username, String password, String countryCode, String number,
-                        String email, OtpChannel channel) {
+                        String email, OtpChannel channel, String invitation) {
+        String ticket = invites.check(invitation);
         if (users.existsByUsername(username)) {
             throw ApiException.badRequest("this username is already taken");
         }
@@ -60,6 +76,7 @@ public class RegistrationService {
         String challengeId = pending.create(
                 username, passwords.hash(password), fullPhone,
                 channel == OtpChannel.EMAIL ? email.strip() : "", passwords.hash(otp), props.getRegistration().getOtpTtlSeconds());
+        if (ticket != null) pending.invitation(challengeId,ticket);
         try {
             if (channel == OtpChannel.SMS) {
                 sms.send(fullPhone, "Aphrodite registration code: " + otp);
@@ -82,6 +99,10 @@ public class RegistrationService {
      * @return access + refresh tokens for the freshly created account.
      */
     public AuthTokens confirm(String challengeId, String otpCode) {
+        return confirmWeb(challengeId, otpCode).tokens();
+    }
+
+    public SignUp confirmWeb(String challengeId, String otpCode) {
         AphroditeProperties.RateLimit limits = props.getRateLimit();
         String rateKey = "register-verify:" + challengeId;
         if (!rateLimiter.tryAcquire(rateKey,
@@ -104,6 +125,7 @@ public class RegistrationService {
             pending.consume(challengeId);
             throw ApiException.badRequest("this username is already taken");
         }
+        invites.redeem(doc.getString("garden_ticket"));
         String userId = users.createUser(username, doc.getString("number"), doc.getString("hash_password"));
         String email = doc.getString("email");
         if (email != null && !email.isBlank()) {
@@ -111,6 +133,10 @@ public class RegistrationService {
         }
         users.verifyContact(userId, email == null || email.isBlank() ? "sms" : "email");
         pending.consume(challengeId);
-        return refreshTokens.issueNew(username, userId, doc.getString("hash_password"), "user");
+        var interests = GardenService.ids(doc,"garden_interests");
+        if (!interests.isEmpty()) users.initialInterests(userId, interests);
+        garden.enroll(userId,System.currentTimeMillis());
+        return new SignUp(refreshTokens.issueNew(username, userId, doc.getString("hash_password"), "user"),
+                invites.active() || !interests.isEmpty());
     }
 }

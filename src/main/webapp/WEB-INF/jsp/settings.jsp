@@ -6,6 +6,7 @@
         <header class="panel-header"><spring:message code="ui.menu.settings"/></header>
         <%@ include file="layout/privacy.jspf" %>
         <section class="profile-card security-card" id="deviceSettings"></section>
+        <section class="profile-card security-card" id="chatKeyTransfer" hidden></section>
         <div class="profile-card" id="appearanceSettings">
             <h3><spring:message code="ui.style.title"/></h3>
             <div class="profile-form">
@@ -163,6 +164,10 @@
     </section>
 </main>
 <script src="/js/factors.js"></script>
+<script src="/js/nacl-fast.min.js"></script>
+<script src="/js/secret-chat-crypto.js"></script>
+<script src="/js/chat-archive.js"></script>
+<script src="/js/chat-e2ee.js"></script>
 <script src="/js/settings.js"></script>
 </body>
 </html>

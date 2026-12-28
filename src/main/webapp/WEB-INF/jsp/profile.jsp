@@ -8,6 +8,8 @@
             <img class="avatar-lg" src="${empty me.profile_pic ? '/images/default-avatar.svg' : me.profile_pic}" alt="">
             <h2><c:out value="${me.username}"/></h2>
             <p class="muted"><c:out value="${me.biography}"/></p>
+            <p class="garden-intent" id="gardenIntent" hidden></p>
+            <a class="garden-profile" href="/garden?view=preferences"><spring:message code="ui.garden.profile"/></a>
             <form id="bioForm" class="profile-form">
                 <label><spring:message code="ui.label.biography"/>
                     <textarea name="biography" rows="3"><c:out value="${me.biography}"/></textarea>

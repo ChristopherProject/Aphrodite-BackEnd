@@ -130,9 +130,19 @@ Disappearing messages show their expiry in the bubble. Open chats remove them
 when the deadline passes. Their menu omits quoting, forwarding and editing.
 Expiration cannot remove copies a recipient has already saved elsewhere.
 
+### Open Garden
+
+Visit [/garden](ops/open-garden.md) for Explore and your calendar. Select
+interests during registration to open it immediately. When the operator
+enables invitations, enter the code from your host and complete the usual
+verification. Admins can issue and revoke codes in **Pilot results**.
+
 ### Default message encryption
 
 New private and group messages are encrypted locally, including uploaded files.
+A group send may ask for confirmation if some people have no active
+device. Those people will miss that message. Open **Settings → History keys**
+on a trusted personal device to move readable history to a new one.
 Open the lock label to compare the device code. See [device setup, history and limits](ops/chat-encryption.md).
 
 ### Secret chats
@@ -196,7 +206,10 @@ The message remains in the conversation after the slide expires.
 Use **Report** on another person's profile, post, comment, story, regular
 direct message or group/channel message. Select a reason and add up to 600
 characters of optional detail. For encrypted messages the moderator sees
-your report and metadata. Include only details you wish to share.
+your report and metadata. You may explicitly attach the previewed text
+of one eligible message. Leave the checkbox off to share no excerpt.
+Moderators see it as a statement by the reporter. Closing a case removes
+the excerpt, with a maximum visibility period of seven days.
 In **Admin → Open reports**, **Inspect** displays available content.
 **Dismiss** or **Mark as resolved** closes the case.
 

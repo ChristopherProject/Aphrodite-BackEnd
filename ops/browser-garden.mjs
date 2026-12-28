@@ -1,0 +1,73 @@
+// Two registered people with no previous contact, on separate disposable replicas.
+import assert from 'node:assert/strict';
+import {chromium} from 'playwright';
+import {account} from './test-pair.mjs';
+
+const browser = await chromium.launch();
+try {
+    const host = await account(browser, 'http://127.0.0.1:8080', true);
+    const guest = await account(browser, 'http://127.0.0.1:8081');
+    const a = host.page, b = guest.page;
+    await b.setViewportSize({width:390,height:844});
+    const read = async user => (await user.page.request.get(user.origin+'/web/garden')).json();
+    assert.deepEqual((await read(host)).interests,['gaming']);
+    await a.locator('#gardenHost').click();
+    const form = a.locator('#gardenCreate');
+    const title = 'Pixel game with '+host.username;
+    await form.locator('[name=title]').fill(title);
+    await form.locator('[name=task]').fill('Find the hidden door');
+    const stamp = await a.evaluate(() => window.GardenModel.localStamp(new Date(Date.now()+600000)));
+    await form.locator('[name=start]').fill(stamp);
+    await form.locator('[name=capacity]').fill('2');
+    await form.locator('[name=weeks]').fill('2');
+    const created = a.waitForResponse(r => r.url().endsWith('/web/garden/events'));
+    await form.locator('[type=submit]').click();
+    const {id} = await (await created).json();
+    assert.ok(id);
+    const action = (p, key) => p.locator('#gardenDetail [data-action="'+key+'"]');
+    await action(a,'join').waitFor();
+    await b.goto(guest.origin+'/garden',{waitUntil:'domcontentloaded'});
+    await b.locator('[data-event-id="'+id+'"] .garden-open').click();
+    await action(b,'reserve').click();
+    await action(b,'join').waitFor();
+    assert.equal((await read(guest)).events.find(v=>v.id===id).remaining,0);
+    await action(b,'remind').click();
+    await b.locator('#gardenDetail [data-action=remind][aria-pressed=false]').waitFor();
+    await action(b,'repeat').click();
+    await action(b,'reserve').click();
+    await action(b,'leave').waitFor();
+    const at = user => user.origin+'/garden?event='+id;
+    const go = (user, url) => user.page.goto(url,{waitUntil:'domcontentloaded'});
+    await go(guest,at(guest));
+    for (const p of [a,b]) {
+        await action(p,'join').click();
+        await p.locator('#roomTitle').filter({hasText:title}).waitFor();
+        await p.evaluate(async () => { await window.ChatE2EE.ready(); });
+    }
+    await a.locator('#roomMessage').fill('Look for the amber handle');
+    await a.locator('#roomComposer button').click();
+    const bubble = b.locator('#roomMessages .bubble').filter({hasText:'Look for the amber handle'});
+    await bubble.locator('button[data-report-kind=room]').click();
+    const consent = b.locator('#reportDialog [name=consent]');
+    assert.equal(await consent.isChecked(),false);
+    await consent.check();
+    await b.locator('#reportDialog blockquote').filter({hasText:'Look for the amber handle'}).waitFor();
+    const copy = b.waitForRequest(r=>r.url().endsWith('/web/reports'));
+    await b.locator('#reportDialog [type=submit]').click();
+    const data = new URLSearchParams((await copy).postData());
+    assert.equal(data.get('excerpt'),'Look for the amber handle');
+    assert.equal(data.get('consent'),'true');
+    await b.locator('#reportDialog form > button').click();
+    await b.locator('#roomGarden').click();
+    await action(b,'connect').click();
+    await action(b,'connect').waitFor({state:'detached'});
+    await go(host,at(host));
+    await action(a,'decline').waitFor();
+    await action(a,'connect').click();
+    await a.locator('#gardenDetail a[href*="/chat?peer="]').waitFor();
+    assert.equal((await read(guest)).events.find(v=>v.id===id).people.find(p=>p.id===host.id).contact,'mutual');
+    await go(guest,guest.origin+'/garden?view=calendar');
+    await b.locator('[data-event-id="'+id+'"]').waitFor();
+    assert.equal((await read(guest)).events.filter(v=>v.title===title && v.joined).length,2);
+    console.log('GARDEN_OK signup discovery booking reminder weekly_rebooking check_in group_chat opt_in_report reciprocal_contact calendar');
+} finally { await browser.close(); }

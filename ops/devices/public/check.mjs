@@ -1,4 +1,4 @@
-import {createCode, normalize, readLocal, result, steps} from './workflow.mjs';
+import {createCode, normalize, readLocal, result, required, observations} from './workflow.mjs';
 import {loopback} from './loopback.mjs';
 
 const key = 'aphrodite.device-check.v1';
@@ -27,13 +27,23 @@ function show() {
     if (!run) return;
     byId('assignment').textContent = run.pair + ' · ' + run.role + ' · ' + run.system;
     byId('steps').replaceChildren();
-    for (const [step, title, instructions] of steps) {
+    for (const [step, title, instructions] of required(run.role)) {
         const card = element('details', '', byId('steps'));
         card.id = step;
         const summary = element('summary', title, card);
         element('span', '', summary);
         element('p', instructions, card);
         let relay, seconds;
+        const checks = new Map();
+        for (const [field, text] of Object.entries(observations[step] || {})) {
+            const label = element('label', ' ' + text, card);
+            const input = document.createElement('input');
+            input.type = 'checkbox';
+            input.checked = run.checks[step][field] === true;
+            input.onchange = () => { if (run.checks[step].status === 'pass') save('pending'); };
+            checks.set(field, input);
+            label.prepend(input);
+        }
         if (step === 'turn') {
             const label = element('label', ' Il responsabile conferma la modalità relay', card);
             relay = document.createElement('input');
@@ -61,7 +71,8 @@ function show() {
                 update();
                 remember();
             } catch {
-                issue.textContent = step === 'turn' ? 'Verifica prima la modalità relay.' : 'Inserisci un numero intero tra 0 e 300.';
+                issue.textContent = checks.size ? 'Conferma entrambe le verifiche prima di registrare il successo.'
+                    : step === 'turn' ? 'Verifica prima la modalità relay.' : 'Inserisci un numero intero tra 0 e 300.';
             }
         }
         if (step === 'capture') {
@@ -82,7 +93,10 @@ function show() {
             const stop = action(controls, 'Interrompi', () => capture?.abort());
             stop.hidden = true;
         } else {
-            action(controls, 'Superata', () => save('pass',{relayConfirmed:relay?.checked,seconds:seconds?.valueAsNumber}));
+            action(controls, 'Superata', () => save('pass',{
+                relayConfirmed:relay?.checked,seconds:seconds?.valueAsNumber,
+                ...Object.fromEntries([...checks].map(([key,input]) => [key,input.checked]))
+            }));
             action(controls, 'Fallita', () => save('fail'));
             action(controls, 'Da ripetere', () => save('pending'));
         }
@@ -93,6 +107,7 @@ function show() {
 }
 function update() {
     let count = 0, failed = 0;
+    const steps = required(run.role);
     for (const [id] of steps) {
         const card = byId(id), check = run.checks[id];
         card.dataset.state = check.status;
@@ -111,6 +126,7 @@ function update() {
         }
         card.querySelector('summary span').textContent = label;
     }
+    byId('progress').max = steps.length;
     byId('progress').value = count;
     byId('score').textContent = count + ' di ' + steps.length + ' superate · ' + failed + ' fallite';
 }

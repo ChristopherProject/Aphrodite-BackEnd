@@ -101,6 +101,7 @@ public class GroupRepository {
         Bson kind = channel ? Filters.eq("is_channel", true) : Filters.ne("is_channel", true);
         Document fields = new Document("_id", 0).append("group_id", "$_id")
                 .append("name", 1).append("description", 1).append("owner_id", 1)
+                .append("meeting_start", "$garden.start")
                 .append("member_count", new Document("$size", "$members"));
         return groups.find(Filters.and(Filters.eq("members", viewer), kind))
                 .projection(fields).into(new ArrayList<>());
@@ -180,6 +181,12 @@ public class GroupRepository {
         Document changes = new Document("owner_id", new Document("$literal", successor))
                 .append("members", members)
                 .append("writers", new Document("$setUnion", List.of(writers, new Document("$literal", List.of(successor)))));
+        if (groups.find(Filters.and(eligible,Filters.exists("garden"))).projection(Projections.include("_id")).first() != null) {
+            for (var field : List.of("garden.remind","garden.attended")) {
+                changes.append(field, new Document("$setDifference", List.of(
+                        new Document("$ifNull",List.of("$"+field,List.of())),departing)));
+            }
+        }
         changes.append("invite", "$$REMOVE");
         for (String key : RIGHTS) {
             String path = "grants." + key;
@@ -207,7 +214,7 @@ public class GroupRepository {
         // A duplicate invitation must never restore a muted member's write permission.
         String id = group.getString("_id");
         Bson target = caller == null ? Filters.eq("_id", id) : authorized(id, caller, "invite", null);
-        return groups.updateOne(Filters.and(target, Filters.ne("members", userId)), update).getModifiedCount() > 0;
+        return groups.updateOne(Filters.and(target, Filters.exists("garden",false), Filters.ne("members", userId)), update).getModifiedCount() > 0;
     }
 
     /***
@@ -224,6 +231,12 @@ public class GroupRepository {
         Bson member = Filters.and(target, Filters.eq("members", userId), Filters.ne("owner_id", userId));
         List<Bson> changes = new ArrayList<>(List.of(Updates.pull("members", userId), Updates.pull("writers", userId)));
         for (String key : RIGHTS) changes.add(Updates.pull("grants." + key, userId));
+        Document event = groups.find(Filters.and(member,Filters.exists("garden"))).projection(Projections.include("_id")).first();
+        if (event != null) {
+            changes.add(Updates.pull("garden.remind", userId));
+            changes.add(Updates.pull("garden.attended", userId));
+            if (!callerId.equals(userId)) changes.add(Updates.addToSet("garden.removed",userId));
+        }
         // Revocation also invalidates links that could immediately undo a removal.
         if (!callerId.equals(userId)) changes.add(Updates.unset("invite"));
         return groups.updateOne(member, Updates.combine(changes)).getModifiedCount() > 0;

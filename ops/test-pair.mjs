@@ -28,7 +28,7 @@ async function registrationCode(address) {
     throw new Error('Synthetic registration email did not arrive');
 }
 
-export async function account(browser, origin) {
+export async function account(browser, origin, garden = false) {
     const context = await browser.newContext({ locale: 'en-US' });
     // Do not wait on external fonts or images in the UI when CI is offline.
     await context.route('**/*', route => {
@@ -59,6 +59,10 @@ export async function account(browser, origin) {
         number: String(randomInt(1000000000, 10000000000))
     })) await form.locator('[name="' + name + '"]').fill(value);
     await form.locator('select').selectOption('email');
+    if (garden) {
+        await form.locator('details.garden-signup > summary').click();
+        await form.locator('input[name=interests][value=gaming]').check();
+    }
     const started = page.waitForResponse(r => r.url().endsWith('/web/register/start'));
     await form.locator('button').click();
     const initiation = await started;
@@ -73,8 +77,9 @@ export async function account(browser, origin) {
     assert.equal(confirmation.status(), 200, 'Registration confirmation status');
     // React to the actual redirect. The document may already have navigated
     // by the time Playwright tries to read the response body.
-    await page.waitForURL(origin + '/chat', { waitUntil: 'domcontentloaded' });
-    await ready(page);
+    await page.waitForURL(origin + (garden ? '/garden' : '/chat'), { waitUntil: 'domcontentloaded' });
+    if (garden) await page.locator('#gardenTune:enabled').waitFor();
+    else await ready(page);
     const id = await page.evaluate(() => window.APHRODITE.meId);
     assert.ok(id, 'Missing viewer identity');
     return { page, id, username, origin };

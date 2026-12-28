@@ -66,13 +66,25 @@ jobs:
 
   single-vps:
     runs-on: ubuntu-24.04
-    timeout-minutes: 12
+    timeout-minutes: 18
     steps:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
       - name: Verify the single-host production stack on loopback with isolated volumes
         run: sh ops/single/check.sh
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Check bookings and mixed traffic on one JVM with GridFS
+        shell: bash
+        run: |
+          docker build -t aphrodite-garden-check:local .
+          docker pull mongo:7.0.16
+          docker pull axllent/mailpit:v1.27.4
+          npm install --prefix ops --no-save --package-lock=false --ignore-scripts --no-audit --no-fund playwright@1.56.1
+          ops/node_modules/.bin/playwright install --with-deps chromium --only-shell
+          sh ops/single/garden-check.sh | tee -a "$GITHUB_STEP_SUMMARY"
 
   recovery:
     runs-on: ubuntu-24.04
@@ -169,6 +181,10 @@ jobs:
         if: ${{ !cancelled() && matrix.topology == 'scaled' && steps.chromium.outcome == 'success' }}
         shell: bash
         run: node ops/browser-rooms.mjs | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: Open Garden onboarding, encrypted meetup and mutual contacts
+        if: ${{ !cancelled() && matrix.topology == 'scaled' && steps.chromium.outcome == 'success' }}
+        shell: bash
+        run: node ops/browser-garden.mjs | tee -a "$GITHUB_STEP_SUMMARY"
       - name: Mixed application workload through Nginx
         if: ${{ !cancelled() && matrix.topology == 'scaled' && steps.chromium.outcome == 'success' }}
         shell: bash

@@ -40,6 +40,7 @@
                 <spring:message code="ui.rooms.members"/>
             </button>
         </header>
+        <a id="roomGarden" class="link" hidden><spring:message code="ui.garden.meetingLink"/></a>
         <button type="button" class="link" id="roomPin" hidden></button>
         <button type="button" class="link room-chip" id="roomOlder" hidden><spring:message code="ui.chat.older"/></button>
         <div class="messages" id="roomMessages" role="log" aria-labelledby="roomTitle"></div>

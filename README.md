@@ -3,6 +3,13 @@
 A self-hosted messenger with direct chats, groups, channels, an activity feed
 and WebRTC calls. The web client and API ship together in a single Java application.
 
+## Open Garden
+
+Discover a hosted activity, reserve a seat and join its existing encrypted
+group. Decide separately whether to stay in touch. See the [pilot and
+upgrade guide](ops/open-garden.md), [Android and iOS clients](mobile/README.md)
+and [release worksheet](ops/single/GARDEN-RELEASE.md).
+
 ## Single-server deployment
 
 Use the [single VPS guide](ops/single/README.md) to prepare DNS, TLS, SMTP

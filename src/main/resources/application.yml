@@ -140,6 +140,7 @@ aphrodite:
     connect-ms: 5000
     socket-ms: 30000
   registration:
+    pilot-seats: ${GARDEN_PILOT_SEATS:0}
     otp-ttl-seconds: 600                          # registration challenge lives 10m
   sms:
     provider: ${SMS_PROVIDER:noop}                # noop | twilio

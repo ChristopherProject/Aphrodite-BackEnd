@@ -63,6 +63,14 @@ public class PendingRegistrationRepository {
         return id;
     }
 
+    public void invitation(String challengeId, String digest) {
+        pending.updateOne(Filters.eq("_id", challengeId), com.mongodb.client.model.Updates.set("garden_ticket", digest));
+    }
+
+    public void preferences(String challengeId, java.util.List<String> values) {
+        pending.updateOne(Filters.eq("_id", challengeId), com.mongodb.client.model.Updates.set("garden_interests", values));
+    }
+
     /***
      *
      * @param challengeId the id returned by {@link #create}

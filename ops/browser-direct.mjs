@@ -120,6 +120,50 @@ try {
     await a.context().setOffline(false);
     await a.getByText('Riprova', {exact:true}).click();
     await visible(a, '#chatList .contact-name');
+
+    // Export historical message keys from one disposable browser. The backup must
+    // never enroll its identity on another device or follow messages into the future.
+    const settings = async user => {
+        await user.page.goto(user.origin + '/settings#chatKeyTransfer', {waitUntil:'domcontentloaded'});
+        await user.page.locator('#chatExport').waitFor();
+    };
+    await settings(alice);
+    const saved = a.waitForEvent('download');
+    await a.locator('#chatExport').click();
+    const download = await saved;
+    const chunks = [];
+    for await (const chunk of await download.createReadStream()) chunks.push(chunk);
+    const buffer = Buffer.concat(chunks);
+    const code = await a.locator('#chatExportCode').inputValue();
+    assert.ok(code.length === 44 && !buffer.includes(code));
+    assert.ok(!buffer.includes('Evening on the Aegean'));
+    assert.deepEqual(Object.keys(JSON.parse(buffer.toString())).sort(), ['ciphertext', 'format', 'iv']);
+    const restore = async (page, success) => {
+        await page.locator('#chatImportFile').setInputFiles({name:download.suggestedFilename(),
+            mimeType:'application/json', buffer});
+        await page.locator('#chatImportCode').fill(code);
+        await page.locator('#chatImport').click();
+        await page.waitForFunction(() => !document.getElementById('chatImport').disabled);
+        assert.equal(await page.locator('#chatTransferStatus').getAttribute('data-error'), String(!success));
+    };
+    await settings(bob);
+    await restore(b, false);
+    await a.evaluate(() => window.aphroditeSession.forgetLocal());
+    const reopen = async () => {
+        await a.goto(alice.origin + '/chat', {waitUntil:'domcontentloaded'});
+        await a.evaluate(async () => { await window.ChatE2EE.ready(); });
+        await open(a);
+        await visible(a, '.bubble.me');
+    };
+    await reopen();
+    const first = a.locator('.bubble.me').filter({hasText:'Evening on the Aegean'});
+    assert.equal(await first.count(), 0);
+    await settings(alice);
+    await restore(a, true);
+    await reopen();
+    await first.waitFor();
+    await a.waitForFunction(() => document.querySelector('.inline-photo')?.naturalWidth > 0);
+    console.log('HISTORY_OK encrypted_export owner_binding new_device text_and_file');
     console.log('DIRECT_OK delivery read unread typing quote reaction search upload pin mute archive theme pwa offline');
 } finally {
     await browser.close();

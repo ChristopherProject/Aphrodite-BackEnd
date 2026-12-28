@@ -1,6 +1,8 @@
 <dialog id="e2eeDialog" class="chat-dialog" aria-labelledby="e2eeDetails">
     <p></p>
     <output dir="ltr"></output>
+    <a id="chatTransferLink" href="/settings#chatKeyTransfer" class="link" hidden></a>
     <form method="dialog"><button class="primary" type="submit">OK</button></form>
 </dialog>
+<script src="/js/chat-archive.js"></script>
 <script src="/js/chat-e2ee.js"></script>

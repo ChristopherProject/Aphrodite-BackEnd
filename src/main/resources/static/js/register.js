@@ -15,6 +15,7 @@
         clearError();
         const fd = new URLSearchParams();
         new FormData(startForm).forEach((v, k) => fd.append(k, v));
+        if (fd.has('interests')) fd.set('interests', fd.getAll('interests').join(','));
         const res = await fetch('/web/register/start', { method: 'POST', body: fd });
         const json = await res.json().catch(() => ({ ok: false, error: 'network error' }));
         if (json.ok) {
