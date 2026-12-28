@@ -5,8 +5,9 @@ import WebKit
 
 @main
 struct AphroditeApp: App {
+    @UIApplicationDelegateAdaptor(PhoneAlerts.self) private var alerts
     var body: some Scene {
-        WindowGroup { GardenHome() }
+        WindowGroup { GardenHome(session: alerts.session, alerts: alerts) }
     }
 }
 
@@ -17,7 +18,9 @@ private struct AppBrowser: UIViewRepresentable {
 }
 
 private struct GardenHome: View {
-    @StateObject private var session = Session()
+    @ObservedObject var session: Session
+    let alerts: PhoneAlerts
+    @State private var showAlerts = false
     @Environment(\.scenePhase) private var phase
     private let accent = Color(red: 0.32, green: 0.27, blue: 0.74)
 
@@ -45,11 +48,22 @@ private struct GardenHome: View {
                 tab("Agenda", "calendar", session.page == .calendar) { session.load(.calendar) }
                 tab("Chat", "bubble.left.and.bubble.right", false) { session.open("/chat") }
                 tab("Web", "safari", false) { session.open("/garden") }
+                tab("Avvisi", "bell", false) { showAlerts = true }
             }
             .padding(.top, 5)
             .background(.bar)
         }
         .tint(accent)
+        .confirmationDialog("Avvisi e chiamate tramite Apple su questo dispositivo",
+                            isPresented: $showAlerts, titleVisibility: .visible) {
+            if alerts.enabled {
+                Button("Disattiva", role: .destructive) { alerts.disable() }
+            } else {
+                Button("Attiva") { alerts.enable() }
+            }
+        } message: {
+            Text("Gli avvisi sono generici. Per rispondere, apri e sblocca Aphrodite.")
+        }
         .overlay {
             if phase != .active {
                 Color(uiColor: .systemBackground).ignoresSafeArea().overlay {
@@ -59,6 +73,7 @@ private struct GardenHome: View {
         }
         .onChange(of: phase) { _, value in
             if value != .active { session.showWeb() }
+            else { alerts.refresh() }
         }
     }
 
@@ -90,6 +105,7 @@ private struct GardenHome: View {
                     Spacer()
                     Button("Organizza", systemImage: "plus") { session.open("/garden?view=create") }
                 }.buttonStyle(.bordered)
+                Button("Ci sono stasera · Attese e persone incontrate") { session.open("/garden") }
                 if session.checkIn {
                     Button("Racconta com’è andata · Facoltativo") { session.open("/garden?view=survey") }
                 }
@@ -97,7 +113,7 @@ private struct GardenHome: View {
                     ContentUnavailableView(
                         page == .calendar ? "La tua agenda è vuota" : "Nessun incontro in programma",
                         systemImage: "calendar",
-                        description: Text(page == .calendar ? "Cerca un incontro in Esplora." : "Proponi tu una serata.")
+                        description: Text(page == .calendar ? "Cerca un incontro in Esplora." : "Apri Open Garden per attivare un avviso.")
                     )
                 }
                 ForEach(session.meetings) { event in

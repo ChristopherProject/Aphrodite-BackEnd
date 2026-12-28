@@ -3,6 +3,7 @@ package it.adrian.code.signaling;
 import com.fasterxml.jackson.databind.node.JsonNodeFactory;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import it.adrian.code.service.WebPushService;
+import it.adrian.code.service.NativePushService;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.context.ApplicationEventPublisher;
@@ -83,8 +84,18 @@ public class RealtimeNotifier implements ApplicationEventPublisherAware {
         }
     }
 
-    public void ringing(String user, String peer) {
+    public void ringing(String user, String peer, String callId) {
+        enqueue(new NativePushService.IncomingCall(user, callId));
         enqueue(new it.adrian.code.service.PersonalService.Ring(user, peer));
+    }
+
+    public void dismissRing(String user, String callId, boolean answered) {
+        enqueue(new NativePushService.DismissCall(user, callId, answered));
+    }
+
+    public void garden(String user) {
+        activity(user);
+        enqueue(new NativePushService.GardenAlert(user));
     }
 
     public void activity(String user) {

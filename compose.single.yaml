@@ -53,6 +53,12 @@ services:
       APHRODITE_PUSH_SUBJECT: "${APHRODITE_PUSH_SUBJECT:-}"
       APHRODITE_PUSH_PUBLIC_KEY: "${APHRODITE_PUSH_PUBLIC_KEY:-}"
       APHRODITE_PUSH_PRIVATE_KEY: "${APHRODITE_PUSH_PRIVATE_KEY:-}"
+      APHRODITE_FCM_ACCOUNT_B64: "${APHRODITE_FCM_ACCOUNT_B64:-}"
+      APHRODITE_APNS_TEAM: "${APHRODITE_APNS_TEAM:-}"
+      APHRODITE_APNS_KEY_ID: "${APHRODITE_APNS_KEY_ID:-}"
+      APHRODITE_APNS_KEY_B64: "${APHRODITE_APNS_KEY_B64:-}"
+      APHRODITE_APNS_BUNDLE: "${APHRODITE_APNS_BUNDLE:-it.adrian.aphrodite}"
+      APHRODITE_APNS_SANDBOX: "${APHRODITE_APNS_SANDBOX:-false}"
     networks: [edge, data]
     healthcheck:
       test: ["CMD", "curl", "-fsS", "--max-time", "4", "-H", "Host: ${SITE_NAME}", "-H", "X-Forwarded-Proto: https", "http://127.0.0.1:9091/internal/health/readiness"]

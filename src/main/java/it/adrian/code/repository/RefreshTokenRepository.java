@@ -30,6 +30,7 @@ public class RefreshTokenRepository {
     private final MongoCollection<Document> tokens;
     private final MongoCollection<Document> logins;
     private final MongoCollection<Document> push;
+    private final MongoCollection<Document> nativePush;
     private final MongoCollection<Document> challenges;
     private final MongoCollection<Document> approvals;
 
@@ -39,6 +40,7 @@ public class RefreshTokenRepository {
         logins.createIndex(Indexes.ascending("at"), new IndexOptions().expireAfter(30L, TimeUnit.DAYS));
         logins.createIndex(Indexes.ascending("owner", "at"));
         this.push = database.getCollection("browser_push");
+        this.nativePush = database.getCollection(CollectionNames.NATIVE_PUSH);
         this.challenges = database.getCollection(CollectionNames.PENDING_LOGINS);
         this.approvals = database.getCollection(CollectionNames.QR_CHALLENGES);
         tokens.createIndex(Indexes.ascending("expires_at"), new IndexOptions().expireAfter(0L, TimeUnit.SECONDS));
@@ -176,6 +178,7 @@ public class RefreshTokenRepository {
         boolean changed = tokens.updateMany(and(eq("user_id", owner), eq("family_id", familyId),
                 eq("revoked", false)), combine(set("revoked", true), unset("alias"), unset("device"))).getModifiedCount() > 0;
         push.deleteMany(and(eq("owner", owner), or(eq("family_id", familyId), eq("family_id", null))));
+        nativePush.deleteMany(and(eq("owner", owner), eq("family_id", familyId)));
         return changed;
     }
 
@@ -184,5 +187,6 @@ public class RefreshTokenRepository {
         approvals.deleteMany(eq("approved_user_id", userId));
         tokens.deleteMany(eq("user_id", userId));
         push.deleteMany(eq("owner", userId));
+        nativePush.deleteMany(eq("owner", userId));
     }
 }

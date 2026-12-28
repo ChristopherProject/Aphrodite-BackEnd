@@ -26,6 +26,7 @@ class GardenActivity : Activity() {
     private lateinit var browser: WebView
     private lateinit var overlay: FrameLayout
     private lateinit var chrome: BrowserChrome
+    private lateinit var phone: PhoneAlerts
     private var generation = 0
     private var agenda = false
     private val ink = Color.rgb(32, 25, 52)
@@ -60,6 +61,10 @@ class GardenActivity : Activity() {
                     chrome.clear()
                 }
 
+                override fun onPageFinished(view: WebView, url: String) {
+                    phone.refresh()
+                }
+
                 override fun onReceivedError(view: WebView, request: WebResourceRequest, error: WebResourceError) {
                     if (request.isForMainFrame) toast("Connessione non disponibile. Riprova da Web.")
                 }
@@ -92,9 +97,22 @@ class GardenActivity : Activity() {
         tab("Agenda") { agenda = true; load() }
         tab("Chat") { navigate("/chat") }
         tab("Web") { navigate("/garden") }
+        phone = PhoneAlerts(this, browser, ::trusted, ::showWeb, ::navigate)
+        tab("Avvisi") { phone.settings() }
         stack.addView(bar)
         setContentView(stack)
         navigate("/")
+        phone.receive(intent)
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        if (::phone.isInitialized) phone.receive(intent)
+    }
+
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        if (hasFocus && ::phone.isInitialized) phone.resume()
     }
 
     private fun sameHost(uri: Uri): Boolean =
@@ -182,6 +200,7 @@ class GardenActivity : Activity() {
         control("Interessi") { navigate("/garden?view=preferences") }
         control("Organizza") { navigate("/garden?view=create") }
         content.addView(controls)
+        content.addView(button("Ci sono stasera · Attese e persone incontrate", false) { navigate("/garden") })
         if (model.getBoolean("checkIn")) content.addView(
             button("Racconta com’è andata · Facoltativo", false) { navigate("/garden?view=survey") })
         val rows = model.getJSONArray("events")
@@ -202,7 +221,7 @@ class GardenActivity : Activity() {
         appendPage()
         if (rows.length() == 0) content.addView(label(
             if (agenda) "Non hai ancora prenotato. Trova un incontro in Esplora."
-            else "Non ci sono incontri in programma. Proponi tu una serata.", 18))
+            else "Nessun posto libero. Apri Open Garden per attivare un avviso.", 18))
         overlay.removeAllViews()
         overlay.addView(ScrollView(this).apply { addView(content) }, MATCH_PARENT, MATCH_PARENT)
     }
@@ -307,6 +326,7 @@ class GardenActivity : Activity() {
 
     override fun onRequestPermissionsResult(code: Int, permissions: Array<out String>, results: IntArray) {
         super.onRequestPermissionsResult(code, permissions, results)
+        if (::phone.isInitialized && code == PhoneAlerts.PERMISSION) phone.permission()
         if (::chrome.isInitialized && code == BrowserChrome.MEDIA) chrome.finishPermission()
     }
 
@@ -321,6 +341,7 @@ class GardenActivity : Activity() {
     }
 
     override fun onDestroy() {
+        if (::phone.isInitialized) phone.close()
         if (::chrome.isInitialized) chrome.clear()
         if (::browser.isInitialized) browser.destroy()
         super.onDestroy()

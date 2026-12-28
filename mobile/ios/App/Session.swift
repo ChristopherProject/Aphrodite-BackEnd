@@ -42,6 +42,9 @@ final class Session: NSObject, ObservableObject, WKNavigationDelegate, WKUIDeleg
     }
     private let script = Bundle.main.url(forResource: "garden", withExtension: "js")
         .flatMap { try? String(contentsOf: $0, encoding: .utf8) }
+    private let alertScript = Bundle.main.url(forResource: "alerts", withExtension: "js")
+        .flatMap { try? String(contentsOf: $0, encoding: .utf8) }
+    var onReady: (() -> Void)?
     let browser: WKWebView
 
     override init() {
@@ -61,6 +64,21 @@ final class Session: NSObject, ObservableObject, WKNavigationDelegate, WKUIDeleg
         guard let url else { return false }
         return url.scheme == "https" && url.host == host && (url.port == nil || url.port == 443)
             && url.user == nil && url.password == nil
+    }
+
+    func send(_ action: String, provider: String = "voip", value: String = "",
+              expires: Double = 0, mode: String = "") async -> String {
+        guard allowed(browser.url), !browser.isLoading, let alertScript else { return "web" }
+        let args: [String: Any] = ["site": origin, "action": action, "provider": provider,
+                                   "value": value, "expires": expires, "mode": mode]
+        let reply = try? await browser.callAsyncJavaScript(
+            "return await (\(alertScript))(site, action, provider, value, expires, mode)",
+            arguments: args, in: nil, in: .page)
+        return reply as? String ?? "error"
+    }
+
+    func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+        onReady?()
     }
 
     func showWeb() {

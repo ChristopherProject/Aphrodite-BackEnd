@@ -245,7 +245,29 @@
         }
     }
 
-    window.APHRODITE_SIGNALING = { send };
+    // System controls may only act on the matching signed, incoming offer.
+    // The push itself cannot create an offer, open media or supply SDP.
+    function nativeCall(action, id, mode) {
+        const call = active;
+        if (!id || !call?.offer || call.id !== id) return 'waiting';
+        if (action === 'end') { hangup(); return 'done'; }
+        if (call.state === 'incoming') {
+            if (action === 'decline') { rejectIncomingCall(); return 'done'; }
+            if (action === 'answer') {
+                if (window.DevicePrivacy?.locked !== false || document.hidden) return 'web';
+                if (mode !== call.mode) return 'manual';
+                acceptIncomingCall();
+            }
+        }
+        if (action === 'mute' || action === 'unmute') {
+            if (!call.stream || (action === 'unmute' && window.DevicePrivacy?.locked !== false)) return 'web';
+            if (call.muted !== (action === 'mute')) toggleMute();
+            return 'done';
+        }
+        return call.state;
+    }
+
+    window.APHRODITE_SIGNALING = { send, nativeCall };
 
     // Each callback closes over one call. Late permissions, ICE and replies
     // must not reopen an ended call or attach to a new one.

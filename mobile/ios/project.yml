@@ -6,6 +6,7 @@ settings:
   base:
     SWIFT_VERSION: "5.0"
     APHRODITE_HOST: aphrodite.invalid
+    APHRODITE_APS: development
 targets:
   Aphrodite:
     type: application
@@ -15,8 +16,11 @@ targets:
         excludes: [Info.plist]
       - path: ../shared/garden.js
         buildPhase: resources
+      - path: ../shared/alerts.js
+        buildPhase: resources
     settings:
       base:
+        CODE_SIGN_ENTITLEMENTS: Aphrodite.entitlements
         PRODUCT_BUNDLE_IDENTIFIER: it.adrian.aphrodite
         TARGETED_DEVICE_FAMILY: "1,2"
         INFOPLIST_FILE: App/Info.plist

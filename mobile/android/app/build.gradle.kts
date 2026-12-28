@@ -24,3 +24,11 @@ android {
     }
 }
 kotlin { jvmToolchain(17) }
+
+// A local Firebase client configuration enables delivery on provisioned builds.
+// Unprovisioned CI builds and installations retain the web experience.
+if (file("google-services.json").isFile) apply(plugin = "com.google.gms.google-services")
+dependencies {
+    implementation(platform("com.google.firebase:firebase-bom:33.13.0"))
+    implementation("com.google.firebase:firebase-messaging")
+}

@@ -49,7 +49,9 @@ to the staging app follow its own operational logging and retention settings.
    profile for each A/B tester. Never use live accounts or real messages.
 2. On A, generate the eight-letter session code. Tell B and C the code in
    person. Enter the same code and select a distinct role on each device.
-   Pairing groups exported observations. It never authenticates an account
+   For release checks, paste the full 40-character Git revision of the
+   tested build into the commit field on all three devices. An empty field
+   is allowed for development runs. Pairing groups exported observations. It never authenticates an account
    or sends a message. Never enter an OTP or password into the checklist.
 3. Run **Fotocamera e microfono**. With explicit permission, two local
    WebRTC peers exchange camera and microphone tracks on one phone. There
@@ -63,6 +65,17 @@ to the staging app follow its own operational logging and retention settings.
    when testing notification delivery. Send a message from another account,
    verify the alert opens the expected chat and repeat with a ringing call.
    Reopen the checklist in the same browser profile to mark outcomes.
+   Separately test signed [native builds](../../mobile/README.md) with
+   [provider delivery](../native-push.md) configured for staging. Disable
+   web notifications first. Grant native notifications only after opt-in,
+   check the generic alert on a locked screen, tap it and verify opt-out.
+   For an incoming call, leave the app in the background without forcing
+   it to quit. Test the system answer action, unlock if needed and verify
+   the existing offer and microphone permission. Listen both ways and try
+   locking the screen during audio. Also test decline, caller cancellation
+   and expiry. A system alert alone never passes the audio check. Record
+   failure if audio stops or an old call can resume. Leave untested cases
+   pending. Repeat for both platforms. Re-enable web push only if needed.
 5. On A and B, verify direct bidirectional speech and video. During a call,
    switch one phone at a time from Wi-Fi to mobile data and back. The
    other tester times recovery. Record whole seconds or failure if a redial
@@ -76,18 +89,33 @@ to the staging app follow its own operational logging and retention settings.
    relay-only behavior. The page never reads a remote candidate or the
    application's TURN credentials. Restore the original staging policy
    afterward. SFU media is a separate check covered in [calls.md](../calls.md).
-7. All three testers use **Open Garden**. A schedules two weekly dates
+7. All three testers use **Open Garden**. Before publishing, use a topic
+   with no matching events and allow an hour before local midnight. B
+   chooses **Ci sono stasera** for gaming in Bergamo. A schedules two weekly dates
    with three seats including one held for a solo guest, starting 20 minutes
-   from now. Choose Bergamo. B reserves an ordinary seat, then C books the
+   from now. Choose Bergamo. Verify a single availability alert for B with
+   no booking or visible status. B reserves an ordinary seat, then C books the
    last seat as a solo guest. Verify seat counts, city, local calendar time
    and reminder. Open the Android and iPhone calendar editors and verify
    the proposed entry before saving or cancelling it.
+   Use a separate two-person date for the waiting list. C takes the last
+   place and B joins and leaves the list via the full event details. B
+   rejoins and checks the calendar. When C leaves, confirm that B receives
+   the alert and must still book the seat explicitly.
    Check in when the 15-minute window opens. C uses text without a mic,
    refuses A's contact request and books again independently. Verify
    the private contact was not established and repeat participation works.
+   A and B try the icebreaker while the room is live and confirm no draft
+   is sent automatically. After the meeting, check the people met list,
+   open the date again and verify previous contact choices still apply.
+   Check the recommendation on a future matching date. For a host with
+   at least three eligible meetings in 90 days, compare the reliability
+   indicator to known attendance. Avoid inventing attendance data.
 8. A and B each report two disposable encrypted messages in chat and in a
    group. Leave the first unchecked. For the second, check the consent box
    and verify the preview. Ask the moderator to confirm which text is visible.
+   Keep separate results for direct and group reports. Confirm closure
+   with the [staging moderator](../single/GARDEN-RELEASE.md#review-and-sign-off).
    Do not include any content or screenshots in the device checklist.
 9. A and B each use **Settings → History keys** to move earlier text and
    photo access to another personal browser, following the [transfer
@@ -111,7 +139,7 @@ The checker outputs a count and any missing, failed or pending checks.
 Exit status 0 requires a single shared code, distinct roles, Android and
 iOS across A and B, all A/B checks and C's four required checks. Status 1
 identifies gaps. Status 2 indicates invalid or mismatched inputs. The JSON
-contains a random session label, role, selected platform, fixed outcomes,
+contains a random session label, optional build revision, role, platform, fixed outcomes,
 tested media counters, optional recovery seconds and fixed confirmation flags.
 Older reports leave newly added checks pending. For a release, run the
 whole checklist on a single build. Use the [release worksheet](../single/GARDEN-RELEASE.md).
@@ -127,7 +155,7 @@ node --test ops/devices/devices.test.mjs
 ```
 
 Tests exercise the report allowlist, expiry, incomplete runs, offline CLI,
-manual Garden, consent and transfer confirmations,
+manual native alert, Garden, consent and transfer confirmations, release evidence,
 counter extraction, local peer cleanup, late permission cancellation and
 network-free assets. They simulate WebRTC and never perform a real call,
 send a push, or access a deployment.

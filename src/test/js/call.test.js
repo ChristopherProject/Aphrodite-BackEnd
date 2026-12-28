@@ -326,3 +326,29 @@ test('after an offline offer the caller reannounces for a browser woken by push,
     await settle();
     assert.equal(frames.length, 2);
 });
+
+test('phone controls only answer the matching unlocked offer and preserve mute and end', async () => {
+    const window = Object.assign(new EventTarget(), {
+        APHRODITE:{meId:'alice'}, DevicePrivacy:{locked:true}, RTCPeerConnection:true
+    });
+    const user = loadCall({window});
+    const control = window.APHRODITE_SIGNALING.nativeCall;
+    assert.equal(control('answer','1','audio'), 'waiting');
+    user.signal(offer);
+    assert.equal(control('answer','1','audio'), 'web');
+    window.DevicePrivacy.locked = false;
+    assert.equal(control('answer','2','audio'), 'waiting');
+    assert.equal(control('answer','1','video'), 'manual');
+    assert.equal(user.constraints.length, 0);
+    assert.equal(control('answer','1','audio'), 'preparing');
+    await settle();
+    assert.equal(user.constraints.length, 1);
+    assert.ok(user.requests.includes('/web/call/1/answer?accept=true'));
+    assert.equal(control('mute','1'), 'done');
+    assert.equal(control('mute','1'), 'done');
+    assert.equal(user.mic.enabled, false);
+    assert.equal(control('unmute','1'), 'done');
+    assert.equal(user.mic.enabled, true);
+    assert.equal(control('end','1'), 'done');
+    assert.equal(user.mic.stopped, true);
+});

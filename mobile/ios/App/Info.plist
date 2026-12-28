@@ -10,6 +10,8 @@
     <key>CFBundleShortVersionString</key><string>$(MARKETING_VERSION)</string>
     <key>CFBundleDevelopmentRegion</key><string>it</string>
     <key>CFBundleInfoDictionaryVersion</key><string>6.0</string>
+    <key>UIBackgroundModes</key>
+    <array><string>audio</string><string>remote-notification</string><string>voip</string></array>
     <key>UILaunchScreen</key><dict/>
     <key>WKAppBoundDomains</key><array><string>$(APHRODITE_HOST)</string></array>
     <key>AphroditeHost</key><string>$(APHRODITE_HOST)</string>

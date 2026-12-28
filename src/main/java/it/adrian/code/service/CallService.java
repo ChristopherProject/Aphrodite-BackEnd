@@ -54,7 +54,7 @@ public class CallService {
                 : privacy.canSee(calleeId, callerId, PrivacyService.FIELD_CALLS);
         if (!allowed) return Optional.empty();
         var created = calls.tryCreate(callerId, calleeId, mode);
-        created.ifPresent(id -> notifier.ringing(calleeId, callerId));
+        created.ifPresent(id -> notifier.ringing(calleeId, callerId, id));
         return created;
     }
 
@@ -86,6 +86,7 @@ public class CallService {
     public boolean answer(String callId, String calleeId, boolean accept) {
         Document call = calls.answer(callId, calleeId, accept).orElse(null);
         if (call == null) return false;
+        notifier.dismissRing(calleeId, callId, accept);
         if (!accept) notifier.notifyHangup(call.getString("from"), calleeId, callId);
         return true;
     }
@@ -105,6 +106,7 @@ public class CallService {
         Document call = (pendingOnly ? calls.end(callId, userId, true) : calls.end(callId, userId)).orElse(null);
         if (call == null) return false;
         String from = call.getString("from");
+        notifier.dismissRing(call.getString("to"), callId, false);
         notifier.notifyHangup(userId.equals(from) ? call.getString("to") : from, userId, callId);
         return true;
     }
