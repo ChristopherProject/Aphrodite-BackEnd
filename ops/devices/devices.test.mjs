@@ -1,6 +1,6 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {createCode, result, normalize, compare, readLocal, steps} from './public/workflow.mjs';
+import {createCode, result, normalize, compare, readLocal, steps, observations, required} from './public/workflow.mjs';
 import {loopback, counters} from './public/loopback.mjs';
 import {webcrypto} from 'node:crypto';
 import {spawnSync} from 'node:child_process';
@@ -12,6 +12,7 @@ import {fileURLToPath} from 'node:url';
 const pair = createCode(webcrypto);
 const report = role => normalize({schema:1, pair, role, system:role === 'B' ? 'iOS' : 'Android',
     checks:Object.fromEntries(steps.map(([step]) => [step, {status:'pass',seconds:3,relayConfirmed:true,
+        ...Object.fromEntries(Object.keys(observations[step] || {}).map(name => [name,true])),
         audioPackets:50,videoFrames:19,released:true,privateData:'omit'}]))});
 
 test('export excludes free text, unknown values and other device details', () => {
@@ -34,6 +35,32 @@ test('expired, malformed and stale records do not restore', () => {
     assert.equal(readLocal(local,100),null);
     assert.equal(readLocal('broken'),null);
     assert.equal(readLocal(JSON.stringify({data,expiry:999999999}),0),null);
+});
+
+test('garden, consent and history outcomes require both observations and never contain personal material', () => {
+    for (const [step, fields] of Object.entries(observations)) {
+        const [first, second] = Object.keys(fields);
+        const proof = {[first]:true, [second]:true};
+        assert.throws(() => result(step, 'pass', {[first]:true}));
+        assert.throws(() => result(step, 'pass', {...proof, [second]:'yes'}));
+        assert.deepEqual(result(step, 'pass', {...proof, code:'omit', excerpt:'omit', participant:'omit'}),
+            {status:'pass',...proof});
+        assert.deepEqual(result(step, 'pending', proof), {status:'pending'});
+        assert.deepEqual(result(step, 'fail', proof), {status:'fail'});
+    }
+});
+
+test('previous device exports require fresh Garden checks and role C can leave transfers pending', () => {
+    const [a,b,c] = ['A','B','C'].map(report);
+    for (const field of Object.keys(observations)) delete c.checks[field];
+    assert.deepEqual(required('C').map(([key]) => key), ['capture','group','garden','gardenReturn']);
+    assert.deepEqual(compare([a,b,c]).gaps, ['C/garden/pending','C/gardenReturn/pending']);
+    c.checks.garden = a.checks.garden;
+    c.checks.gardenReturn = a.checks.gardenReturn;
+    assert.equal(compare([a,b,c]).complete,true);
+    delete b.checks.consent;
+    a.checks.transfer = {status:'fail'};
+    assert.deepEqual(compare([a,b,c]).gaps, ['A/transfer/fail','B/consent/pending']);
 });
 
 test('a complete set requires two systems, three roles, one run and all required outcomes', () => {

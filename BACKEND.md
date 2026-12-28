@@ -714,12 +714,22 @@ can read `GET /web/stories/{id}/viewers`. `POST /web/stories/{id}/reply` checks
 story access and accepts `clientId` and an encrypted direct `message` for the
 story author using the same deduplication rules as chat.
 
-`POST /web/reports` accepts a `kind` (user, post, comment, story, direct or room),
+`POST /web/reports` accepts a `kind` (user, post, comment, story, garden, direct or room),
 `target`, optional `context` (parent post, peer or group), `reason` and `detail`.
 Cases in `moderation_reports` store references and the user's description.
 `GET /web/admin/reports` lists the oldest 40 open cases. On-demand inspection
 at `GET /web/admin/reports/{id}` checks the reported content again. A POST there
 records `decision=resolved` or `dismissed`. Closing a case does not ban an account.
+
+An optional excerpt of one eligible direct or group message requires
+`consent=true` and `excerpt`. The client shows a preview. The server
+stores this user-supplied statement encrypted at rest and marks it as
+unverified. It expires after seven days or on case closure.
+
+### Open Garden
+
+See [Open Garden](ops/open-garden.md) for routes, optional invitation-only
+registration, event membership, follow-up windows and deployment.
 
 ### Group video
 

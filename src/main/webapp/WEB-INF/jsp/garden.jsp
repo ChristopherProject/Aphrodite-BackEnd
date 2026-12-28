@@ -52,6 +52,14 @@
                 <summary><spring:message code="ui.garden.results"/></summary>
                 <p><spring:message code="ui.garden.goal"/></p>
                 <dl></dl>
+                <section id="gardenInvitations" hidden>
+                    <h3><spring:message code="ui.garden.invitations"/></h3>
+                    <p><spring:message code="ui.garden.manual"/></p>
+                    <p id="gardenSeats"></p>
+                    <button class="garden-button" type="button" id="gardenIssue"><spring:message code="ui.garden.issue"/></button>
+                    <output id="gardenCode" aria-live="polite"></output>
+                    <ul id="gardenPending"></ul>
+                </section>
                 <span role="status"></span>
             </details>
         </c:if>

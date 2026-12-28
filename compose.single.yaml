@@ -29,6 +29,7 @@ services:
       SPRING_PROFILES_ACTIVE: prod
       APHRODITE_PORT: "8080"
       APHRODITE_STORAGE: gridfs
+      GARDEN_PILOT_SEATS: "${GARDEN_PILOT_SEATS:-0}"
       APHRODITE_JWT_SECRET: ${VPS_JWT:?missing key}
       APHRODITE_TOTP_KEY: ${VPS_TOTP:?missing TOTP key}
       APHRODITE_ALLOWED_HOSTS: ${SITE_NAME:?set the public hostname}

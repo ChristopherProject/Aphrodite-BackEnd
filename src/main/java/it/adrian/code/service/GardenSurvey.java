@@ -27,7 +27,10 @@ public class GardenSurvey {
     public record Answer(int day, List<String> people) {}
     public record Totals(long enrolled, long mature, long both, long mutual) {}
 
-    public GardenSurvey(MongoDatabase db) {
+    private final GardenInvitations invites;
+
+    public GardenSurvey(MongoDatabase db, GardenInvitations invites) {
+        this.invites = invites;
         study = db.getCollection(STUDY);
         users = db.getCollection(USERS);
         rooms = db.getCollection(GROUPS);
@@ -35,16 +38,18 @@ public class GardenSurvey {
     }
 
     public void enroll(String id, long now) {
-        study.updateOne(eq("_id",id), setOnInsert("since",now), new UpdateOptions().upsert(true));
+        study.updateOne(eq("_id",id), combine(setOnInsert("since",now),
+                setOnInsert("invited",invites.active())), new UpdateOptions().upsert(true));
     }
 
     public Question question(String me, long now) {
         var row = study.find(eq("_id",me)).first();
         if (row == null) {
             // Existing accounts enter the pilot on their first visit.
-            enroll(me,now);
+            if (!invites.active()) enroll(me,now);
             return null;
         }
+        if (invites.active() && !row.getBoolean("invited",false)) return null;
         long since = row.getLong("since");
         int day = now >= since+7*DAY && now < since+14*DAY ? 7 :
                 now >= since+30*DAY && now < since+37*DAY ? 30 : 0;
@@ -94,9 +99,11 @@ public class GardenSurvey {
     }
 
     public Totals totals() {
-        var mature = lte("since",System.currentTimeMillis()-30*DAY);
-        return new Totals(study.countDocuments(), study.countDocuments(mature),
-                study.countDocuments(and(eq("answered7",true),eq("answered30",true))), study.countDocuments(eq("matched",true)));
+        var cohort = invites.active() ? eq("invited",true) : exists("since");
+        return new Totals(study.countDocuments(cohort),
+                study.countDocuments(and(cohort,lte("since",System.currentTimeMillis()-30*DAY))),
+                study.countDocuments(and(cohort,eq("answered7",true),eq("answered30",true))),
+                study.countDocuments(and(cohort,eq("matched",true))));
     }
 
     @Scheduled(fixedDelay = 3600000)

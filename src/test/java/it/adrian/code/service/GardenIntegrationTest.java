@@ -39,12 +39,50 @@ class GardenIntegrationTest {
         var users = new UserRepository(db);
         var notifier = mock(RealtimeNotifier.class);
         social = new SocialService(users,mock(UserService.class),notifier);
-        survey = new GardenSurvey(db);
+        survey = new GardenSurvey(db,new GardenInvitations(db,0));
         garden = new GardenService(db,groups,social,new RestrictionService(users),new RateLimiter(),notifier,survey);
         for (String id : List.of("a","b","c","d")) {
             db.getCollection(USERS).insertOne(new Document("_id",id).append("username","user"+id));
             survey.enroll(id,now);
         }
+    }
+
+    @Test void limitedPilotUsesOneSeatPerVerifiedSignup() throws Exception {
+        var open = new GardenInvitations(db,0);
+        assertNull(open.check(null));
+        assertThrows(IllegalArgumentException.class, () -> new GardenInvitations(db,301));
+        var invites = new GardenInvitations(db,2);
+        var pilot = new GardenSurvey(db,invites);
+        assertNull(pilot.question("existing",now));
+        assertEquals(0,pilot.totals().enrolled());
+        var first = invites.issue();
+        var original = invites.status().pending().get(0);
+        assertNotEquals(original.ref(),first.code());
+        invites.revoke(original.ref());
+        assertThrows(ApiException.class,() -> invites.check(first.code()));
+        var current = invites.issue();
+        invites.issue();
+        assertThrows(ApiException.class,invites::issue);
+        String digest = invites.check(current.code());
+        assertNotEquals(current.code(),digest);
+        var pool = Executors.newFixedThreadPool(2);
+        try {
+            Callable<Integer> join = () -> {
+                try { invites.redeem(digest); return 1; }
+                catch (ApiException unavailable) { return 0; }
+            };
+            var accepted = pool.invokeAll(List.of(join,join));
+            assertEquals(1,accepted.get(0).get()+accepted.get(1).get());
+        } finally { pool.shutdownNow(); }
+        pilot.enroll("new",now);
+        assertEquals(1,pilot.totals().enrolled());
+        assertEquals(1,invites.status().used());
+        assertEquals(1,invites.status().pending().size());
+        assertThrows(ApiException.class,() -> invites.check(current.code()));
+        db.getCollection("garden_invitations").updateOne(exists("expires"),set("expires",new Date(0)));
+        assertTrue(invites.status().pending().isEmpty());
+        assertNotNull(invites.issue());
+        assertEquals(1,invites.status().used());
     }
 
     @AfterEach void close() {

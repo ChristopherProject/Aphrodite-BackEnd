@@ -61,7 +61,7 @@ export async function account(browser, origin, garden = false) {
     await form.locator('select').selectOption('email');
     if (garden) {
         await form.locator('details.garden-signup > summary').click();
-        await form.locator('[name=interests][value=gaming] + span').click();
+        await form.locator('input[name=interests][value=gaming]').check();
     }
     const started = page.waitForResponse(r => r.url().endsWith('/web/register/start'));
     await form.locator('button').click();

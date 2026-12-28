@@ -6,7 +6,7 @@
     const base = '/web/garden';
     const me = window.APHRODITE.meId;
     const zone = Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC';
-    const locale = document.documentElement.lang;
+    const locale = document.documentElement.lang.replace('_', '-') || 'it';
     const date = new Intl.DateTimeFormat(locale, {weekday:'short', day:'numeric', month:'short'});
     const clock = new Intl.DateTimeFormat(locale, {hour:'2-digit', minute:'2-digit'});
     const options = get('gardenPrefs'), create = get('gardenCreate'), survey = get('gardenSurvey');
@@ -88,8 +88,13 @@
             const response = await request(url, 'POST', data);
             await complete(response);
         } catch (error) {
-            notice(area, fail(error));
-            if (error.status === 409 || error.status === 404) await refresh();
+            if (error.status === 409 || error.status === 404) {
+                const before = current;
+                await refresh();
+                if (area === detail && detail.open && current === before) show(before.id, false);
+            }
+            if (area === detail && !detail.open) status.textContent = fail(error);
+            else notice(area, fail(error));
         } finally {
             pending = false;
             control.disabled = false;
@@ -435,7 +440,42 @@
     get('gardenResearch').onclose = () => get('gardenPeople').replaceChildren();
 
     const totals = get('gardenTotals');
+    const invitations = '/web/admin/garden/invitations';
+    async function seats() {
+        const panel = get('gardenInvitations');
+        const {capacity, used, pending} = await request(invitations);
+        panel.hidden = !capacity;
+        if (!capacity) return;
+        get('gardenSeats').textContent = t('used') + ' ' + used + '/' + capacity;
+        const list = get('gardenPending');
+        list.replaceChildren();
+        const issue = get('gardenIssue');
+        issue.disabled = used + pending.length >= capacity;
+        const code = get('gardenCode');
+        async function change(control, path) {
+            control.disabled = true;
+            notice(totals);
+            try {
+                const result = await request(path, 'POST');
+                if (totals.open) code.textContent = result.code ? result.code : '';
+                await seats();
+            } catch (error) {
+                notice(totals,fail(error));
+                control.disabled = false;
+            }
+        }
+        issue.onclick = () => change(issue,invitations);
+        for (const ticket of pending) {
+            const row = el('li','#' + ticket.slot + ' · ' + t('expires') + ' ' +
+                    new Date(ticket.expires).toLocaleString(locale));
+            const revoke = button(t('revokeInvite'),'revoke','link garden-remove');
+            revoke.onclick = () => change(revoke,invitations + '/' + encodeURIComponent(ticket.ref) + '/revoke');
+            row.append(revoke);
+            list.append(row);
+        }
+    }
     if (totals) totals.ontoggle = async () => {
+        get('gardenCode').textContent = '';
         if (!totals.open) return;
         const list = totals.querySelector('dl');
         list.replaceChildren();
@@ -445,6 +485,7 @@
             list.replaceChildren();
             for (const key of ['enrolled', 'mature', 'both', 'mutual'])
                 list.append(el('dt', t(key === 'both' ? 'bothWaves' : key)), el('dd', data[key]));
+            await seats();
             notice(totals);
         } catch (error) { notice(totals, fail(error)); }
     };

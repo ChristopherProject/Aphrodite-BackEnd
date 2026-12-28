@@ -22,5 +22,6 @@ public record RegisterStartRequest(
         @Email(message = "invalid email address")
         @Size(max = 254)
         String email,
-        String channel
+        String channel,
+        @Size(max = 64) String invitation
 ) {}

@@ -37,7 +37,8 @@ class GroupRepositoryTest {
         when(collection.updateOne(any(Bson.class), any(Bson.class)))
                 .thenReturn(UpdateResult.acknowledged(1, 1L, null));
         assertTrue(groups.addMember(group, "charlie"));
-        verify(collection).updateOne(Filters.and(Filters.eq("_id", "g"), Filters.ne("members", "charlie")),
+        verify(collection).updateOne(Filters.and(Filters.eq("_id", "g"), Filters.exists("garden",false),
+                        Filters.ne("members", "charlie")),
                 Updates.combine(Updates.addToSet("members", "charlie"), Updates.addToSet("writers", "charlie")));
     }
 

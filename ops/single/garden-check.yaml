@@ -1,0 +1,29 @@
+# Local staging overlay, used only with compose.yaml by garden-check.sh.
+# One development JVM with GridFS. A disposable Mailpit handles synthetic signups.
+services:
+  app:
+    image: aphrodite-garden-check:local
+    depends_on: !override
+      mongo:
+        condition: service_healthy
+      mailpit:
+        condition: service_started
+    ports: !override
+      - "127.0.0.1:8080:8080"
+      - "127.0.0.1:8081:8080"
+    environment: !override
+      APHRODITE_PORT: "8080"
+      APHRODITE_PASSKEY_ORIGIN: "http://localhost:8080"
+      APHRODITE_PASSKEY_RP_ID: "localhost"
+      APHRODITE_STORAGE: gridfs
+      APHRODITE_CHAT_REDIS_ENABLED: "false"
+      APHRODITE_CALLS_REDIS_ENABLED: "false"
+      APHRODITE_STUN_URLS: ""
+      MONGO_URI: mongodb://mongo:27017
+      MONGO_DATABASE: aphrodite
+      SMTP_HOST: mailpit
+      SMTP_PORT: "1025"
+      SMTP_EMAIL: aphrodite@example.test
+      SPRING_MAIL_PROPERTIES_MAIL_SMTP_AUTH: "false"
+      SPRING_MAIL_PROPERTIES_MAIL_SMTP_STARTTLS_ENABLE: "false"
+      SMS_PROVIDER: noop

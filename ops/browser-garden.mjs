@@ -58,7 +58,7 @@ try {
     assert.equal(data.get('excerpt'),'Look for the amber handle');
     assert.equal(data.get('consent'),'true');
     await b.locator('#reportDialog form > button').click();
-    await go(guest,at(guest));
+    await b.locator('#roomGarden').click();
     await action(b,'connect').click();
     await action(b,'connect').waitFor({state:'detached'});
     await go(host,at(host));

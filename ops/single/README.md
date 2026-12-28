@@ -154,3 +154,35 @@ disposable encrypted backup. The Java integration test
 cleanup and offline object import. `bash ops/backup/drill.sh` exercises both
 storage layouts. CI cannot prove public DNS, mobile calling or provider
 delivery on an operator's actual VPS.
+
+## Open Garden staging baseline
+
+Run `sh ops/single/garden-check.sh` from the repository root on an isolated
+Linux **staging** host. It accepts no address or credentials. Prepare the
+current application image tagged `aphrodite-garden-check:local` from this
+checkout, the images `mongo:7.0.16` and `axllent/mailpit:v1.27.4`, Node 22,
+Playwright 1.56.1 under `ops/node_modules` and its matching Chromium headless
+shell ahead of time. For a prebuilt project image, use
+`docker image tag <image-for-this-commit> aphrodite-garden-check:local`.
+The check uses the local Linux Docker socket and refuses to build or pull
+images. Leave loopback ports 8080, 8081 and 8025 free.
+
+The script starts a fresh development Compose project with one application
+JVM, MongoDB/GridFS and a temporary Mailpit test inbox. Two loopback listeners
+reach the same JVM so [the existing browser journey](../browser-garden.mjs)
+can use two isolated browser profiles. The exercise uses synthetic signups
+and disposable data. It requires no application secrets, public traffic,
+Redis, external mail delivery or extra production services. The project
+and its volumes are removed on exit.
+
+Record `GARDEN_SINGLE_OK` and the elapsed milliseconds in the
+[release worksheet](GARDEN-RELEASE.md). This single wall-clock sample
+includes browser startup and registration. It does not measure concurrent
+capacity, production TLS, TURN, backup availability or user retention.
+The next step runs a fixed mix of 720 operations from 12 synthetic accounts
+on this same JVM. Save the STACK_LOAD and STACK_OP lines with the host
+specification. The script compares both ends of all 120 acknowledged
+messages. The reported throughput includes browser encryption and UI route
+latency on loopback. It is a regression baseline, never a user limit.
+Use the separate single-host rehearsal above and phone checks for their
+respective scope.

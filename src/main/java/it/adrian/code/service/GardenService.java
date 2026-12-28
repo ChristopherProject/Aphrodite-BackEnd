@@ -198,24 +198,31 @@ public class GardenService {
     }
 
     public void join(String me, String id) {
+        // A concurrent booking can change the roster while seats are still available.
+        for (int attempt = 0; attempt < 12; attempt++) {
+            if (reserve(me,id)) return;
+        }
+        throw conflict();
+    }
+
+    private boolean reserve(String me, String id) {
         var room = room(id);
         var members = ids(room,"members");
-        if (members.contains(me)) return;
+        if (members.contains(me)) return true;
         var keys = new HashSet<>(members);
         keys.add(me);
         var batch = profiles(keys);
         if (members.stream().anyMatch(member -> blocked(batch.get(me), batch.get(member)))) throw missing();
         var data = room.get("garden", Document.class);
-        if (members.size() >= data.getInteger("capacity")) throw conflict();
+        if (members.size() >= data.getInteger("capacity") || data.getBoolean("cancelled",false)
+                || data.getLong("end") <= System.currentTimeMillis() || ids(data,"removed").contains(me)) throw conflict();
         // Compare the entire roster checked for blocks, not just its length.
         Bson free = and(eq("_id",id),eq("members",members),ne("garden.removed",me),
                 gt("garden.end",System.currentTimeMillis()),ne("garden.cancelled",true));
         if (rooms.updateOne(free, combine(addToSet("members",me),addToSet("writers",me),addToSet("garden.remind",me)))
-                .getModifiedCount() != 1) {
-            if (ids(room(id),"members").contains(me)) return;
-            throw conflict();
-        }
+                .getModifiedCount() != 1) return false;
         events.notifyRoom(id, true, null);
+        return true;
     }
 
     public void leave(String me, String id) {

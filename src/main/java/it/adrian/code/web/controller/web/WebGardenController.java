@@ -3,6 +3,7 @@ package it.adrian.code.web.controller.web;
 import it.adrian.code.service.AdminService;
 import it.adrian.code.service.GardenService;
 import it.adrian.code.service.GardenSurvey;
+import it.adrian.code.service.GardenInvitations;
 import it.adrian.code.web.exception.ApiException;
 import it.adrian.code.web.security.AuthUser;
 import it.adrian.code.web.security.AuthenticatedUser;
@@ -20,6 +21,27 @@ public class WebGardenController {
     private final GardenService garden;
     private final GardenSurvey surveys;
     private final AdminService admin;
+    private final GardenInvitations invites;
+
+    @GetMapping("/web/admin/garden/invitations")
+    public ResponseEntity<GardenInvitations.Status> tickets(@AuthUser AuthenticatedUser caller) {
+        admin.requireAdmin(caller);
+        return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(invites.status());
+    }
+
+    @PostMapping("/web/admin/garden/invitations")
+    public ResponseEntity<GardenInvitations.Ticket> issue(@AuthUser AuthenticatedUser caller) {
+        admin.requireAdmin(caller);
+        return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(invites.issue());
+    }
+
+    @PostMapping("/web/admin/garden/invitations/{ref}/revoke")
+    @ResponseBody
+    public Map<String,Boolean> revoke(@AuthUser AuthenticatedUser caller, @PathVariable String ref) {
+        admin.requireAdmin(caller);
+        invites.revoke(ref);
+        return Map.of("ok",true);
+    }
 
     @GetMapping("/garden")
     public String view(@AuthUser AuthenticatedUser caller) { return "garden"; }

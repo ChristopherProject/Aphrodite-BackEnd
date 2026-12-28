@@ -101,6 +101,7 @@ public class GroupRepository {
         Bson kind = channel ? Filters.eq("is_channel", true) : Filters.ne("is_channel", true);
         Document fields = new Document("_id", 0).append("group_id", "$_id")
                 .append("name", 1).append("description", 1).append("owner_id", 1)
+                .append("meeting_start", "$garden.start")
                 .append("member_count", new Document("$size", "$members"));
         return groups.find(Filters.and(Filters.eq("members", viewer), kind))
                 .projection(fields).into(new ArrayList<>());

@@ -96,9 +96,15 @@
         const id = opener.dataset.groupId;
         active = {
             id, opener, focusId, channel, base: '/web/groups/' + encodeURIComponent(id),
-            owner: me === opener.dataset.roomOwner,
+            owner: me === opener.dataset.roomOwner, meeting: !!opener.dataset.meetingStart,
             controller: new AbortController(), rows: [], head: [], members: []
         };
+        const meeting = get('roomGarden');
+        if (meeting) {
+            meeting.hidden = !active.meeting || Number(opener.dataset.meetingStart) < Date.now() - 30 * 86400000;
+            if (!meeting.hidden) meeting.href = '/garden?event=' + encodeURIComponent(id);
+            else meeting.removeAttribute('href');
+        }
         opener.setAttribute('aria-pressed', 'true');
         opener.querySelector('.room-dot').hidden = true;
         get('roomTitle').textContent = opener.querySelector('.contact-name').textContent;
@@ -137,6 +143,7 @@
                 buttons.set(id, opener);
                 list.prepend(item);
             }
+            opener.dataset.meetingStart = row.meeting_start || '';
             opener.dataset.description = row.description || '';
             opener.dataset.roomOwner = row.owner_id;
             opener.querySelector('.contact-name').textContent = row.name;
@@ -586,7 +593,7 @@
         transfer.hidden = !room.owner || !leavePanel.hidden;
         transfer.disabled = !choices.length || !!room.saving;
         get('roomNeedMember').hidden = !room.owner || !!choices.length;
-        get('memberSearch').hidden = !(room.owner || room.rights.includes('invite')) || !leavePanel.hidden;
+        get('memberSearch').hidden = room.meeting || !(room.owner || room.rights.includes('invite')) || !leavePanel.hidden;
         get('roomInvites').hidden = get('memberSearch').hidden;
         roster.hidden = !leavePanel.hidden;
         get('transferPanel').hidden = get('transferLabel').hidden = !room.owner;

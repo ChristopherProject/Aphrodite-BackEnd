@@ -20,6 +20,7 @@ class Control extends EventTarget {
     constructor() { super(); this.classList.remove = this.classList.delete; }
     querySelector(selector) { return this.nodes[selector] ??= new Control(); }
     setAttribute(key, value) { this[key] = value; }
+    removeAttribute(key) { delete this[key]; }
     append(...items) { this.children.push(...items); }
     replaceChildren(...items) { this.children = items; }
     scrollIntoView() { this.scrolled = true; }

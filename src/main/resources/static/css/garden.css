@@ -165,6 +165,10 @@
 .garden-profile { color: var(--accent-hover); padding-inline: 8px; }
 .garden-intent { margin: 10px auto 0; padding: 7px 12px; font-weight: 580; font-size: 14px; color: var(--accent-hover); background: var(--garden-soft); width: fit-content; border-radius: 16px; }
 #gardenTotals { margin-top: 28px; }
+#gardenInvitations { margin: 20px 0; }
+#gardenCode:not(:empty) { display:block; margin-top:14px; padding:12px; user-select:all; overflow-wrap:anywhere; background:var(--garden-soft); }
+#gardenPending { list-style:none; padding:0; }
+#gardenPending li { display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:10px; padding:6px 0; }
 #gardenTotals dl { display: grid; gap: 8px; grid-template-columns: 1fr auto; }
 #gardenTotals dd { font-weight: 650; margin: 0; }
 @media (max-width: 640px) {

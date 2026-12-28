@@ -71,6 +71,15 @@ try {
         assert.equal(await bubble('on surviving replica').count(), 1);
         console.log('FAILOVER_OK reconnect_ms=%d originals=1 new_messages=1', elapsed);
     });
+    // Do not start a second outage while Docker DNS or Nginx still excludes the restored replica.
+    await Promise.all([alice.page.context().close(),bob.page.context().close()]);
+    const available = new Set();
+    for (let i = 0; i < 30 && available.size < 2; i++) {
+        const node = await nodeAt(8082);
+        available.add(node.split(', ').at(-1));
+        if (available.size < 2) await new Promise(resolve => setTimeout(resolve, 500));
+    }
+    assert.ok(available.has(primary) && available.has(secondary), 'Both replicas rejoined the balanced pool');
 } finally {
     await browser.close();
 }

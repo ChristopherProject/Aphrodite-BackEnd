@@ -79,8 +79,12 @@ conversations. No database rewrite runs. Pre-upgrade history, existing
 scheduled jobs and old attachments retain their previous protection.
 Channels, calls, reactions, voting positions, group titles, member IDs,
 mentions, timestamps, sizes, receipt state and routing remain outside the
-encrypted message body. Moderators can act on reports and metadata but the
-server cannot render new encrypted text for inspection.
+encrypted message body. The server cannot render the original encrypted
+message. A reporter may separately share the visible text of one eligible
+message by confirming its preview. This creates a server-readable report
+excerpt, marked as an unverified statement by the reporter. The server
+encrypts it at rest and stops showing it on closure or after seven days.
+The report and its optional description have their own retention policy.
 
 ## Client format
 

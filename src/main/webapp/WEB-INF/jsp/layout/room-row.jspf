@@ -2,6 +2,7 @@
     <button class="room-open" type="button" aria-pressed="false"
             data-group-id="<c:out value='${g.group_id}'/>"
             data-room-owner="<c:out value='${g.owner_id}'/>"
+            data-meeting-start="<c:out value='${g.meeting_start}'/>"
             data-description="<c:out value='${g.description}'/>">
         <span class="avatar placeholder tone-${kind}">
             <svg class="icon" aria-hidden="true"><use href="#i-${kind}s"/></svg>
