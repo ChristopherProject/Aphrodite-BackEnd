@@ -52,7 +52,10 @@ class ChatServiceTest {
         when(users.messageRelationship("a", "c")).thenReturn(Optional.of(new MessageRelationship(true, true, "everyone")));
         when(messages.react("a", "b", "m", "🔥")).thenReturn(true);
         chat.react("a", "b", "m", "🔥");
+        when(users.messageRelationship("b", "a")).thenReturn(Optional.of(new MessageRelationship(false, true, null)));
+        when(users.getPrivacy("a")).thenReturn(new Document(), new Document("typing", "nobody"));
         chat.typing("a", "b", true);
+        chat.typing("a", "b", false);
         assertThrows(ApiException.class, () -> chat.react("a", "b", "m", "other"));
         assertThrows(ApiException.class, () -> chat.react("a", "c", "m", "🔥"));
         assertThrows(ApiException.class, () -> chat.typing("a", "c", true));

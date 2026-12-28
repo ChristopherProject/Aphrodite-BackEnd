@@ -1,6 +1,7 @@
 package it.adrian.code.config;
 
 import org.springframework.context.annotation.Bean;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.context.annotation.Configuration;
 import software.amazon.awssdk.auth.credentials.AwsBasicCredentials;
 import software.amazon.awssdk.auth.credentials.StaticCredentialsProvider;
@@ -16,6 +17,7 @@ import java.time.Duration;
 public class R2Config {
 
     @Bean
+    @ConditionalOnProperty(name = "aphrodite.storage", havingValue = "r2", matchIfMissing = true)
     public S3Client r2Client(AphroditeProperties props) {
         AphroditeProperties.R2 r2 = props.getR2();
         AphroditeProperties.R2Timeouts t = props.getR2Timeouts();

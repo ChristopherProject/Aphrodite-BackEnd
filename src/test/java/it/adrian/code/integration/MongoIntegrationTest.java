@@ -273,12 +273,12 @@ class MongoIntegrationTest {
         assertEquals(3, ((Map<?, ?>) items.get(0)).get("comment_count"));
         assertEquals(0, ((Map<?, ?>) items.get(1)).get("comment_count"));
 
-        var latest = feed.comments("3", null, 2);
+        var latest = feed.comments("a", "3", null, 2);
         assertEquals(List.of("third", "second"), latest.items().stream().map(i -> i.get("content")).toList());
         assertEquals("Bob", latest.items().get(0).get("author_username"));
         assertEquals(1, latest.nextBefore());
         feed.comment("3", "b", "fourth").orElseThrow();
-        var older = feed.comments("3", latest.nextBefore(), 2);
+        var older = feed.comments("a", "3", latest.nextBefore(), 2);
         assertEquals(4, older.total());
         assertEquals(List.of("first"), older.items().stream().map(i -> i.get("content")).toList());
         assertEquals("/a.png", older.items().get(0).get("author_profile_pic"));

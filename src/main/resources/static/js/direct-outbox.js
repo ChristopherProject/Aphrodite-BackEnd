@@ -2,6 +2,14 @@
 // A retry, an overlapping tab, or a lost HTTP response always uses the same ID.
 window.DirectOutbox = (() => {
     function browserStore(owner) {
+        if (window.DevicePrivacy?.shared) {
+            const queue = new Map();
+            return {
+                list:async () => [...queue.values()],
+                put:async item => queue.set(item.clientId, item),
+                remove:async id => queue.delete(id)
+            };
+        }
         const ready = new Promise((resolve, reject) => {
             const request = indexedDB.open('aphrodite-direct-outbox', 1);
             request.onupgradeneeded = () => {

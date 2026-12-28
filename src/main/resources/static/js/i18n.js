@@ -15,8 +15,8 @@
     };
     window.formatLastSeen = function (status) {
         if (!status) return '';
-        if (status.last_seen === 'private') return window.t('ui.time.private');
         if (status.is_online === true || status.is_online === 'true') return window.t('ui.time.now');
+        if (status.last_seen === 'private') return window.t('ui.time.private');
         if (status.last_seen === 'never' || status.last_seen == null) return window.t('ui.time.never');
         const seen = Number(status.last_seen);
         const diff = Math.floor(Date.now() / 1000 - seen);

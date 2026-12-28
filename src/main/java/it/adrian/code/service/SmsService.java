@@ -48,7 +48,7 @@ public class SmsService {
         }
         String provider = props.getSms().getProvider();
         if ("noop".equalsIgnoreCase(provider) || provider == null) {
-            log.warn("[SMS noop] would send to {}: {}", toPhone, body);
+            log.warn("SMS disabled. No message sent.");
             return;
         }
         if ("twilio".equalsIgnoreCase(provider)) {
@@ -56,7 +56,7 @@ public class SmsService {
                 Message.creator(new PhoneNumber(toPhone),
                         new PhoneNumber(props.getSms().getFromNumber()), body).create();
             } catch (Exception e) {
-                log.error("Twilio SMS send failed", e);
+                log.error("SMS delivery failed");
                 throw ApiException.internal("Cannot send SMS, please try the email channel.");
             }
             return;

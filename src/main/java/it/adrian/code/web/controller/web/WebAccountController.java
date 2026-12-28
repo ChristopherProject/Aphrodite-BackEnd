@@ -36,8 +36,13 @@ public class WebAccountController {
     }
 
     @PostMapping("/sessions/revoke")
-    public Map<String, Boolean> revoke(@AuthUser AuthenticatedUser caller, @RequestParam String id) {
+    public Map<String, Boolean> revoke(@AuthUser AuthenticatedUser caller, @RequestParam String id,
+                                       @RequestParam(required = false) String password) {
         if (id.equals(caller.sessionId())) throw ApiException.badRequest("use logout for this session");
+        if (!sessions.recentlySignedIn(caller.userId(), caller.sessionId())) {
+            if (password == null) throw ApiException.forbidden("password required");
+            security.confirm(caller.userId(), password);
+        }
         if (!sessions.revokeSession(caller.userId(), id)) throw ApiException.notFound("session not found");
         return Map.of("ok", true);
     }

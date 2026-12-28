@@ -22,7 +22,13 @@
     let secretMode = false;
     let secretPrivateKey = null;
 
-    SecretChat.init(window.APHRODITE.meId).then(({ privateKey }) => { secretPrivateKey = privateKey; }).catch(console.error);
+    secretToggle.disabled = true;
+    if (!window.DevicePrivacy?.shared && window.nacl) {
+        SecretChat.init(window.APHRODITE.meId).then(({privateKey}) => {
+            secretPrivateKey = privateKey;
+            secretToggle.disabled = false;
+        }).catch(() => { secretToggle.title = window.SecretUI?.words.unavailable || 'Unavailable'; });
+    } else secretToggle.title = window.SecretUI?.words.unavailable || 'Unavailable';
 
     let secretFileTarget = null;
     const secretFileInput = document.createElement('input');
@@ -68,6 +74,7 @@
         restartRecovery();
         secretRead++;
         activePeerId = null;
+        window.SecretUI?.select(null);
         window.Personal?.select(null);
         panel?.select(null, null);
         secretMode = false;
@@ -90,6 +97,7 @@
     function updateChatHeader() {
         chatHeader.hidden = false;
         secretToggle.ariaPressed = String(secretMode);
+        window.SecretUI?.select(secretMode ? activePeerId : null);
         attach.hidden = !secretMode;
         stickerBtn.hidden = secretMode;
         setPicker(false);
@@ -104,7 +112,7 @@
         refreshActiveStatus();
         openConversation();
         if (secretMode) {
-            await SecretChat.flushOutbox(window.APHRODITE.meId, activePeerId, secretPrivateKey);
+            await SecretChat.flushOutbox(window.APHRODITE.meId, activePeerId, secretPrivateKey).catch(() => {});
         }
     }
 
@@ -198,6 +206,8 @@
         const data = await SecretChat.loadConversation(window.APHRODITE.meId, activePeerId);
         if (read === secretRead) renderSecretMessages(data);
     }
+
+    document.addEventListener('secret-restored', () => { if (secretMode && activePeerId) loadMessages(); });
 
     async function renderSecretMessages(list) {
         const follow = messages.scrollHeight - messages.clientHeight - messages.scrollTop < 48;
@@ -490,7 +500,7 @@
 
     function renderBody(raw) {
         // 1) URL to media uploaded by us → inline player / preview
-        if (typeof raw === 'string' && /^(?:https?:\/\/|\/media\/)\S+\.(?:webm|ogg|mp3|m4a|mp4|jpg|jpeg|png|gif)(?:\?\S*)?$/i.test(raw.trim())) {
+        if (typeof raw === 'string' && /^(?:https?:\/\/|\/media\/|\/web\/assets\/)\S+\.(?:webm|ogg|mp3|m4a|mp4|jpg|jpeg|png|gif)(?:\?\S*)?$/i.test(raw.trim())) {
             const url = safeUrl(raw.trim());
             if (!url) return escapeHtml(raw);
             const lower = url.toLowerCase().split('?')[0];

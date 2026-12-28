@@ -105,6 +105,8 @@
 <script src="/js/refresh.js"></script>
 <script src="/js/viewer.js" data-user-id="<c:out value='${currentUser.userId()}'/>"></script>
 <script src="/js/i18n.js"></script>
+<script src="/js/device.js"></script>
+<script defer src="/js/session-security.js"></script>
 <script src="/js/local-history.js"></script>
 <dialog id="personalDialog" aria-labelledby="personalHeading">
     <header>

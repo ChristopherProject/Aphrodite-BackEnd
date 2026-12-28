@@ -187,6 +187,11 @@ public class DirectStateRepository {
      * One bulk write advances all affected cursors atomically per conversation.
      */
     public Set<String> acknowledge(String user, Map<String, String> batch, boolean read) {
+        return acknowledge(user, batch, read, false);
+    }
+
+    /** Hidden reads update only the private cursor, never a peer-visible watermark. */
+    public Set<String> acknowledge(String user, Map<String, String> batch, boolean read, boolean hidden) {
         Set<String> peers = contacts(user, batch.keySet());
         if (peers.isEmpty()) return Set.of();
         Set<String> allowed = users.find(visible(user, peers)).projection(Projections.include("_id"))
@@ -205,7 +210,10 @@ public class DirectStateRepository {
             if (!row.getString("_id").equals(batch.get(peer)) || row.getString("timestamp") == null) continue;
             Document position = cursor(row);
             Bson update = Updates.max("delivered", position);
-            if (read) update = Updates.combine(update, Updates.max("read", position));
+            if (read) {
+                update = Updates.combine(update, Updates.max("read", position), Updates.set("splitRead", true));
+                if (!hidden) update = Updates.combine(update, Updates.max("sharedRead", position));
+            }
             writes.add(new UpdateOneModel<Document>(eq("_id", key(user, peer)), update, new UpdateOptions().upsert(true)));
             affected.add(peer);
         }
@@ -231,11 +239,14 @@ public class DirectStateRepository {
         List<Bson> pipeline = List.of(
                 match(visible(user, peers)),
                 project(new Document("_id", 1).append("localKey", key(owner, "$_id"))
-                        .append("remoteKey", key("$_id", owner))),
+                        .append("remoteKey", key("$_id", owner))
+                        .append("mutual", new Document("$in", List.of(owner, new Document("$ifNull", List.of("$friends", List.of())))))
+                        .append("privacy.read_receipts", 1).append("privacy.allow_read_receipts", 1)
+                        .append("privacy.deny_read_receipts", 1)),
                 lookup(COLLECTION, "localKey", "_id", "localState"),
                 lookup(COLLECTION, "remoteKey", "_id", "remoteState"),
                 project(new Document("_id", 1).append("mine", new Document("$first", "$localState"))
-                        .append("theirs", new Document("$first", "$remoteState"))),
+                        .append("theirs", new Document("$first", "$remoteState")).append("mutual", 1).append("privacy", 1)),
                 messagesFor(user, ambiguous, true, false),
                 messagesFor(user, ambiguous, false, false),
                 messagesFor(user, ambiguous, true, true));
@@ -243,6 +254,9 @@ public class DirectStateRepository {
         for (Document row : users.aggregate(pipeline)) {
             Document mine = row.get("mine", new Document());
             Document theirs = row.get("theirs", new Document());
+            boolean showRead = it.adrian.code.util.PrivacyRules.allows(row.get("privacy", new Document()),
+                    "read_receipts", user, row.getBoolean("mutual", false));
+            Object receipt = theirs.get(theirs.getBoolean("splitRead", false) ? "sharedRead" : "read");
             Document received = first(row, "received");
             Document sent = first(row, "sent");
             Document unread = first(row, "unread");
@@ -251,7 +265,7 @@ public class DirectStateRepository {
                     .append("archived", mine.getBoolean("archived", false))
                     .append("muted", mine.getBoolean("muted", false))
                     .append("delivered", theirs.get("delivered"))
-                    .append("read", theirs.get("read"))
+                    .append("read", showRead ? receipt : null)
                     .append("myDelivered", mine.get("delivered"))
                     .append("myRead", mine.get("read"))
                     .append("incoming", cursor(received))

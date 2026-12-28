@@ -16,6 +16,8 @@ public class AphroditeProperties {
     private long storyTtlSeconds;
     private Jwt jwt = new Jwt();
     private Mongo mongo = new Mongo();
+    public enum Storage { R2, GRIDFS }
+    private Storage storage = Storage.R2;
     private R2 r2 = new R2();
     private Signaling signaling = new Signaling();
     private MongoTimeouts mongoTimeouts = new MongoTimeouts();

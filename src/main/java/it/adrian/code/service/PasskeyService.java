@@ -105,10 +105,35 @@ public class PasskeyService {
         }
     }
 
+    public Options unlockOptions(String origin, AuthenticatedUser caller) {
+        check(origin);
+        if (!rate.tryAcquire("unlock:" + caller.userId(), 15, 60000L)) throw ApiException.tooMany("try later");
+        var request = rp.startAssertion(StartAssertionOptions.builder().username(caller.username())
+                .userVerification(UserVerificationRequirement.REQUIRED).timeout(90000L).build());
+        try {
+            String id = keys.begin("unlock", caller.userId(), caller.sessionId(), null, request.toJson());
+            return new Options(id, request.toCredentialsGetJson());
+        } catch (IOException e) {
+            throw ApiException.internal("verification unavailable");
+        }
+    }
+
+    public void unlock(String origin, AuthenticatedUser caller, String challenge, String credential) {
+        check(origin);
+        var row = keys.consume(challenge, "unlock", caller.userId(), caller.sessionId())
+                .orElseThrow(() -> ApiException.badRequest("challenge expired"));
+        if (!caller.userId().equals(verifyAssertion(row, credential).getString("_id")))
+            throw ApiException.forbidden("wrong account");
+    }
+
     public Map<String, Object> finish(String requestOrigin, String challenge, String credential) {
         check(requestOrigin);
         var row = keys.consume(challenge, "login", null, null)
                 .orElseThrow(() -> ApiException.unauthorized("challenge expired"));
+        return auth.afterPrimaryProof(verifyAssertion(row, credential));
+    }
+
+    private org.bson.Document verifyAssertion(org.bson.Document row, String credential) {
         if (credential.length() > 65536) throw ApiException.badRequest("invalid credential");
         try {
             var request = AssertionRequest.fromJson(row.getString("options"));
@@ -116,7 +141,7 @@ public class PasskeyService {
             var result = rp.finishAssertion(FinishAssertionOptions.builder().request(request).response(response).build());
             if (!result.isSuccess() || !result.isUserVerified()) throw ApiException.unauthorized("verification failed");
             var user = keys.recordUse(result).orElseThrow(() -> ApiException.unauthorized("credential unavailable"));
-            return auth.afterPrimaryProof(user);
+            return user;
         } catch (IOException | AssertionFailedException | IllegalArgumentException e) {
             throw ApiException.unauthorized("verification failed");
         }

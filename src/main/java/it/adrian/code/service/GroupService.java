@@ -160,7 +160,8 @@ public class GroupService {
     public void addMember(String callerId, String groupId, String userId) {
         Document doc = requireRight(callerId, groupId, "invite", null);
         String owner = doc.getString("owner_id");
-        if (users.messageRelationship(callerId, userId).filter(pair -> !pair.blocked()).isEmpty()
+        if (users.messageRelationship(callerId, userId).filter(pair -> !pair.blocked()
+                && it.adrian.code.util.PrivacyRules.allows(users.getPrivacy(userId), "invites", callerId, pair.mutual())).isEmpty()
                 || !callerId.equals(owner) && users.messageRelationship(owner, userId).filter(pair -> !pair.blocked()).isEmpty()) {
             throw ApiException.badRequest("user unavailable");
         }

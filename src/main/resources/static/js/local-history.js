@@ -24,6 +24,8 @@
     function purge() {
         for (const key of ['history','drafts','owner','enabled']) write(key, null);
     }
+    if (localStorage.getItem('aphrodite.shared') === '1') { purge(); return; }
+    if (root && localStorage.getItem('aphrodite.guard.' + read('owner'))) return;
     if (root) {
         const list = document.createElement('section');
         const entries = history();
@@ -51,7 +53,7 @@
     if (!me) return;
     if (read('owner') !== me) { purge(); write('owner', me); }
     history();
-    const owner = () => read('owner') === me;
+    const owner = () => !window.DevicePrivacy?.shared && read('owner') === me;
     const enabled = () => owner() && !!read('enabled');
     const bindings = new WeakMap();
     function clear(key, expected) {

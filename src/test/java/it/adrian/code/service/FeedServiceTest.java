@@ -32,7 +32,7 @@ class FeedServiceTest {
         assertEquals(1, ((List<?>) page.get("items")).size());
         assertEquals(42L, page.get("nextCursor"));
         assertEquals("2000002", page.get("nextCursorId"));
-        verify(users).authorProfiles(Set.of("a"));
+        verify(users).authorProfiles("viewer", Set.of("a"));
         verifyNoMoreInteractions(users);
 
         var last = feed.page("viewer", null, (Long) page.get("nextCursor"), (String) page.get("nextCursorId"), 1);
@@ -49,7 +49,7 @@ class FeedServiceTest {
         Document third = new Document("_id", "1").append("author_id", "deleted");
         when(posts.page(null, null, null, 21)).thenReturn(List.of(first, second, third));
         Set<String> ids = Set.of("a", "deleted");
-        when(users.authorProfiles(ids)).thenReturn(Map.of("a", new UserService.AuthorProfile("Alice", "/alice.png")));
+        when(users.authorProfiles("viewer", ids)).thenReturn(Map.of("a", new UserService.AuthorProfile("Alice", "/alice.png")));
 
         var items = (List<?>) feed.page("viewer", null, null, null, null).get("items");
         assertEquals(3, items.size());
@@ -58,7 +58,7 @@ class FeedServiceTest {
         assertEquals("/alice.png", ((Map<?, ?>) items.get(1)).get("author_profile_pic"));
         assertEquals("deleted", ((Map<?, ?>) items.get(2)).get("author_id"));
         assertFalse(((Map<?, ?>) items.get(2)).containsKey("author_username"));
-        verify(users).authorProfiles(ids);
+        verify(users).authorProfiles("viewer", ids);
         verifyNoMoreInteractions(users);
     }
 
@@ -69,32 +69,32 @@ class FeedServiceTest {
         Document c1 = new Document("comment_id", "1").append("author_id", "b");
         when(posts.comments("p", null, 2)).thenReturn(Optional.of(new PostRepository.CommentSlice(List.of(c3, c2), 3)));
         when(posts.comments("p", 1, 2)).thenReturn(Optional.of(new PostRepository.CommentSlice(List.of(c1), 4)));
-        when(users.authorProfiles(Set.of("a"))).thenReturn(Map.of("a", new UserService.AuthorProfile("Alice", null)));
+        when(users.authorProfiles("viewer", Set.of("a"))).thenReturn(Map.of("a", new UserService.AuthorProfile("Alice", null)));
 
-        var first = feed.comments("p", null, 2);
+        var first = feed.comments("viewer", "p", null, 2);
         assertEquals(1, first.nextBefore());
         assertEquals(3, first.total());
         assertEquals("Alice", first.items().get(0).get("author_username"));
         assertEquals("Latest", first.items().get(0).get("content"));
         assertEquals("2", first.items().get(1).get("comment_id"));
-        var last = feed.comments("p", first.nextBefore(), 2);
+        var last = feed.comments("viewer", "p", first.nextBefore(), 2);
         assertEquals(4, last.total());
         assertEquals("1", last.items().get(0).get("comment_id"));
         assertNull(last.nextBefore());
-        verify(users).authorProfiles(Set.of("a"));
-        verify(users).authorProfiles(Set.of("b"));
+        verify(users).authorProfiles("viewer", Set.of("a"));
+        verify(users).authorProfiles("viewer", Set.of("b"));
         verifyNoMoreInteractions(users);
     }
 
     @Test
     void boundsPageSizeAndDistinguishesEmptyCommentsFromMissingPost() {
-        assertEquals(HttpStatus.BAD_REQUEST, assertThrows(ApiException.class, () -> feed.comments("p", 0, 3)).getStatus());
+        assertEquals(HttpStatus.BAD_REQUEST, assertThrows(ApiException.class, () -> feed.comments("viewer", "p", 0, 3)).getStatus());
         verifyNoInteractions(posts);
         when(posts.comments("p", null, 50)).thenReturn(Optional.of(new PostRepository.CommentSlice(List.of(), 0)));
-        var empty = feed.comments("p", null, 500);
+        var empty = feed.comments("viewer", "p", null, 500);
         assertTrue(empty.items().isEmpty());
         assertNull(empty.nextBefore());
-        assertEquals(HttpStatus.NOT_FOUND, assertThrows(ApiException.class, () -> feed.comments("gone", null, null)).getStatus());
+        assertEquals(HttpStatus.NOT_FOUND, assertThrows(ApiException.class, () -> feed.comments("viewer", "gone", null, null)).getStatus());
         verify(posts).comments("gone", null, 20);
         verifyNoInteractions(users);
     }

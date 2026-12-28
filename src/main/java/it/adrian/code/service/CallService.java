@@ -58,6 +58,16 @@ public class CallService {
         return created;
     }
 
+    /** Disclose the effective policy only after the caller has a live call with this participant. */
+    public boolean relayOnly(String id, String participant) {
+        var call = calls.findById(id).orElseThrow(() -> ApiException.notFound("unknown call"));
+        if (!participant.equals(call.getString("from")) && !participant.equals(call.getString("to"))) {
+            throw ApiException.notFound("unknown call");
+        }
+        return users.getPrivacy(call.getString("from")).getBoolean("relay_only", false)
+                || users.getPrivacy(call.getString("to")).getBoolean("relay_only", false);
+    }
+
     public int ringSeconds() {
         return calls.ringSeconds();
     }
@@ -113,7 +123,7 @@ public class CallService {
         var peers = new HashSet<String>();
         rows.forEach(row -> peers.add(peerId(row, userId)));
         var profiles = new HashMap<String, Document>();
-        users.findAuthorProfiles(peers).forEach(profile -> profiles.put(profile.getString("_id"), profile));
+        users.profilesVisibleTo(userId, peers, false).forEach(profile -> profiles.put(profile.getString("_id"), profile));
         return new HistoryPage(rows.stream().limit(limit).map(row -> {
             String peer = peerId(row, userId);
             Document profile = profiles.getOrDefault(peer, new Document());
@@ -150,7 +160,7 @@ public class CallService {
         info.put("status", call.getString("status"));
         info.put("created_at", call.getString("created_at"));
         info.put("updated_at", call.getString("updated_at"));
-        users.findAuthorProfiles(Set.of(peerId(call, userId))).stream().findFirst().ifPresent(profile -> {
+        users.profilesVisibleTo(userId, Set.of(peerId(call, userId)), false).stream().findFirst().ifPresent(profile -> {
             info.put("username", profile.getString("username"));
             info.put("avatar", profile.getString("profile_pic"));
         });

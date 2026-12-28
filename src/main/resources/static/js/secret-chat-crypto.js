@@ -1,4 +1,4 @@
-// secret-chat-crypto.js — E2E encryption (ECDH P-256 + AES-GCM). Private keys stay in IndexedDB.
+// Authenticated secret messages use TweetNaCl box. Attachments and personal snapshots use Web Crypto.
 (function (global) {
     'use strict';
 
@@ -14,71 +14,36 @@
         });
     }
 
-    async function loadPrivateKeyJwk() {
+    // The transaction prevents two tabs from publishing different identities on first use.
+    async function identity(owner) {
         const db = await openKeyDb();
-        return new Promise((resolve, reject) => {
-            const tx = db.transaction(IDB_STORE, 'readonly');
-            const req = tx.objectStore(IDB_STORE).get('private');
-            req.onsuccess = () => resolve(req.result || null);
-            req.onerror = () => reject(req.error);
-        });
+        try {
+            return await new Promise((resolve, reject) => {
+                const tx = db.transaction(IDB_STORE, 'readwrite');
+                const store = tx.objectStore(IDB_STORE);
+                const id = 'box.' + owner;
+                let pair;
+                const request = store.get(id);
+                request.onsuccess = () => {
+                    pair = request.result ? nacl.box.keyPair.fromSecretKey(request.result) : nacl.box.keyPair();
+                    if (!request.result) store.add(pair.secretKey, id);
+                };
+                tx.oncomplete = () => resolve(pair);
+                tx.onabort = () => reject(tx.error);
+            });
+        } finally { db.close(); }
     }
 
-    async function savePrivateKeyJwk(jwk) {
-        const db = await openKeyDb();
-        return new Promise((resolve, reject) => {
-            const tx = db.transaction(IDB_STORE, 'readwrite');
-            tx.objectStore(IDB_STORE).put(jwk, 'private');
-            tx.oncomplete = () => resolve();
-            tx.onerror = () => reject(tx.error);
-        });
+    function seal(key, peer, data) {
+        const nonce = nacl.randomBytes(nacl.box.nonceLength);
+        return {iv:bytesToBase64(nonce), ciphertext:bytesToBase64(
+            nacl.box(utf8(JSON.stringify(data)), nonce, peer, key))};
     }
 
-    async function ensureIdentityKeyPair() {
-        const existing = await loadPrivateKeyJwk();
-        if (existing) {
-            const privateKey = await crypto.subtle.importKey(
-                'jwk', existing, { name: 'ECDH', namedCurve: 'P-256' }, true, ['deriveKey']
-            );
-            const publicJwk = await publicJwkFromPrivate(existing);
-            const publicKey = await crypto.subtle.importKey(
-                'jwk', publicJwk, { name: 'ECDH', namedCurve: 'P-256' }, true, []
-            );
-            return { privateKey, publicKey };
-        }
-        const pair = await crypto.subtle.generateKey(
-            { name: 'ECDH', namedCurve: 'P-256' }, true, ['deriveKey']
-        );
-        const exported = await crypto.subtle.exportKey('jwk', pair.privateKey);
-        await savePrivateKeyJwk(exported);
-        return pair;
-    }
-
-    async function publicJwkFromPrivate(privateJwk) {
-        const pub = Object.assign({}, privateJwk);
-        delete pub.d;
-        pub.key_ops = [];
-        return pub;
-    }
-
-    async function exportPublicKeySpki(publicKey) {
-        const spki = await crypto.subtle.exportKey('spki', publicKey);
-        return bytesToBase64(new Uint8Array(spki));
-    }
-
-    async function importPeerPublicKeySpki(b64) {
-        const raw = base64ToBytes(b64);
-        return crypto.subtle.importKey('spki', raw, { name: 'ECDH', namedCurve: 'P-256' }, true, []);
-    }
-
-    async function deriveAesKey(privateKey, peerPublicKey) {
-        return crypto.subtle.deriveKey(
-            { name: 'ECDH', public: peerPublicKey },
-            privateKey,
-            { name: 'AES-GCM', length: 256 },
-            false,
-            ['encrypt', 'decrypt']
-        );
+    function open(key, peer, payload) {
+        const decoded = nacl.box.open(base64ToBytes(payload.ciphertext), base64ToBytes(payload.iv), peer, key);
+        if (!decoded) throw new Error('Unverified message');
+        return JSON.parse(new TextDecoder().decode(decoded));
     }
 
     async function generateAesKey() {
@@ -94,18 +59,6 @@
         return crypto.subtle.importKey(
             'raw', base64ToBytes(b64), { name: 'AES-GCM', length: 256 }, true, ['encrypt', 'decrypt']
         );
-    }
-
-    async function encryptMessage(aesKey, plaintext) {
-        return encryptBinary(aesKey, utf8(plaintext)).then(r => ({
-            iv: r.iv,
-            ciphertext: r.ciphertext
-        }));
-    }
-
-    async function decryptMessage(aesKey, ivB64, ciphertextB64) {
-        const plain = await decryptBinary(aesKey, ivB64, ciphertextB64);
-        return new TextDecoder().decode(plain);
     }
 
     async function encryptBinary(aesKey, bytes) {
@@ -159,15 +112,10 @@
     }
 
     global.SecretChatCrypto = {
-        ensureIdentityKeyPair,
-        exportPublicKeySpki,
-        importPeerPublicKeySpki,
-        deriveAesKey,
+        identity, seal, open,
         generateAesKey,
         exportRawKey,
         importRawKey,
-        encryptMessage,
-        decryptMessage,
         encryptBinary,
         decryptBinary,
         encryptJson,

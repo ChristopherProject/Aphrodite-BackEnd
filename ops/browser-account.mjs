@@ -79,18 +79,55 @@ try {
     await a.waitForURL(first + '/chat', { waitUntil: 'domcontentloaded' });
     await a.goto(first + '/settings', { waitUntil: 'domcontentloaded' });
     await toggle(a, true);
+    await form(a, '#renameDevice', { alias:'Home tablet' });
+    await a.locator('#sessionList strong').filter({ hasText:'Home tablet' }).waitFor();
+    await a.locator('#sessionPolicy [name=idle]').selectOption('900');
+    await a.locator('#sessionPolicy [name=lifetime]').selectOption('86400');
+    await form(a, '#sessionPolicy', { password });
+    await a.locator('#sessionPolicy output[data-error=false]').waitFor();
+    const [device] = await (await a.request.get(first + '/web/account/sessions')).json();
+    assert.equal(device.idle, 900);
+    assert.equal(device.lifetime, 86400);
+    await form(a, '#beginCodes', { password });
+    await a.locator('#confirmCodes').waitFor();
+    await form(a, '#confirmCodes', { otp_code:await code() });
+    await a.locator('#showCodes').waitFor();
+    const backup = (await a.locator('#recoveryValues').textContent()).split('\n');
+    assert.equal(new Set(backup).size, 8);
+    await a.locator('#showCodes button').click();
+    assert.equal(await a.locator('#recoveryValues').textContent(), '');
 
     await b.goto(second + '/login', { waitUntil: 'domcontentloaded' });
     await form(b, '#loginForm', { username, password });
     await b.locator('#login2faForm').waitFor();
     await form(b, '#login2faForm', { otp_code: await code() });
     await b.waitForURL(second + '/chat', { waitUntil: 'domcontentloaded' });
+    await a.locator('#signInNotice button').click();
+    await a.locator('#signInNotice').waitFor({ state:'detached' });
+    assert.equal(await a.locator('#signIns li').count(), 2);
     await a.locator('#refreshSessions').click();
     await a.locator('#sessionList [data-current=false] button').click();
     await a.locator('#sessionList [data-current=false]').waitFor({ state: 'detached' });
     assert.equal((await b.request.get(second + '/web/account/sessions')).status(), 401,
         'Revocation must immediately invalidate access on the other replica');
     assert.equal((await (await b.request.post(second + '/web/auth/refresh')).json()).ok, false);
+
+    await b.goto(second + '/login', { waitUntil:'domcontentloaded' });
+    await form(b, '#loginForm', { username, password });
+    await b.locator('#login2faForm [data-use-recovery]').check();
+    await code(); // Consume the test inbox entry, not the normal login code.
+    await form(b, '#login2faForm', { otp_code:backup[0] });
+    await b.waitForURL(second + '/chat', { waitUntil:'domcontentloaded' });
+    assert.equal((await (await b.request.get(second + '/web/account/security/codes')).json()).remaining, 7);
+    await a.locator('#signInNotice button').click();
+    await a.locator('#signInNotice').waitFor({ state:'detached' });
+    await form(a, '#endOthers', { password });
+    await a.locator('#endOthers output[data-error=false]').waitFor();
+    assert.equal((await b.request.get(second + '/web/account/sessions')).status(), 401);
+    await form(a, '#clearSignIns', { password });
+    await a.locator('#clearSignIns output[data-error=false]').waitFor();
+    assert.equal((await (await a.request.get(first + '/web/account/security/history')).json()).length, 0);
+    console.log('SESSION_SECURITY_OK label limits login_notice history recovery_codes end_others');
     await toggle(a, false);
 
     const data = a.locator('.security-card details');

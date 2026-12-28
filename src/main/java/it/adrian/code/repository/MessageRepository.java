@@ -55,6 +55,7 @@ public class MessageRepository {
         try {
             messages.createIndex(Indexes.compoundIndex(Indexes.ascending("from", "to", "group_id"),
                     Indexes.descending("timestamp", "_id")));
+            messages.createIndex(Indexes.ascending("asset_path"), new IndexOptions().sparse(true));
             messages.createIndex(Indexes.ascending("expires_at"), new IndexOptions().expireAfter(0L, TimeUnit.SECONDS));
         } catch (MongoException e) {
             log.warn("Could not ensure the direct chat history index", e);
@@ -102,6 +103,11 @@ public class MessageRepository {
         return insert(fromId, toId, content, timestamp, null, null);
     }
 
+    /** Only the validated upload path creates a new grant. Pasting an existing URL does not. */
+    public String insertAsset(String fromId, String toId, String path, String timestamp) {
+        return insert(fromId, toId, path, timestamp, null, null, null, true);
+    }
+
     public String insertGroupMessage(String fromId, String groupId, String content, String timestamp) {
         return insert(fromId, groupId, content, timestamp, groupId, null);
     }
@@ -116,7 +122,11 @@ public class MessageRepository {
      * @return the generated message id of the forwarded copy.
      */
     public String insertForwarded(String fromId, String toId, String content, String timestamp, Document origin) {
-        return insert(fromId, toId, content, timestamp, null, origin);
+        boolean grant = content != null && content.startsWith("/web/assets/") && origin != null
+                && messages.find(Filters.and(directParent(origin.getString("message_id"), fromId),
+                    Filters.eq("asset_path", content), Filters.eq("group_id", null), live()))
+                    .projection(Projections.include("_id")).first() != null;
+        return insert(fromId, toId, content, timestamp, null, origin, null, grant);
     }
 
     private String insert(String fromId, String toId, String content, String timestamp, String groupId, Document origin) {
@@ -175,6 +185,11 @@ public class MessageRepository {
 
     private String insert(String fromId, String toId, String content, String timestamp,
                           String groupId, Document origin, Document quote) {
+        return insert(fromId, toId, content, timestamp, groupId, origin, quote, false);
+    }
+
+    private String insert(String fromId, String toId, String content, String timestamp,
+                          String groupId, Document origin, Document quote, boolean grantAsset) {
         // Keep BSON strings and the existing cursor ordering, without a finite pool of short IDs
         // or a read-before-insert race between application instances.
         String id = new ObjectId().toHexString();
@@ -186,6 +201,7 @@ public class MessageRepository {
                 .append("group_id", groupId)
                 .append("message", encryptIfPossible(content))
                 .append("timestamp", timestamp);
+        if (grantAsset) doc.append("asset_path", content);
         if (origin != null) doc.append("forwarded_from", origin);
         if (quote != null) doc.append("reply_to", quote);
         messages.insertOne(doc);
@@ -364,6 +380,7 @@ public class MessageRepository {
                 Filters.and(Filters.eq("_id", messageId), live(), Filters.exists("document_size", false)),
                 Updates.combine(
                         Updates.set("message", encryptIfPossible(newContent)),
+                        Updates.unset("asset_path"),
                         Updates.inc("revision", 1L),
                         Updates.set("edited_at", TimeUtil.nowFormatted())
                 )

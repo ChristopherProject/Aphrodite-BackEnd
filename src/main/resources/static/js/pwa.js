@@ -95,6 +95,10 @@
         registration = await navigator.serviceWorker.ready;
         if (!registration.pushManager || !('Notification' in window)) return inform('unsupported');
         subscription = await registration.pushManager.getSubscription();
+        if (window.DevicePrivacy?.shared) {
+            if (subscription) await disconnect();
+            return inform('off');
+        }
         if (subscription && localStorage.getItem(ownerKey) !== owner) await disconnect();
         if (!toggle && !subscription) return;
         const res = await fetch('/web/push/key', {cache: 'no-store'});

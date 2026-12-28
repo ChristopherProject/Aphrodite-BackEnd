@@ -1,6 +1,10 @@
 package it.adrian.code.service;
 
 import it.adrian.code.repository.UserRepository;
+import it.adrian.code.util.PrivacyRules;
+import it.adrian.code.web.exception.ApiException;
+import java.util.HashSet;
+import java.util.List;
 import lombok.RequiredArgsConstructor;
 import org.bson.Document;
 import org.springframework.stereotype.Service;
@@ -10,12 +14,6 @@ import java.util.Map;
 import java.util.Set;
 import java.util.function.BooleanSupplier;
 
-/**
- * Privacy gates: each user can decide who is allowed to see their last-seen,
- * call them, or message them. Values are one of {@code everyone}, {@code
- * friends} (mutual), or {@code nobody}. Default is {@code friends} for
- * everything to err on the safer side.
- */
 @Service
 @RequiredArgsConstructor
 public class PrivacyService {
@@ -24,7 +22,9 @@ public class PrivacyService {
     public static final String FIELD_CALLS = "calls";
     public static final String FIELD_MESSAGES = "messages";
 
-    public static final Set<String> KNOWN_FIELDS = Set.of(FIELD_LAST_SEEN, FIELD_CALLS, FIELD_MESSAGES);
+    public static final String FIELD_AVATAR = "avatar";
+    public static final Set<String> KNOWN_FIELDS = Set.copyOf(PrivacyRules.FIELDS);
+    private static final int MAX_EXCEPTIONS = 100;
 
     public static final String EVERYONE = "everyone";
     public static final String FRIENDS = "friends";
@@ -41,9 +41,10 @@ public class PrivacyService {
      * @return true when the requester is allowed to access the field.
      */
     public boolean canSee(String targetUserId, String requesterUserId, String field) {
+        if (requesterUserId == null || !KNOWN_FIELDS.contains(field)) return false;
         if (targetUserId.equals(requesterUserId)) return true;
-        Document privacy = users.getPrivacy(targetUserId);
-        return allows(privacy.getString(field), () -> social.areFriends(targetUserId, requesterUserId));
+        return users.messageRelationship(requesterUserId, targetUserId).filter(pair -> !pair.blocked())
+                .map(pair -> PrivacyRules.allows(users.getPrivacy(targetUserId), field, requesterUserId, pair.mutual())).orElse(false);
     }
 
     boolean canMessage(String sender, String recipient, boolean forwarding) {
@@ -56,8 +57,8 @@ public class PrivacyService {
     static boolean allows(String policy, BooleanSupplier mutual) {
         return switch (policy == null ? FRIENDS : policy) {
             case EVERYONE -> true;
-            case NOBODY -> false;
-            default -> mutual.getAsBoolean();
+            case FRIENDS -> mutual.getAsBoolean();
+            default -> false;
         };
     }
 
@@ -69,24 +70,76 @@ public class PrivacyService {
     public Map<String, String> currentPolicy(String userId) {
         Document p = users.getPrivacy(userId);
         Map<String, String> out = new LinkedHashMap<>();
-        for (String f : KNOWN_FIELDS) out.put(f, p.getString(f) != null ? p.getString(f) : FRIENDS);
+        for (String field : PrivacyRules.FIELDS) out.put(field, PrivacyRules.policy(p, field));
         return out;
     }
 
-    /***
-     *
-     * @param userId account being updated
-     * @param policy map of field -> value (EVERYONE / FRIENDS / NOBODY).
-     *               Unknown fields are dropped.
-     */
-    public void update(String userId, Map<String, String> policy) {
-        Document doc = new Document();
-        for (Map.Entry<String, String> e : policy.entrySet()) {
-            if (!KNOWN_FIELDS.contains(e.getKey())) continue;
-            String value = e.getValue();
-            if (!EVERYONE.equals(value) && !FRIENDS.equals(value) && !NOBODY.equals(value)) continue;
-            doc.put(e.getKey(), value);
+    /** Legacy clients update only the fields they submitted. */
+    public void update(String owner, Map<String, String> policy) {
+        Document patch = new Document();
+        for (String field : PrivacyRules.FIELDS) {
+            if (policy.containsKey(field)) patch.put(field, checkedAudience(policy.get(field)));
         }
-        users.setPrivacy(userId, doc);
+        users.patchPrivacy(owner, patch);
+    }
+
+    public record Exceptions(List<String> allow, List<String> deny) {}
+    public record Preferences(Map<String, String> audience, Map<String, Exceptions> exceptions, boolean relayOnly) {}
+    public record Contact(String id, String username) {}
+    public record Options(Preferences preferences, List<Contact> contacts, boolean turnAvailable, boolean relayRequired) {}
+
+    public Options options(String owner, boolean available, boolean required) {
+        Document privacy = users.getPrivacy(owner);
+        var audience = new LinkedHashMap<String, String>();
+        var exceptions = new LinkedHashMap<String, Exceptions>();
+        for (String field : PrivacyRules.FIELDS) {
+            audience.put(field, PrivacyRules.policy(privacy, field));
+            exceptions.put(field, new Exceptions(privacy.getList("allow_" + field, String.class, List.of()),
+                    privacy.getList("deny_" + field, String.class, List.of())));
+        }
+        var contacts = users.mutualContacts(owner).stream()
+                .map(doc -> new Contact(doc.getString("_id"), doc.getString("username"))).toList();
+        return new Options(new Preferences(audience, exceptions, privacy.getBoolean("relay_only", false)),
+                contacts, available, required);
+    }
+
+    public void replace(String owner, Preferences settings, boolean available) {
+        if (settings == null || settings.audience() == null || settings.exceptions() == null
+                || !KNOWN_FIELDS.equals(settings.audience().keySet()) || !KNOWN_FIELDS.equals(settings.exceptions().keySet())) {
+            throw ApiException.badRequest("expected a complete set of privacy choices");
+        }
+        Document old = users.getPrivacy(owner);
+        if (settings.relayOnly() && !available && !old.getBoolean("relay_only", false)) {
+            throw ApiException.badRequest("TURN unavailable");
+        }
+        var contacts = new HashSet<String>();
+        users.mutualContacts(owner).forEach(doc -> contacts.add(doc.getString("_id")));
+        Document patch = new Document("relay_only", settings.relayOnly());
+        for (String field : PrivacyRules.FIELDS) {
+            patch.put(field, checkedAudience(settings.audience().get(field)));
+            Exceptions choices = settings.exceptions().get(field);
+            if (choices == null || choices.allow() == null || choices.deny() == null
+                    || choices.allow().size() + choices.deny().size() > MAX_EXCEPTIONS) {
+                throw ApiException.badRequest("invalid privacy exceptions");
+            }
+            Set<String> seen = new HashSet<>();
+            for (String prefix : List.of("allow_", "deny_")) {
+                String key = prefix + field;
+                List<String> previous = old.getList(key, String.class, List.of());
+                List<String> ids = prefix.equals("allow_") ? choices.allow() : choices.deny();
+                for (String id : ids) {
+                    if (id == null || !seen.add(id) || !(contacts.contains(id) || previous.contains(id))) {
+                        throw ApiException.badRequest("invalid contact exception");
+                    }
+                }
+                patch.put(key, List.copyOf(ids));
+            }
+        }
+        users.patchPrivacy(owner, patch);
+    }
+
+    private static String checkedAudience(String value) {
+        if (value == null || !PrivacyRules.AUDIENCES.contains(value)) throw ApiException.badRequest("invalid audience");
+        return value;
     }
 }

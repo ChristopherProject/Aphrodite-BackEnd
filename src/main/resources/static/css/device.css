@@ -1,0 +1,39 @@
+.device-dialog {
+    background: var(--surface, #fff);
+    color: var(--text, #222);
+    border: 1px solid var(--border);
+    border-radius: 20px;
+    box-shadow: 0 16px 70px #10093333;
+    width: min(390px, 94vw);
+    max-height: 88dvh;
+    padding: 22px;
+    overflow: auto;
+    overscroll-behavior: contain;
+    line-height: 1.5;
+}
+.device-dialog :where(h3,p,code,small,button,label,input,output) { display:block; margin-block: 10px; }
+.device-dialog :where(input:not([type=checkbox]),button) {
+    padding: 10px 12px;
+    width: 100%;
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    min-height: 42px;
+    color: inherit;
+    background: transparent;
+}
+.device-dialog input[type=checkbox] { display:inline; margin-inline-start: 10px; }
+.device-dialog button { color:var(--accent); font-weight:600; cursor:pointer; }
+.device-dialog button:disabled { opacity:.5; cursor:default; }
+.device-dialog button.close-device { width:auto; float:right; margin:0; border:0; }
+.device-dialog output { color:var(--accent); font-weight:600; }
+.device-dialog img { width:175px; margin:auto; display:block; }
+.device-dialog code { font:600 14px/1.6 monospace; overflow-wrap:anywhere; user-select:all; text-align:center; }
+.device-dialog [hidden], .safety-bar[hidden] {display:none!important}
+.device-dialog::backdrop {background:#100d2966;backdrop-filter:blur(7px)}
+#screenGuard::backdrop {background:var(--bg, #17162c)}
+html.screen-locked body > :not(#screenGuard) {visibility:hidden!important}
+html.screen-locked body {overflow:hidden}
+.safety-bar {width:100%; min-height:36px; padding:6px; background:var(--surface,#fff); color:var(--accent); font-size:13px; font-weight:600}
+.safety-bar:is([data-status=changed],[data-status=inactive]) {color:var(--danger); background:var(--surface,#fff)}
+.device-form .check-device {display:flex;flex-direction:row;align-items:center;gap:12px}
+.device-form .check-device input {width:18px;height:18px;flex-shrink:0}

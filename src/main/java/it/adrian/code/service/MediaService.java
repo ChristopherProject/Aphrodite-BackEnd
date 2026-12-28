@@ -98,7 +98,9 @@ public class MediaService {
         MediaMagicValidator.assertMatches(bytes, mime);
         String folder = mime.startsWith("image/") ? "photo" : mime.startsWith("video/") ? "video" : "audio";
         String url = storage.upload(bytes, from, extension, mime, folder);
-        String id = messages.insertMessage(from, to, url, TimeUtil.nowFormatted());
+        String id = storage.isLocal()
+                ? messages.insertAsset(from, to, url, TimeUtil.nowFormatted())
+                : messages.insertMessage(from, to, url, TimeUtil.nowFormatted());
         notifier.notifyNewMessage(to, from, id, null);
         return new Attachment(url, id);
     }
@@ -173,7 +175,10 @@ public class MediaService {
 
     private byte[] readBytes(InputStream input) {
         try {
-            return input.readAllBytes();
+            int limit = 50 * 1024 * 1024;
+            byte[] data = input.readNBytes(limit + 1);
+            if (data.length > limit) throw ApiException.badRequest("attachment too large");
+            return data;
         } catch (IOException e) {
             throw ApiException.badRequest("failed to read upload body");
         }

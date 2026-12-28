@@ -36,8 +36,7 @@ public class MessageCryptoService {
         try {
             return MARKER + crypto.sign(plain);
         } catch (Exception e) {
-            log.warn("encrypt failed, storing plaintext", e);
-            return plain;
+            throw it.adrian.code.web.exception.ApiException.internal("message encryption unavailable");
         }
     }
 
@@ -52,8 +51,8 @@ public class MessageCryptoService {
         try {
             return crypto.read(stored.substring(MARKER.length()));
         } catch (Exception e) {
-            log.warn("decrypt failed, returning marker payload as-is", e);
-            return stored;
+            log.warn("Stored message could not be decoded");
+            return "[unavailable]";
         }
     }
 }

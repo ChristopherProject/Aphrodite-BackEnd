@@ -26,6 +26,7 @@ mongo_step() {
 check_names() {
     [[ $DATABASE =~ ^[a-zA-Z0-9_][a-zA-Z0-9_-]{0,62}$ ]] || fail 'invalid database'
     [[ $DATABASE != admin && $DATABASE != local && $DATABASE != config ]] || fail 'reserved database'
+    [[ $MEDIA_BUCKET = @gridfs ]] && return 0
     [[ $MEDIA_BUCKET =~ ^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$ ]] || fail 'invalid media bucket'
 }
 media_copy() {
@@ -57,7 +58,7 @@ case ${1:-} in
         mongo_step inventory
         mongodump --config="$MONGO_CONFIG" --db="$DATABASE" --archive="$BUNDLE/mongo.archive" --quiet
         [[ -s $BUNDLE/mongo.archive ]] || fail 'empty MongoDB archive'
-        media_copy "media:$MEDIA_BUCKET" "$BUNDLE/media"
+        if [[ $MEDIA_BUCKET != @gridfs ]]; then media_copy "media:$MEDIA_BUCKET" "$BUNDLE/media"; fi
         mongo_step confirm
         (
             cd "$BUNDLE"
@@ -69,10 +70,10 @@ case ${1:-} in
         printf 'BACKUP_OK database media keyring\n'
         ;;
     restore)
-        : "${RESTORE_DATABASE:?new database}" "${RESTORE_BUCKET:?fresh empty bucket}"
+        : "${RESTORE_DATABASE:?new database}" "${RESTORE_BUCKET:?fresh empty bucket or @gridfs}"
         : "${RESTORE_KEYS:?new absolute directory}" "${RESTORE_MONGO_CONFIG:?target database config}"
         [[ $RESTORE_DATABASE =~ ^aphrodite_restore_[a-z0-9_]{1,40}$ ]] || fail 'use a dedicated restore database'
-        [[ $RESTORE_BUCKET =~ ^aphrodite-restore-[a-z0-9-]{1,42}$ ]] || fail 'use a dedicated restore bucket'
+        [[ $RESTORE_BUCKET = @gridfs || $RESTORE_BUCKET =~ ^aphrodite-restore-[a-z0-9-]{1,42}$ ]] || fail 'use a dedicated restore bucket'
         [[ $RESTORE_KEYS = /* && ! -e $RESTORE_KEYS && ! -L $RESTORE_KEYS ]] || fail 'key destination exists or is relative'
         [[ ${2:-} = latest || ${2:-} =~ ^[a-f0-9]{8,64}$ ]] || fail 'specify a snapshot ID or latest'
         filter=()
@@ -84,16 +85,21 @@ case ${1:-} in
         MEDIA_BUCKET=$(< "$BUNDLE/bucket")
         check_names
         verify_keys "$BUNDLE/keys"
-        [[ $DATABASE != "$RESTORE_DATABASE" && $MEDIA_BUCKET != "$RESTORE_BUCKET" ]] || fail 'source is never a restore target'
+        [[ $DATABASE != "$RESTORE_DATABASE" ]] || fail 'source is never a restore target'
         export MONGO_CONFIG=$RESTORE_MONGO_CONFIG RESTORE_DATABASE
-        rclone lsf "target:$RESTORE_BUCKET" --recursive --s3-no-check-bucket > "$work/list"
-        [[ ! -s $work/list ]] || fail 'restore bucket already contains objects'
+        if [[ $MEDIA_BUCKET = @gridfs ]]; then
+            [[ $RESTORE_BUCKET = @gridfs ]] || fail 'GridFS backup requires a GridFS restore'
+        else
+            [[ $RESTORE_BUCKET != @gridfs && $MEDIA_BUCKET != "$RESTORE_BUCKET" ]] || fail 'fresh object bucket required'
+            rclone lsf "target:$RESTORE_BUCKET" --recursive --s3-no-check-bucket > "$work/list"
+            [[ ! -s $work/list ]] || fail 'restore bucket already contains objects'
+        fi
         mongo_step reserve
         mkdir -m 700 -- "$RESTORE_KEYS"
         mongorestore --config="$MONGO_CONFIG" --archive="$BUNDLE/mongo.archive" --stopOnError --quiet \
             --nsInclude="$DATABASE.*" --nsFrom="$DATABASE.*" --nsTo="$RESTORE_DATABASE.*"
         mongo_step verify
-        media_copy "$BUNDLE/media" "target:$RESTORE_BUCKET"
+        if [[ $MEDIA_BUCKET != @gridfs ]]; then media_copy "$BUNDLE/media" "target:$RESTORE_BUCKET"; fi
         for file in "$BUNDLE"/keys/*; do
             install -m 600 "$file" "$RESTORE_KEYS/"
             cmp --silent "$file" "$RESTORE_KEYS/${file##*/}"

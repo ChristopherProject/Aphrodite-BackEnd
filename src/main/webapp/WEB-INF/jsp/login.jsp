@@ -19,6 +19,7 @@
         <p class="muted factor-hint"><spring:message code="ui.twofactor.code_sent"/></p>
         <input type="hidden" name="challenge_id">
         <%@ include file="layout/account-code.jspf" %>
+        <%@ include file="layout/use-recovery.jspf" %>
         <button type="submit" class="primary"><spring:message code="ui.login.submit"/></button>
         <button type="button" class="link" data-back><spring:message code="ui.account.back"/></button>
     </form>

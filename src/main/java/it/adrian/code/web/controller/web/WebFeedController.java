@@ -65,7 +65,7 @@ public class WebFeedController {
     public FeedService.CommentsPage comments(@AuthUser AuthenticatedUser caller,
             @PathVariable String postId, @RequestParam(required = false) Integer before,
             @RequestParam(required = false) Integer limit) {
-        return feed.comments(postId, before, limit);
+        return feed.comments(caller.userId(), postId, before, limit);
     }
 
     /***

@@ -32,6 +32,7 @@ public class WebInboxController {
     private final DirectStateRepository states;
     private final RealtimeNotifier notifier;
     private final ObjectMapper mapper;
+    private final it.adrian.code.service.PrivacyService privacy;
 
     @GetMapping("/folders")
     public DirectStateRepository.FolderList folders(@AuthUser AuthenticatedUser caller) {
@@ -93,8 +94,14 @@ public class WebInboxController {
 
     private Map<String, Boolean> acknowledge(String user, Map<String, String> pairs, boolean read) {
         // A stale event, duplicate receipt or message deleted in flight is an idempotent no-op.
-        var changed = states.acknowledge(user, pairs, read);
-        if (!changed.isEmpty()) notifier.notifyReceipts(user, changed);
+        // A read receipt is always for one peer. Delivery-only acknowledgements may be batched.
+        String peer = read ? pairs.keySet().iterator().next() : null;
+        if (read && !privacy.canSee(user, peer, "read_receipts")) {
+            if (!states.acknowledge(user, pairs, true, true).isEmpty()) notifier.notifyChatState(user, peer, false);
+        } else {
+            var changed = states.acknowledge(user, pairs, read);
+            if (!changed.isEmpty()) notifier.notifyReceipts(user, changed);
+        }
         return Map.of("ok", true);
     }
 

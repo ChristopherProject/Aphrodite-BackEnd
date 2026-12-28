@@ -52,6 +52,7 @@ public class WebCallController {
                     r.put("ok", true);
                     r.put("call_id", id);
                     r.put("ring_seconds", calls.ringSeconds());
+                    r.put("relayOnly", calls.relayOnly(id, caller.userId()));
                     push.call(calleeId, caller.userId(), id);
                 },
                 () -> {
@@ -75,7 +76,9 @@ public class WebCallController {
                                       @PathVariable String callId,
                                       @RequestParam("accept") boolean accept) {
         Map<String, Object> r = new LinkedHashMap<>();
-        r.put("ok", calls.answer(callId, caller.userId(), accept));
+        boolean ok = calls.answer(callId, caller.userId(), accept);
+        r.put("ok", ok);
+        if (ok && accept) r.put("relayOnly", calls.relayOnly(callId, caller.userId()));
         return r;
     }
 

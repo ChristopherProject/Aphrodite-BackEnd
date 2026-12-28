@@ -16,7 +16,8 @@ import static org.mockito.Mockito.*;
 class WebInboxControllerTest {
     private final DirectStateRepository states = mock(DirectStateRepository.class);
     private final RealtimeNotifier notifier = mock(RealtimeNotifier.class);
-    private final WebInboxController controller = new WebInboxController(states, notifier, new ObjectMapper());
+    private final it.adrian.code.service.PrivacyService privacy = mock(it.adrian.code.service.PrivacyService.class);
+    private final WebInboxController controller = new WebInboxController(states, notifier, new ObjectMapper(), privacy);
     private final AuthenticatedUser caller = new AuthenticatedUser("a", "Alice", "user");
 
     @Test
@@ -29,6 +30,14 @@ class WebInboxControllerTest {
         verify(states, times(2)).acknowledge("a", pairs, false);
         verify(notifier).notifyReceipts("a", Set.of("b", "c"));
         verifyNoMoreInteractions(states, notifier);
+    }
+
+    @Test
+    void hiddenReadNotifiesOnlyOwnSessions() {
+        when(states.acknowledge("a", Map.of("b", "m"), true, true)).thenReturn(Set.of("b"));
+        controller.receipt(caller, "b", "m", true);
+        verify(notifier).notifyChatState("a", "b", false);
+        verifyNoMoreInteractions(notifier);
     }
 
     @Test

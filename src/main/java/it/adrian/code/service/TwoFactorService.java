@@ -12,6 +12,7 @@ import org.springframework.stereotype.Service;
 
 import java.time.Instant;
 import java.util.Map;
+import java.util.List;
 import java.util.Locale;
 import java.util.Objects;
 
@@ -20,6 +21,9 @@ import java.util.Objects;
 @Service
 @RequiredArgsConstructor
 public class TwoFactorService {
+    // Login and configuration still have their original purpose. A distinct session
+    // binding prevents a code-generation challenge from ever disabling a factor.
+    private static final String CODES = "generate-codes:";
     private final UserRepository users;
     private final PendingLoginRepository pending;
     private final PasswordService passwords;
@@ -49,6 +53,31 @@ public class TwoFactorService {
                 !settings.getFromNumber().isBlank();
     }
 
+    public int remaining(String owner) {
+        return users.getTwoFactor(owner).getList("recovery", String.class, List.of()).size();
+    }
+
+    public Map<String, Object> startCodes(Document account, String session) {
+        String owner = account.getString("_id");
+        if (session == null || !isEnabled(owner)) throw ApiException.badRequest("enable a second factor");
+        String channel = method(owner);
+        String binding = CODES + session;
+        String id = "totp".equals(channel) ? createAuthenticatorChallenge(owner, null, binding, false)
+                : send(account, OtpChannel.from(channel), binding, false);
+        return Map.of("challenge_id", id, "channel", channel);
+    }
+
+    public List<String> issueCodes(String owner, String session, String challenge, String code) {
+        var request = redeem(challenge, code, owner, CODES + session);
+        var factor = users.getTwoFactor(owner);
+        var codes = RecoveryCodes.generate();
+        if (!factor.getBoolean("enabled", false) || !request.getString("channel").equals(factor.getString("channel"))
+                || !users.replaceRecoveryCodes(owner, factor, codes.stream().map(c -> RecoveryCodes.digest(owner, c)).toList())) {
+            throw ApiException.badRequest("factor changed");
+        }
+        return codes;
+    }
+
     public Map<String, Object> startConfiguration(Document account, String session, boolean enable, String channel) {
         String owner = account.getString("_id");
         if (session == null || enable == isEnabled(owner)) throw ApiException.badRequest("refresh settings");
@@ -60,7 +89,14 @@ public class TwoFactorService {
             return Map.of("ok", true, "challenge_id", id, "channel", method, "setup", setup);
         }
         if (!"sms".equals(method) && !"email".equals(method)) throw ApiException.badRequest("invalid channel");
-        String id = send(account, OtpChannel.from(method), session, enable);
+        String id;
+        try {
+            id = send(account, OtpChannel.from(method), session, enable);
+        } catch (ApiException unavailable) {
+            if (enable) throw unavailable;
+            id = fallback(owner, method, session, unavailable);
+            method = "recovery";
+        }
         return Map.of("ok", true, "challenge_id", id, "channel", method);
     }
 
@@ -92,8 +128,24 @@ public class TwoFactorService {
     public String startChallenge(Document user) {
         String owner = user.getString("_id");
         String method = method(owner);
-        return "totp".equals(method) ? createAuthenticatorChallenge(owner, null, null, true)
-                : send(user, OtpChannel.from(method), null, true);
+        if ("totp".equals(method)) return createAuthenticatorChallenge(owner, null, null, true);
+        try {
+            return send(user, OtpChannel.from(method), null, true);
+        } catch (ApiException unavailable) {
+            return fallback(owner, method, null, unavailable);
+        }
+    }
+
+    public String challengeChannel(String challenge, String owner) {
+        return pending.findById(challenge).filter(row -> owner.equals(row.getString("user_id")))
+                .map(row -> row.getString("otp_hash") == null && !"totp".equals(row.getString("channel"))
+                        ? "recovery" : row.getString("channel")).orElseThrow(() -> ApiException.unauthorized("challenge expired"));
+    }
+
+    private String fallback(String owner, String channel, String session, ApiException failure) {
+        if (failure.getStatus().value() == 429 || remaining(owner) == 0) throw failure;
+        // A missing OTP hash never accepts a normal code. Recovery still needs primary proof.
+        return pending.create(owner, null, props.getJwt().getLogin2faTtlSeconds(), channel, session, session == null);
     }
 
     private String send(Document account, OtpChannel via, String session, boolean enable) {
@@ -131,7 +183,20 @@ public class TwoFactorService {
                 .filter(row -> user == null || user.equals(row.getString("user_id")))
                 .filter(row -> Objects.equals(session, row.getString("session_id")))
                 .orElseThrow(() -> ApiException.unauthorized("challenge expired"));
-        if ("totp".equals(request.getString("channel"))) {
+        String accountId = request.getString("user_id");
+        String digest = RecoveryCodes.digest(accountId, code);
+        if (digest != null) {
+            if (session != null && (session.startsWith(CODES) || request.getBoolean("enabled", false))) {
+                throw ApiException.unauthorized("verification code required");
+            }
+            String attempts = "recovery-verify:" + accountId;
+            if (!rateLimiter.tryAcquire(attempts, limits.getOtpVerifyMaxAttempts(), limits.getOtpVerifyWindowMs())) {
+                throw ApiException.tooMany("try again later");
+            }
+            if (!users.consumeRecoveryCode(accountId, request.getString("channel"), digest)
+                    || !pending.consume(challenge)) throw ApiException.unauthorized("invalid code");
+            rateLimiter.reset(attempts);
+        } else if ("totp".equals(request.getString("channel"))) {
             String owner = request.getString("user_id");
             String attempts = "totp-verify:" + owner;
             if (!rateLimiter.tryAcquire(attempts, limits.getOtpVerifyMaxAttempts(), limits.getOtpVerifyWindowMs())) {

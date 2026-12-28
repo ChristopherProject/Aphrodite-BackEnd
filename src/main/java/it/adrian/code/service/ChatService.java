@@ -95,7 +95,7 @@ public class ChatService {
 
     public void typing(String from, String peer, boolean typing) {
         if (!canSend(from, peer, false)) throw ApiException.forbidden("cannot send typing indicator");
-        notifier.notifyTyping(from, peer, typing);
+        if (privacy.canSee(from, peer, "typing")) notifier.notifyTyping(from, peer, typing);
     }
 
     private boolean canSend(String fromId, String toId, boolean forwarding) {

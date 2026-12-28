@@ -95,7 +95,7 @@ public class FeedController {
     public ResponseEntity<FeedService.CommentsPage> comments(@AuthUser AuthenticatedUser caller,
             @PathVariable String postId, @RequestParam(required = false) Integer before,
             @RequestParam(required = false) Integer limit) {
-        return ResponseEntity.ok(feed.comments(postId, before, limit));
+        return ResponseEntity.ok(feed.comments(caller.userId(), postId, before, limit));
     }
 
     /***

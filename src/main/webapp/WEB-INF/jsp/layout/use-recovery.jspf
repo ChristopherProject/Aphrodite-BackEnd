@@ -1,0 +1,4 @@
+<label class="recovery-switch">
+    <input type="checkbox" data-use-recovery>
+    <span><spring:message code="ui.sec.useCode"/></span>
+</label>

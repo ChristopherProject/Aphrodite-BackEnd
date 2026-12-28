@@ -60,7 +60,7 @@ public class GlobalExceptionHandler {
 
     @ExceptionHandler(Exception.class)
     public ResponseEntity<Map<String, Object>> handleAny(Exception ex) {
-        log.error("Unhandled exception", ex);
+        log.error("Unhandled exception of type {}", ex.getClass().getName());
         return build(HttpStatus.INTERNAL_SERVER_ERROR, "internal server error");
     }
 

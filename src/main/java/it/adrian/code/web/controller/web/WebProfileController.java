@@ -55,7 +55,7 @@ public class WebProfileController {
     public String otherProfile(@AuthUser AuthenticatedUser caller,
                                @PathVariable String userId,
                                Model model) {
-        model.addAttribute("user", users.findById(userId)
+        model.addAttribute("user", users.profileFor(caller.userId(), userId)
                 .orElseThrow(() -> ApiException.notFound("user not found")));
         return "profile-other";
     }

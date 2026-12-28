@@ -3,6 +3,7 @@ package it.adrian.code.service;
 import it.adrian.code.config.AphroditeProperties;
 import it.adrian.code.repository.RefreshTokenRepository;
 import it.adrian.code.repository.UserRepository;
+import it.adrian.code.signaling.RealtimeNotifier;
 import it.adrian.code.web.exception.ApiException;
 import lombok.RequiredArgsConstructor;
 import org.bson.Document;
@@ -23,7 +24,15 @@ public class RefreshTokenService {
     private final ChainKeyRatchetService chainRatchet;
     private final AphroditeProperties props;
 
-    public record Device(String id, String label, long created, long refreshed, long expires, boolean current) {}
+    private RealtimeNotifier events;
+
+    @org.springframework.beans.factory.annotation.Autowired
+    void attachNotifications(RealtimeNotifier events) {
+        this.events = events;
+    }
+
+    public record Device(String id, String label, long created, long refreshed, long expires, boolean current,
+                         String alias, long activeAt, long idle, long lifetime) {}
 
     // Keep only coarse platform labels, never a raw browser fingerprint or address.
     static String device(String agent) {
@@ -52,6 +61,8 @@ public class RefreshTokenService {
             throw ApiException.unauthorized("account changed");
         }
         String access = jwt.issue(username, userId, hashedPassword, role, family);
+        tokens.signedIn(userId, family, device(agent));
+        if (events != null) events.loginChanged(userId);
         return new AuthTokens(access, refresh);
     }
 
@@ -90,9 +101,13 @@ public class RefreshTokenService {
         return tokens.sessions(owner).stream().map(row -> {
             String id = row.getString("family_id");
             long created = ((Number) row.get("issued_at")).longValue();
-            return new Device(id, row.getString("device") == null ? "API" : row.getString("device"),
-                    created, row.get("refreshed_at") instanceof Number time ? time.longValue() : created,
-                    row.getDate("expires_at").getTime() / 1000, id.equals(current));
+            long refreshed = row.get("refreshed_at") instanceof Number time ? time.longValue() : created;
+            long lifetime = row.get("absolute_until", created + RefreshTokenRepository.DEFAULT_LIFETIME);
+            long idle = row.get("idle_until", refreshed + RefreshTokenRepository.DEFAULT_IDLE);
+            return new Device(id, row.get("device", "API"), created, refreshed,
+                    Math.min(row.getDate("expires_at").getTime() / 1000, Math.min(lifetime, idle)), id.equals(current),
+                    row.get("alias", ""), row.get("active_at", refreshed),
+                    row.get("idle_seconds", RefreshTokenRepository.DEFAULT_IDLE), lifetime - created);
         }).toList();
     }
 
@@ -100,6 +115,19 @@ public class RefreshTokenService {
         if (family == null || !tokens.revokeFamily(owner, family)) return false;
         chainRatchet.invalidateByFamilyId(family);
         return true;
+    }
+
+    public boolean recentlySignedIn(String owner, String family) {
+        return tokens.recentlySignedIn(owner, family);
+    }
+
+    public int revokeOthers(String owner, String current) {
+        if (!tokens.active(owner, current)) throw ApiException.unauthorized("invalid session");
+        int count = 0;
+        for (String id : tokens.others(owner, current)) {
+            if (revokeSession(owner, id)) count++;
+        }
+        return count;
     }
 
     public void revokeAllForUser(String userId) {

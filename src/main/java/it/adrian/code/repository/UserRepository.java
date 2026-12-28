@@ -6,6 +6,7 @@ import com.mongodb.client.model.Filters;
 import com.mongodb.client.model.Projections;
 import com.mongodb.client.model.Updates;
 import it.adrian.code.util.IdGenerator;
+import it.adrian.code.util.PrivacyRules;
 import org.bson.Document;
 import org.springframework.stereotype.Repository;
 
@@ -68,6 +69,56 @@ public class UserRepository {
                 .into(new ArrayList<>());
     }
 
+    /** Project only the viewer's relationship with each target, with one query per page. */
+    public List<Document> profilesVisibleTo(String viewer, Set<String> ids, boolean biography) {
+        if (ids.isEmpty()) return List.of();
+        var targets = new java.util.HashSet<>(ids);
+        targets.add(viewer);
+        var self = new Document("$eq", List.of("$_id", new Document("$literal", viewer)));
+        var projection = new Document("username", 1).append("profile_pic", 1)
+                .append("privacy.avatar", 1).append("privacy.allow_avatar", 1).append("privacy.deny_avatar", 1)
+                .append("friend", includesViewer("friends", viewer)).append("blocked", includesViewer("enemies", viewer))
+                .append("contacts", new Document("$cond", List.of(self, "$friends", List.of())))
+                .append("blockedIds", new Document("$cond", List.of(self, "$enemies", List.of())));
+        if (biography) projection.append("biography", 1);
+        var rows = users.find(Filters.in("_id", targets)).projection(projection).into(new ArrayList<>());
+        Document me = rows.stream().filter(r -> viewer.equals(r.getString("_id"))).findFirst().orElse(new Document());
+        var friends = new java.util.HashSet<>(me.getList("contacts", String.class, List.of()));
+        var blocked = new java.util.HashSet<>(me.getList("blockedIds", String.class, List.of()));
+        List<Document> result = new ArrayList<>();
+        for (Document row : rows) {
+            String id = row.getString("_id");
+            if (!ids.contains(id)) continue;
+            boolean mutual = row.getBoolean("friend", false) && friends.contains(id);
+            boolean visible = viewer.equals(id) || (!blocked.contains(id) && !row.getBoolean("blocked", false)
+                    && PrivacyRules.allows(row.get("privacy", new Document()), "avatar", viewer, mutual));
+            var item = new Document("_id", id).append("username", row.getString("username"))
+                    .append("profile_pic", visible ? row.getString("profile_pic") : null);
+            if (biography) item.append("biography", row.getString("biography"));
+            result.add(item);
+        }
+        return result;
+    }
+
+    private static Document includesViewer(String field, String viewer) {
+        return new Document("$in", List.of(new Document("$literal", viewer),
+                new Document("$ifNull", List.of("$" + field, List.of()))));
+    }
+
+    public List<Document> mutualContacts(String viewer) {
+        var ids = new java.util.HashSet<>(getFriends(viewer));
+        ids.removeAll(getBlocked(viewer));
+        if (ids.isEmpty()) return List.of();
+        return users.find(Filters.and(Filters.in("_id", ids), Filters.eq("friends", viewer), Filters.ne("enemies", viewer)))
+                .projection(Projections.include("username")).into(new ArrayList<>());
+    }
+
+    public void patchPrivacy(String owner, Document patch) {
+        var fields = new Document();
+        patch.forEach((key, value) -> fields.put("privacy." + key, value));
+        if (!fields.isEmpty()) users.updateOne(Filters.eq("_id", owner), new Document("$set", fields));
+    }
+
     public record MessageRelationship(boolean blocked, boolean mutual, String policy) {}
 
     /** One indexed read of both participants. Large contact lists stay in MongoDB. */
@@ -78,17 +129,18 @@ public class UserRepository {
         var projection = new Document("_id", 1)
                 .append("friend", new Document("$in", List.of(peer, new Document("$ifNull", List.of("$friends", List.of())))))
                 .append("blocked", new Document("$in", List.of(peer, new Document("$ifNull", List.of("$enemies", List.of())))))
-                .append("policy", "$privacy.messages");
+                .append("privacy.messages", 1).append("privacy.allow_messages", 1).append("privacy.deny_messages", 1);
         var pair = users.find(Filters.in("_id", sender, recipient)).projection(projection).into(new ArrayList<>());
         if (pair.size() != (sender.equals(recipient) ? 1 : 2)) return Optional.empty();
         boolean mutual = true;
         boolean blocked = false;
-        String policy = null;
+        Document privacy = new Document();
         for (Document row : pair) {
             mutual &= row.getBoolean("friend", false);
             blocked |= row.getBoolean("blocked", false);
-            if (recipient.equals(row.getString("_id"))) policy = row.getString("policy");
+            if (recipient.equals(row.getString("_id"))) privacy = row.get("privacy", new Document());
         }
+        String policy = privacy.isEmpty() ? null : PrivacyRules.effective(privacy, "messages", sender, mutual);
         return Optional.of(new MessageRelationship(blocked, mutual, policy));
     }
 
@@ -106,7 +158,9 @@ public class UserRepository {
         var mutual = new Document("$in", List.of(new Document("$literal", callerId), friends));
         return users.find(Filters.in("_id", contacts))
                 .projection(new Document("_id", 1).append("last_seen", 1)
-                        .append("policy", "$privacy.last_seen").append("mutual", mutual))
+                        .append("mutual", mutual).append("blocked", includesViewer("enemies", callerId))
+                        .append("privacy.last_seen", 1).append("privacy.allow_last_seen", 1).append("privacy.deny_last_seen", 1)
+                        .append("privacy.online", 1).append("privacy.allow_online", 1).append("privacy.deny_online", 1))
                 .into(new ArrayList<>());
     }
 
@@ -231,7 +285,7 @@ public class UserRepository {
      *         apply the default policy.
      */
     public Document getPrivacy(String userId) {
-        Document doc = users.find(Filters.eq("_id", userId)).first();
+        Document doc = users.find(Filters.eq("_id", userId)).projection(Projections.include("privacy")).first();
         if (doc == null) return new Document();
         Document p = doc.get("privacy", Document.class);
         return p == null ? new Document() : p;
@@ -283,6 +337,19 @@ public class UserRepository {
                 Filters.eq("two_factor.enabled", true), Filters.eq("two_factor.channel", "totp"),
                 Filters.eq("two_factor.seed", sealed), Filters.lt("two_factor.last", counter)),
                 Updates.set("two_factor.last", counter)).getModifiedCount() == 1;
+    }
+
+    public boolean replaceRecoveryCodes(String owner, Document expected, List<String> hashes) {
+        return users.updateOne(Filters.and(Filters.eq("_id", owner), Filters.exists("deleting", false),
+                Filters.eq("two_factor", expected), Filters.eq("two_factor.enabled", true)),
+                Updates.set("two_factor.recovery", hashes)).getModifiedCount() == 1;
+    }
+
+    public boolean consumeRecoveryCode(String owner, String channel, String hash) {
+        return users.updateOne(Filters.and(Filters.eq("_id", owner), Filters.exists("deleting", false),
+                Filters.eq("two_factor.enabled", true), Filters.eq("two_factor.channel", channel),
+                Filters.eq("two_factor.recovery", hash)),
+                Updates.pull("two_factor.recovery", hash)).getModifiedCount() == 1;
     }
 
     /***
@@ -380,8 +447,12 @@ public class UserRepository {
         if (ids.isEmpty()) return List.of();
         return users.find(Filters.and(Filters.in("_id", ids), Filters.eq("friends", recipient),
                         Filters.ne("enemies", recipient)))
-                .projection(Projections.include("_id", "username", "profile_pic"))
-                .limit(50).into(new ArrayList<>());
+                .projection(Projections.include("_id", "username", "profile_pic", "privacy.avatar", "privacy.deny_avatar"))
+                .limit(50).map(row -> {
+                    if (!PrivacyRules.allows(row.get("privacy", new Document()), "avatar", recipient, false)) row.remove("profile_pic");
+                    row.remove("privacy");
+                    return row;
+                }).into(new ArrayList<>());
     }
 
     /***

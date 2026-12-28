@@ -61,6 +61,9 @@ public final class RequestSecurityUtil {
                 || path.startsWith("/web/login")
                 || path.startsWith("/web/logout")
                 || path.startsWith("/web/register")
+                || path.startsWith("/web/account/")
+                || path.startsWith("/web/settings/")
+                || path.equals("/settings")
                 || path.startsWith("/web/secret-chat/")
                 || path.startsWith("/web/signaling/")
                 || path.equals("/web/events");

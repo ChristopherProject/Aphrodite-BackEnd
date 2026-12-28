@@ -19,11 +19,24 @@ window.AphroditeFactors = (() => {
     function configure(form, method, fallback) {
         const app = method === 'totp';
         const code = form.elements.otp_code;
-        code.maxLength = app ? 6 : 7;
-        code.pattern = app ? '[0-9]{6}' : '[0-9]{7}';
-        code.value = '';
-        form.querySelector('.code-label').textContent = window.t(app ? 'ui.factors.code' : 'ui.account.code');
-        form.querySelector('.factor-hint').textContent = window.t(app ? 'ui.factors.enter' : fallback);
+        const toggle = form.querySelector('[data-use-recovery]');
+        function mode() {
+            const recovery = toggle?.checked === true;
+            code.maxLength = recovery ? 35 : app ? 6 : 7;
+            code.pattern = recovery ? '(?:[A-Fa-f0-9]{8}-?){3}[A-Fa-f0-9]{8}' : app ? '[0-9]{6}' : '[0-9]{7}';
+            code.inputMode = recovery ? 'text' : 'numeric';
+            code.spellcheck = false;
+            code.value = '';
+            form.querySelector('.code-label').textContent = window.t(
+                recovery ? 'ui.sec.code' : app ? 'ui.factors.code' : 'ui.account.code');
+            form.querySelector('.factor-hint').textContent = window.t(
+                recovery ? 'ui.sec.enterCode' : app ? 'ui.factors.enter' : fallback);
+        }
+        if (toggle) {
+            toggle.disabled = toggle.checked = method === 'recovery';
+            toggle.onchange = () => { mode(); code.focus(); };
+        }
+        mode();
     }
     return {supported, perform, configure};
 })();

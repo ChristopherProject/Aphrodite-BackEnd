@@ -57,3 +57,14 @@ grep -q 'Restore database is occupied' /exercise/refusal
 if bash vault.sh restore latest >/exercise/refusal 2>&1; then exit 1; fi
 grep -q 'key destination exists' /exercise/refusal
 echo 'RESTORE_DRILL_OK restic mongo private_story room_media object_bytes config_keys non_destructive'
+# The compact profile keeps all binaries in GridFS. It never needs a remote media client.
+unset RCLONE_CONFIG
+export MEDIA_BUCKET=@gridfs RESTORE_BUCKET=@gridfs
+export RESTORE_KEYS=/exercise/recovered_single RESTORE_DATABASE=aphrodite_restore_single
+export RESTIC_REPOSITORY=/exercise/repo_single
+restic init
+bash vault.sh save
+bash vault.sh restore latest
+FIXTURE_STEP=restored mongosh --nodb --norc --quiet --file fixtures.js
+cmp "$KEY_DIRECTORY/key" "$RESTORE_KEYS/key"
+echo 'GRIDFS_RESTORE_OK private_story room_media local_assets keys'

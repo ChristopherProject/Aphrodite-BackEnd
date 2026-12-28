@@ -1,0 +1,15 @@
+<section class="profile-card" id="privacySettings">
+    <h3><spring:message code="ui.privacy.title"/></h3>
+    <form id="privacyForm" class="profile-form" autocomplete="off">
+        <div id="privacyRows"></div>
+        <label class="relay-choice" hidden>
+            <input id="privacyRelay" type="checkbox">
+            <span id="privacyRelayLabel"></span>
+        </label>
+        <small class="muted" id="privacyRelayHint"></small>
+        <button type="submit" class="primary" disabled><spring:message code="ui.account.save"/></button>
+        <output role="status"><spring:message code="ui.feed.loading"/></output>
+    </form>
+</section>
+<link rel="stylesheet" href="/css/privacy.css">
+<script src="/js/privacy.js" defer></script>

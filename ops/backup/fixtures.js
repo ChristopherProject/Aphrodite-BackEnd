@@ -4,7 +4,7 @@ function same(expected, actual) {
 }
 const seed = process.env.FIXTURE_STEP === 'seed';
 const restored = process.env.FIXTURE_STEP === 'restored';
-const testDb = restored ? new Mongo('mongodb://destination:27017').getDB('aphrodite_restore_drill')
+const testDb = restored ? new Mongo('mongodb://destination:27017').getDB(process.env.RESTORE_DATABASE)
     : new Mongo('mongodb://source:27017').getDB('aphrodite_fixture');
 
 if (seed) {
@@ -17,7 +17,7 @@ if (seed) {
     same('restore this text', testDb.messages.findOne({_id:'a'}).message);
     same(2, testDb.messages.getIndexes().length);
 }
-for (const bucket of ['private_story', 'room_media']) {
+for (const bucket of ['private_story', 'room_media', 'local_assets']) {
     const files = testDb.getCollection(bucket + '.files');
     const chunks = testDb.getCollection(bucket + '.chunks');
     const id = ObjectId('000000000000000000000001');

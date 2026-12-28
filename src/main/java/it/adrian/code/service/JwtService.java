@@ -33,6 +33,10 @@ public class JwtService {
     private final AphroditeProperties props;
     private final ObjectMapper mapper = new ObjectMapper();
 
+    public void recordActivity(String owner, String family) {
+        sessions.touch(owner, family);
+    }
+
     /***
      *
      * @param username account username (already authenticated)
@@ -117,7 +121,7 @@ public class JwtService {
             users.touchLastSeen(username, now);
             return Optional.of(payload);
         } catch (Exception e) {
-            log.debug("token validation failed: {}", e.getMessage());
+            log.debug("Token validation failed");
             return Optional.empty();
         }
     }

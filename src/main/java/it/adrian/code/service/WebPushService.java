@@ -188,7 +188,7 @@ public class WebPushService {
         // A notification may still be queued after sign-out on another replica.
         String family = row.getString("family_id");
         if (family == null || sessions.find(and(eq("user_id", row.getString("owner")), eq("family_id", family),
-                eq("revoked", false), gt("expires_at", new Date()))).projection(new Document("_id", 1)).first() == null) {
+                it.adrian.code.repository.RefreshTokenRepository.live())).projection(new Document("_id", 1)).first() == null) {
             devices.deleteOne(and(eq("_id", endpoint), eq("updated", row.getDate("updated"))));
             return;
         }

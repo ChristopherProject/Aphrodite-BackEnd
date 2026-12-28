@@ -4,6 +4,7 @@ import it.adrian.code.config.AphroditeProperties;
 import it.adrian.code.repository.UserRepository;
 import it.adrian.code.util.PhoneFormatter;
 import it.adrian.code.util.TimeUtil;
+import it.adrian.code.util.PrivacyRules;
 import it.adrian.code.web.exception.ApiException;
 import lombok.RequiredArgsConstructor;
 import org.bson.Document;
@@ -39,8 +40,19 @@ public class UserService {
         return users.findByUsername(username).map(this::projectFull);
     }
 
-    public Optional<Map<String, Object>> findPublicByUsername(String username) {
-        return users.findByUsername(username).map(this::projectPublic);
+    public Optional<Map<String, Object>> search(String viewer, String username) {
+        return users.findByUsername(username).flatMap(row -> searchById(viewer, row.getString("_id")));
+    }
+
+    public Optional<Map<String, Object>> searchById(String viewer, String id) {
+        return users.messageRelationship(viewer, id).filter(pair -> !pair.blocked() && (viewer.equals(id)
+                || PrivacyRules.allows(users.getPrivacy(id), "discovery", viewer, pair.mutual())))
+                .flatMap(pair -> users.profilesVisibleTo(viewer, Set.of(id), true).stream().findFirst().map(this::projectPublic));
+    }
+
+    public Optional<Map<String, Object>> profileFor(String viewer, String id) {
+        if (users.messageRelationship(viewer, id).filter(pair -> !pair.blocked()).isEmpty()) return Optional.empty();
+        return users.profilesVisibleTo(viewer, Set.of(id), true).stream().findFirst().map(this::projectPublic);
     }
 
     /***
@@ -53,9 +65,9 @@ public class UserService {
     }
 
     /** Preserve contact list order independently of Mongo's result order. */
-    List<Map<String, Object>> publicProfiles(List<String> ids) {
+    List<Map<String, Object>> publicProfiles(String viewer, List<String> ids) {
         Map<String, Map<String, Object>> byId = new LinkedHashMap<>();
-        for (Document user : users.findPublicProfiles(new LinkedHashSet<>(ids))) {
+        for (Document user : users.profilesVisibleTo(viewer, new LinkedHashSet<>(ids), true)) {
             byId.put(user.getString("_id"), projectPublic(user));
         }
         return ids.stream().map(byId::get).filter(Objects::nonNull).toList();
@@ -63,9 +75,9 @@ public class UserService {
 
     public record AuthorProfile(String username, String profilePic) {}
 
-    public Map<String, AuthorProfile> authorProfiles(Set<String> ids) {
+    public Map<String, AuthorProfile> authorProfiles(String viewer, Set<String> ids) {
         Map<String, AuthorProfile> profiles = new LinkedHashMap<>();
-        for (Document user : users.findAuthorProfiles(ids)) {
+        for (Document user : users.profilesVisibleTo(viewer, ids, false)) {
             profiles.put(user.getString("_id"),
                     new AuthorProfile(user.getString("username"), user.getString("profile_pic")));
         }
@@ -108,9 +120,10 @@ public class UserService {
         Map<String, Map<String, Object>> statuses = new LinkedHashMap<>();
         for (Document row : users.findContactStatuses(requesterId, ids)) {
             String id = row.getString("_id");
-            boolean allowed = requesterId.equals(id) || PrivacyService.allows(
-                    row.getString("policy"), () -> row.getBoolean("mutual", false));
-            statuses.put(id, status(row, allowed, now));
+            Document privacy = row.get("privacy", new Document());
+            if (row.containsKey("policy")) privacy.put("last_seen", row.getString("policy"));
+            statuses.put(id, status(row, privacy, requesterId, row.getBoolean("mutual", false),
+                    row.getBoolean("blocked", false), now));
         }
         return statuses;
     }
@@ -125,16 +138,23 @@ public class UserService {
     public Optional<Map<String, Object>> getStatus(String userId, String requesterUserId) {
         Optional<Document> userOpt = users.findById(userId);
         if (userOpt.isEmpty()) return Optional.empty();
-        PrivacyService privacy = privacyProvider.getIfAvailable();
-        boolean allowed = privacy == null || privacy.canSee(userId, requesterUserId, PrivacyService.FIELD_LAST_SEEN);
-        return Optional.of(status(userOpt.get(), allowed, TimeUtil.nowSeconds()));
+        var row = userOpt.get();
+        return users.messageRelationship(requesterUserId, userId).map(pair ->
+                status(row, row.get("privacy", new Document()), requesterUserId, pair.mutual(), pair.blocked(),
+                        TimeUtil.nowSeconds()));
     }
 
-    private Map<String, Object> status(Document user, boolean allowed, long now) {
-        if (!allowed) return Map.of("is_online", false, "last_seen", "private");
-        if (!(user.get("last_seen") instanceof Number seen)) return Map.of("is_online", false, "last_seen", "never");
-        return Map.of("is_online", now - seen.longValue() <= props.getOnlineThresholdSeconds(),
-                "last_seen", seen.longValue());
+    private Map<String, Object> status(Document user, Document privacy, String viewer, boolean mutual, boolean blocked, long now) {
+        boolean self = viewer.equals(user.getString("_id"));
+        boolean allowLast = self || (!blocked && PrivacyRules.allows(privacy, "last_seen", viewer, mutual));
+        boolean allowOnline = self || (!blocked && PrivacyRules.allows(privacy, "online", viewer, mutual));
+        if (!(user.get("last_seen") instanceof Number seen)) {
+            return Map.of("is_online", false, "last_seen", allowLast ? "never" : "private");
+        }
+        boolean active = now - seen.longValue() <= props.getOnlineThresholdSeconds();
+        // Do not disclose a just-updated timestamp to someone excluded from current presence.
+        Object last = allowLast && (!active || allowOnline) ? seen.longValue() : "private";
+        return Map.of("is_online", allowOnline && active, "last_seen", last);
     }
 
     private Map<String, Object> projectPublic(Document doc) {

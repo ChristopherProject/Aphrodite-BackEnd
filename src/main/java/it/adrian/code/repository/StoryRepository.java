@@ -108,7 +108,14 @@ public class StoryRepository {
         contacts.removeAll(me.getList("enemies", String.class, List.of()));
         return users.find(Filters.or(Filters.eq("_id", viewer), Filters.and(
                 Filters.in("_id", contacts), Filters.eq("friends", viewer), Filters.ne("enemies", viewer))))
-                .projection(new Document("username", 1).append("profile_pic", 1)).into(new ArrayList<>());
+                .projection(new Document("username", 1).append("profile_pic", 1)
+                        .append("privacy.avatar", 1).append("privacy.allow_avatar", 1).append("privacy.deny_avatar", 1))
+                .map(row -> {
+                    if (!viewer.equals(row.getString("_id")) && !it.adrian.code.util.PrivacyRules.allows(
+                            row.get("privacy", new Document()), "avatar", viewer, true)) row.remove("profile_pic");
+                    row.remove("privacy");
+                    return row;
+                }).into(new ArrayList<>());
     }
 
     public List<Document> activeFor(java.util.Set<String> ids, long ttl) {

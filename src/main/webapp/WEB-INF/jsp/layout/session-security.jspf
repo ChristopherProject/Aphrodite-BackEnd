@@ -1,0 +1,79 @@
+<section class="profile-card security-card" id="linkedDevices">
+    <h3><spring:message code="ui.sec.manage"/></h3>
+    <form method="post" class="profile-form" id="renameDevice">
+        <label><spring:message code="ui.sec.choose"/>
+            <select name="id" required></select>
+        </label>
+        <label><spring:message code="ui.sec.name"/>
+            <input name="alias" maxlength="60" autocomplete="off">
+        </label>
+        <button type="submit" class="primary"><spring:message code="ui.sec.rename"/></button>
+        <output role="status"></output>
+    </form>
+    <form method="post" class="profile-form" id="endOthers">
+        <%@ include file="account-password.jspf" %>
+        <button type="submit" class="primary danger"><spring:message code="ui.sec.end"/></button>
+        <output role="status"></output>
+    </form>
+</section>
+<section class="profile-card security-card">
+    <h3><spring:message code="ui.sec.limits"/></h3>
+    <p class="muted"><spring:message code="ui.sec.policyHint"/></p>
+    <form class="profile-form" id="sessionPolicy" method="post">
+        <label><spring:message code="ui.sec.idle"/>
+            <select name="idle">
+                <option value="900">15 min</option>
+                <option value="3600">1 h</option>
+                <option value="86400">24 h</option>
+                <option value="604800" selected><spring:message code="ui.sec.week"/></option>
+            </select>
+        </label>
+        <label><spring:message code="ui.sec.lifetime"/>
+            <select name="lifetime">
+                <option value="86400">24 h</option>
+                <option value="604800"><spring:message code="ui.sec.week"/></option>
+                <option value="2592000" selected><spring:message code="ui.sec.month"/></option>
+            </select>
+        </label>
+        <%@ include file="account-password.jspf" %>
+        <button type="submit" class="primary"><spring:message code="ui.account.save"/></button>
+        <output role="status"></output>
+    </form>
+</section>
+<section class="profile-card security-card" id="signInHistory">
+    <h3><spring:message code="ui.sec.history"/></h3>
+    <p class="muted"><spring:message code="ui.sec.historyHint"/></p>
+    <ul id="signIns"></ul>
+    <form class="profile-form" id="clearSignIns" method="post">
+        <%@ include file="account-password.jspf" %>
+        <button class="primary" type="submit"><spring:message code="ui.sec.forget"/></button>
+        <output role="status"></output>
+    </form>
+</section>
+<c:if test="${twoFactorEnabled}">
+    <section class="profile-card security-card" id="backupCodes">
+        <h3><spring:message code="ui.sec.codes"/></h3>
+        <p id="codesLeft"></p>
+        <p class="muted"><spring:message code="ui.sec.codesHint"/></p>
+        <form class="profile-form" id="beginCodes" method="post">
+            <%@ include file="account-password.jspf" %>
+            <button type="submit" class="primary"><spring:message code="ui.sec.generate"/></button>
+            <output role="status"></output>
+        </form>
+        <form class="profile-form" id="confirmCodes" method="post" hidden>
+            <p class="muted factor-hint"></p>
+            <input type="hidden" name="challenge_id">
+            <%@ include file="account-code.jspf" %>
+            <div class="security-actions">
+                <button class="link" type="button"><spring:message code="ui.action.cancel"/></button>
+                <button class="primary" type="submit"><spring:message code="ui.register.confirm"/></button>
+            </div>
+            <output role="status"></output>
+        </form>
+        <div id="showCodes" hidden>
+            <p><spring:message code="ui.sec.keep"/></p>
+            <pre id="recoveryValues" tabindex="0"></pre>
+            <button type="button" class="primary"><spring:message code="ui.sec.saved"/></button>
+        </div>
+    </section>
+</c:if>

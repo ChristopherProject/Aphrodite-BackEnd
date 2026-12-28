@@ -3,7 +3,7 @@ package it.adrian.code.repository;
 import com.mongodb.client.MongoCollection;
 import com.mongodb.client.MongoDatabase;
 import com.mongodb.client.model.Filters;
-import com.mongodb.client.model.ReplaceOptions;
+import com.mongodb.MongoException;
 import it.adrian.code.util.TimeUtil;
 import org.bson.Document;
 import org.springframework.stereotype.Repository;
@@ -12,7 +12,7 @@ import java.util.Optional;
 
 /**
  * Opaque encrypted backups for secret-chat history. Ciphertext is produced
- * client-side; the server stores blobs for automatic multi-device restore.
+ * client-side and snapshots are created explicitly by their owner.
  */
 @Repository
 public class SecretBackupRepository {
@@ -23,20 +23,27 @@ public class SecretBackupRepository {
         this.backups = database.getCollection(CollectionNames.SECRET_CHAT_BACKUPS);
     }
 
-    /***
-     * @param userId     backup owner
-     * @param iv         AES-GCM IV (Base64)
-     * @param ciphertext encrypted backup blob (Base64)
-     * @param version    monotonic version for conflict detection
-     */
-    public void upsert(String userId, String iv, String ciphertext, long version) {
-        Document doc = new Document()
-                .append("_id", userId)
-                .append("iv", iv)
-                .append("ciphertext", ciphertext)
-                .append("version", version)
-                .append("updated_at", TimeUtil.nowSeconds());
-        backups.replaceOne(Filters.eq("_id", userId), doc, new ReplaceOptions().upsert(true));
+    // Do not silently overwrite a snapshot made by another device.
+    public boolean replace(String owner, String iv, String ciphertext, long expected, long version) {
+        Document doc = new Document("_id", owner).append("format", 2)
+                .append("iv", iv).append("ciphertext", ciphertext)
+                .append("version", version).append("updated_at", TimeUtil.nowSeconds());
+        if (expected == 0) {
+            try {
+                backups.insertOne(doc);
+                return true;
+            } catch (MongoException conflict) {
+                if (conflict.getCode() == 11000) return false;
+                throw conflict;
+            }
+        }
+        return backups.replaceOne(Filters.and(Filters.eq("_id", owner),
+                Filters.eq("version", expected)), doc).getMatchedCount() == 1;
+    }
+
+    public boolean removeVersion(String userId, long expected) {
+        return backups.deleteOne(Filters.and(Filters.eq("_id", userId),
+                Filters.eq("version", expected))).getDeletedCount() == 1;
     }
 
     /***

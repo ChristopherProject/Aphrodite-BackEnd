@@ -4,34 +4,7 @@
 <main class="layout-main">
     <section class="profile-pane">
         <header class="panel-header"><spring:message code="ui.menu.settings"/></header>
-        <div class="profile-card">
-            <h3><spring:message code="ui.privacy.title"/></h3>
-            <form id="privacyForm" method="post" class="profile-form">
-                <label><spring:message code="ui.privacy.last_seen"/>
-                    <select name="last_seen">
-                        <option value="everyone" ${privacy.last_seen == 'everyone' ? 'selected' : ''}><spring:message code="ui.privacy.everyone"/></option>
-                        <option value="friends" ${privacy.last_seen == 'friends' ? 'selected' : ''}><spring:message code="ui.privacy.friends"/></option>
-                        <option value="nobody" ${privacy.last_seen == 'nobody' ? 'selected' : ''}><spring:message code="ui.privacy.nobody"/></option>
-                    </select>
-                </label>
-                <label><spring:message code="ui.privacy.calls"/>
-                    <select name="calls">
-                        <option value="everyone" ${privacy.calls == 'everyone' ? 'selected' : ''}><spring:message code="ui.privacy.everyone"/></option>
-                        <option value="friends" ${privacy.calls == 'friends' ? 'selected' : ''}><spring:message code="ui.privacy.friends"/></option>
-                        <option value="nobody" ${privacy.calls == 'nobody' ? 'selected' : ''}><spring:message code="ui.privacy.nobody"/></option>
-                    </select>
-                </label>
-                <label><spring:message code="ui.privacy.messages"/>
-                    <select name="messages">
-                        <option value="everyone" ${privacy.messages == 'everyone' ? 'selected' : ''}><spring:message code="ui.privacy.everyone"/></option>
-                        <option value="friends" ${privacy.messages == 'friends' ? 'selected' : ''}><spring:message code="ui.privacy.friends"/></option>
-                        <option value="nobody" ${privacy.messages == 'nobody' ? 'selected' : ''}><spring:message code="ui.privacy.nobody"/></option>
-                    </select>
-                </label>
-                <button type="submit" class="primary"><spring:message code="ui.account.save"/></button>
-                <output role="status"></output>
-            </form>
-        </div>
+        <%@ include file="layout/privacy.jspf" %>
         <div class="profile-card" id="appearanceSettings">
             <h3><spring:message code="ui.style.title"/></h3>
             <div class="profile-form">
@@ -106,6 +79,9 @@
                         <p class="muted factor-hint"><spring:message code="ui.account.confirmFactor"/></p>
                         <input type="hidden" name="challenge_id">
                         <%@ include file="layout/account-code.jspf" %>
+                        <c:if test="${twoFactorEnabled}">
+                            <%@ include file="layout/use-recovery.jspf" %>
+                        </c:if>
                         <div class="security-actions">
                             <button type="button" class="link"><spring:message code="ui.action.cancel"/></button>
                             <button type="submit" class="primary"><spring:message code="ui.register.confirm"/></button>
@@ -146,8 +122,19 @@
                 <button type="button" class="link" id="refreshSessions"><spring:message code="ui.account.refresh"/></button>
             </div>
             <ul id="sessionList"></ul>
+            <form hidden method="post" class="profile-form" id="revokeProof">
+                <strong id="revokeLabel"></strong>
+                <input type="hidden" name="id">
+                <%@ include file="layout/account-password.jspf" %>
+                <div class="security-actions">
+                    <button class="link" type="button"><spring:message code="ui.action.cancel"/></button>
+                    <button class="primary danger" type="submit"><spring:message code="ui.account.revoke"/></button>
+                </div>
+                <output role="status"></output>
+            </form>
             <output id="sessionStatus" role="status"></output>
         </section>
+        <%@ include file="layout/session-security.jspf" %>
         <section class="profile-card security-card">
             <h3><spring:message code="ui.account.data"/></h3>
             <details>
