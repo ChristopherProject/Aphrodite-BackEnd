@@ -19,7 +19,7 @@
     }
 
     // Fill the top of Explore with joinable opportunities. Keep ongoing sessions first.
-    function visible(events, interests, filter, calendar, now) {
+    function visible(events, interests, filter, calendar, now, area = '', todayOnly = false) {
         if (calendar) {
             return events.filter(e => e.joined || e.attended).sort((a,b) => {
                 const past = row => ['ended', 'cancelled'].includes(when(row, now));
@@ -27,12 +27,15 @@
                 return past(a) ? b.start - a.start : a.start - b.start;
             });
         }
+        const today = new Date(now).toDateString();
+        const sameDay = event => new Date(event.start).toDateString() === today;
         const rank = event => {
             if (['live', 'opening'].includes(when(event, now))) return 0;
-            const today = new Date(event.start).toDateString() === new Date(now).toDateString();
-            return (today ? 1 : 3) + (interests.includes(event.interest) ? 0 : 1);
+            return (sameDay(event) ? 1 : 3) + (interests.includes(event.interest) ? 0 : 1);
         };
         return events.filter(e => !['cancelled', 'ended'].includes(when(e, now)) &&
+            (!area || area === (e.area || 'online')) &&
+            (!todayOnly || sameDay(e) || when(e, now) === 'live') &&
             (e.remaining > 0 || e.joined) && (!filter || filter === e.interest))
             .sort((a,b) => rank(a) - rank(b) || a.start - b.start);
     }
@@ -60,6 +63,7 @@
             'BEGIN:VEVENT','UID:' + clean(event.id) + '@' + new URL(href).host, 'DTSTAMP:' + utc(now),
             'DTSTART:' + utc(event.start), 'DTEND:' + utc(event.start + event.duration * minute),
             'SUMMARY:' + clean(event.title), 'DESCRIPTION:' + clean(event.task),
+            ...(['milano','bergamo'].includes(event.area) ? ['LOCATION:' + (event.area === 'milano' ? 'Milano' : 'Bergamo')] : []),
             'URL:' + href, 'CLASS:PRIVATE', 'END:VEVENT','END:VCALENDAR',''].map(fold).join('\r\n');
     }
 

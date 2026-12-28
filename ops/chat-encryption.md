@@ -16,6 +16,9 @@ snapshot protocols keep their current formats. No extra service runs.
   browser shows a count, asks before continuing, and warns that these
   members cannot read this message. The confirmation applies to the current
   recipient list in this tab. The server never accepts omitted active devices.
+  If devices change during a group text send, the server can reject it with
+  HTTP 409. Confirm one retry to refresh recipients and seal the draft again.
+  Declining leaves the draft in place. A lost response does not trigger a retry.
 - The lock label opens the device comparison code. Compare the entire code
   in person or over an independent channel. The initial directory is trusted
   on first use. Check new devices before accepting changes. The device set
@@ -44,12 +47,16 @@ snapshot protocols keep their current formats. No extra service runs.
 
 1. On the old browser, choose **Settings → History keys → Export keys**.
    The lock dialog in a chat also links to this panel. Wait for the download
-   and save the generated recovery code before closing the panel. Keep the
+   and save the generated recovery code before closing the panel. If the
+   browser blocks the automatic download, use **Download the same file again**
+   while this code is visible. Starting a new export changes the code. Keep the
    file and code in separate safe locations. Anyone with both and the matching
    encrypted messages can open those messages. Repeat the export for new messages.
 2. Sign in to the same account on the new personal browser. Open **History keys**,
    select the JSON file, enter its code and choose **Import keys**. Reopen
-   chat or groups. Verify access before retiring the old device. Imports merge
+   chat or groups. Browsers with cross-tab messaging refresh the active chat
+   or group page after import. Reopen older group pages if needed.
+   Verify access before retiring the old device. Imports merge
    locally, so you can also import archives from other personal browsers.
 3. Check the device comparison code with contacts. Revoke the old session
    and remove its local data when ready. Forgetting the device deletes imported

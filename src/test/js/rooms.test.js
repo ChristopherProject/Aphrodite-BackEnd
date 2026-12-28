@@ -43,13 +43,16 @@ function client(channel, search = '?room=g') {
         getElementById: get, documentElement: { lang: 'it' }
     });
     const data = { canWrite: !channel, memberCount: 2, items: [], authors: { alice: 'Alice' } };
-    const calls = [], writes = [], sealed = [];
+    const calls = [], writes = [], sealed = [], failures = [], prompts = [];
     const people = {
         lookup: () => () => {},
         element: (_tag, cls, text) => Object.assign(new Control(), { className: cls, textContent: text }),
         async request(path, options) {
             calls.push([path, options?.method]);
-            if (options?.method === 'POST') writes.push({path, body:options.body});
+            if (options?.method === 'POST') {
+                writes.push({path, body:options.body});
+                if (failures.length) throw failures.shift();
+            }
             if (path.includes('/history')) return { ...data, items: data.items.slice() };
             if (path.endsWith('/members')) return [{ userId:'bob', username:'Bob' }, {userId:'alice', username:'Alice'}];
             if (path.startsWith('/web/groups?')) return [{ group_id: 'g', name: 'Group', member_count: 2, owner_id: 'alice' }];
@@ -67,7 +70,8 @@ function client(channel, search = '?room=g') {
             return 'e2e1:opaque';
         }
     };
-    const window = { AphroditePeople: people, t: key => key, APHRODITE: { meId: 'bob' }, ChatE2EE:e2ee };
+    const window = { AphroditePeople: people, t: key => key, APHRODITE: { meId: 'bob' }, ChatE2EE:e2ee,
+        confirm(text) { prompts.push(text); return data.agree; } };
     const tasks = new Map();
     function setTimeout(fn, ms) { tasks.set(fn, ms); return fn; }
     async function flush() {
@@ -84,7 +88,7 @@ function client(channel, search = '?room=g') {
         document, window, AbortController, URLSearchParams, location: { search }, history: { replaceState() {} },
         setTimeout, clearTimeout: fn => tasks.delete(fn)
     });
-    return { data, calls, get, opener, change, flush, e2ee, writes, sealed };
+    return { data, calls, get, opener, change, flush, e2ee, writes, sealed, document, failures, prompts };
 }
 
 const post = { _id: 'p', from: 'alice', message: 'Hello', timestamp: '2026-01-01 10:00:00' };
@@ -117,6 +121,52 @@ test('a missing recipient key leaves the draft in place and never posts plaintex
     assert.equal(ui.writes.length, 0);
     assert.equal(ui.get('roomMessage').value, 'Keep this on the device');
     assert.equal(ui.get('roomStatus').dataset.key, 'ui.chat.send_failed');
+});
+
+test('a recipient returning during submission allows one approved retry with freshly sealed content', async () => {
+    const ui = client(false);
+    await settle();
+    ui.data.agree = true;
+    let generation = 0;
+    ui.e2ee.seal = async () => 'e2e1:roster-' + ++generation;
+    ui.failures.push({status:409});
+    await submit(ui, '@Alice hello');
+    assert.equal(ui.prompts.length, 1);
+    assert.deepEqual(ui.writes.map(w => w.body.get('message')), ['e2e1:roster-1', 'e2e1:roster-2']);
+    assert.deepEqual(ui.writes[1].body.getAll('mentions'), ['alice']);
+    assert.equal(ui.get('roomMessage').value, '');
+
+    ui.failures.push({status:409}, {status:409});
+    await submit(ui, 'still typing');
+    assert.equal(ui.writes.length, 4);
+    assert.equal(ui.prompts.length, 2);
+    assert.equal(ui.get('roomMessage').value, 'still typing');
+});
+
+test('a declined retry or an ambiguous delivery error preserves the draft without a second send', async () => {
+    const ui = client(false);
+    await settle();
+    ui.failures.push({status:409}, new Error('network interrupted'));
+    await submit(ui, 'declined');
+    assert.equal(ui.writes.length, 1);
+    assert.equal(ui.get('roomMessage').value, 'declined');
+    ui.data.agree = true;
+    await submit(ui, 'interrupted');
+    assert.equal(ui.prompts.length, 1);
+    assert.equal(ui.writes.length, 2);
+    assert.equal(ui.get('roomMessage').value, 'interrupted');
+});
+
+test('an archive import refreshes an anchored group message without losing the draft', async () => {
+    const ui = client(false, '?room=g&messageId=p');
+    await settle();
+    ui.get('roomMessage').value = 'keep this';
+    ui.data.items.push({...post, message:'e2e1:opaque'});
+    ui.document.dispatchEvent(new Event('chat-history-restored'));
+    await settle();
+    assert.equal(ui.calls.at(-1)[0], '/web/groups/g/history?messageId=p');
+    assert.equal(ui.get('roomMessages').children[0].children[1].textContent, 'Decoded');
+    assert.equal(ui.get('roomMessage').value, 'keep this');
 });
 
 test('broadcast channels retain their existing sender and never invoke group encryption', async () => {

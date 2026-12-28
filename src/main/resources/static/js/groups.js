@@ -11,6 +11,10 @@
         it: 'Prima della cifratura end-to-end',
         ru: 'До сквозного шифрования'
     }[document.documentElement.lang.split(/[_-]/)[0]] || 'Before end-to-end encryption';
+    const retryRecipients = {
+        it: 'Invio rifiutato. Potrebbero essere cambiati i partecipanti o i dispositivi. Vuoi riprovare con i destinatari aggiornati?',
+        ru: 'Сообщение отклонено. Участники или устройства могли измениться. Повторить отправку с обновлённым списком получателей?'
+    }[document.documentElement.lang.split(/[_-]/)[0]] || 'Send rejected. Members or devices may have changed. Retry with the updated recipients?';
     const index = get('roomIndex');
     const list = index.querySelector('.contact-list');
     const buttons = new Map(Array.from(list.querySelectorAll('.room-open'), btn => [btn.dataset.groupId, btn]));
@@ -423,6 +427,11 @@
     }
 
     document.addEventListener('visibilitychange', reconcile);
+    document.addEventListener('chat-history-restored', () => {
+        if (channel || !active) return;
+        active.forceFocus = !!active.focusId;
+        load(active);
+    });
     document.addEventListener('aphrodite-connected', () => {
         connected = true;
         reconcile();
@@ -480,16 +489,27 @@
         const submit = composer.querySelector('button');
         submit.disabled = true;
         try {
-            const body = await textBody(room, draft, room.reply);
+            const reply = room.reply;
+            const body = await textBody(room, draft, reply);
             if (room !== active) return;
-            await request(room.base + '/send', {method:'POST', body});
+            try {
+                await request(room.base + '/send', {method:'POST', body});
+            } catch (error) {
+                // A 409 rejects the envelope before persistence. A lost response could
+                // mean the message was saved, so never retry other errors implicitly.
+                const unchanged = () => room === active && room.canWrite && input.value === draft && room.reply === reply;
+                if (room.channel || error.status !== 409 || !unchanged() || !window.confirm(retryRecipients)) throw error;
+                const fresh = await textBody(room, draft, reply);
+                if (!unchanged()) throw error;
+                await request(room.base + '/send', {method:'POST', body:fresh});
+            }
             if (drafts.get(room.id) === draft) drafts.delete(room.id);
             if (room.id === active?.id ? input.value === draft : !drafts.has(room.id)) {
                 window.AphroditeLocal?.clear('room:' + room.id, draft);
             }
             if (room.id === active?.id) {
                 if (input.value === draft) input.value = '';
-                tools?.clearReply(active);
+                if (active.reply === reply) tools?.clearReply(active);
                 liveEnd(active);
                 input.focus();
             }

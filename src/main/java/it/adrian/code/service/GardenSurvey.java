@@ -53,7 +53,8 @@ public class GardenSurvey {
         long since = row.getLong("since");
         int day = now >= since+7*DAY && now < since+14*DAY ? 7 :
                 now >= since+30*DAY && now < since+37*DAY ? 30 : 0;
-        if (day == 0 || row.containsKey("answered"+day)) return null;
+        if (day == 0 || row.containsKey("answered"+day) || (day == 30 && !row.getBoolean("answered7",false)))
+            return null;
         Set<String> candidates = new HashSet<>();
         if (day == 7) {
             for (var room : rooms.find(and(eq("garden.attended",me), ne("garden.cancelled",true),
@@ -63,6 +64,12 @@ public class GardenSurvey {
             }
         } else candidates.addAll(ids(row,"wave7"));
         candidates.remove(me);
+        // Existing hosts and moderators can attend the same event without entering the pilot.
+        if (invites.active() && !candidates.isEmpty()) {
+            var invited = study.find(and(in("_id",candidates),eq("invited",true)))
+                    .projection(include("_id")).map(d -> d.getString("_id")).into(new HashSet<String>());
+            candidates.retainAll(invited);
+        }
         var self = users.find(eq("_id",me)).projection(include("enemies")).first();
         var choices = new ArrayList<Choice>();
         for (var peer : users.find(and(in("_id",candidates),ne("banned",true),exists("deleting",false)))
@@ -74,28 +81,43 @@ public class GardenSurvey {
 
     public void answer(String me, Answer answer, long now) {
         var question = question(me, now);
-        if (question == null || answer.day() != question.day() || answer.people() == null ||
+        if (question == null || answer == null || answer.day() != question.day() || answer.people() == null ||
                 answer.people().size() > question.people().size() ||
                 !question.people().stream().map(Choice::id).toList().containsAll(answer.people()))
             throw ApiException.badRequest("invalid survey response");
         var selected = answer.people().stream().distinct().toList();
         String key = "answered"+question.day();
+        // Day 30 can only select from this person's day-7 choices. Keep that intersection
+        // in place of the first list, including when the participant replies "nobody".
+        var choices = answer.day() == 7 ? set("wave7",selected) : combine(unset("wave7"),set("wave30",selected));
         if (study.updateOne(and(eq("_id",me),exists(key,false)),
-                combine(set(key,true),set("wave"+question.day(),selected))).getModifiedCount() == 0)
+                combine(set(key,true),choices)).getModifiedCount() == 0)
             throw ApiException.badRequest("response already recorded");
-        if (answer.day() == 30) count(me,selected);
+        if (answer.day() == 30) settle(me,selected,now);
     }
 
-    // The second of a pair to submit discovers the match. The boolean counts each person once.
-    private void count(String me, List<String> selected) {
-        if (selected.isEmpty()) return;
-        var ids = new HashSet<String>();
-        for (var match : study.find(and(in("_id",selected),eq("wave7",me),eq("wave30",me)))
-                .projection(include("_id"))) ids.add(match.getString("_id"));
-        if (!ids.isEmpty()) {
-            ids.add(me);
-            study.updateMany(in("_id",ids),set("matched",true));
+    // Both sides must select each other twice. Persist idempotent flags before
+    // discarding nominations so the hourly task can resume an interrupted write.
+    private void settle(String me, List<String> selected, long now) {
+        var pending = new HashSet<String>();
+        var matched = new HashSet<String>();
+        for (var peer : study.find(and(in("_id",selected),eq("answered7",true)))
+                .projection(include("since","answered30","wave30"))) {
+            if (peer.getBoolean("answered30",false)) {
+                if (ids(peer,"wave30").contains(me)) matched.add(peer.getString("_id"));
+            } else if (now < peer.getLong("since") + 37*DAY) {
+                pending.add(peer.getString("_id"));
+            }
         }
+        if (!matched.isEmpty()) {
+            matched.add(me);
+            study.updateMany(in("_id",matched),set("matched",true));
+        }
+        // A pending peer may submit between our read and cleanup. Leave both sides
+        // untouched for that pair. The later submitter will complete the comparison.
+        var resolved = selected.stream().filter(id -> !pending.contains(id)).toList();
+        if (!resolved.isEmpty()) study.updateOne(eq("_id",me),pullAll("wave30",resolved));
+        study.updateMany(and(eq("wave30",me),nin("_id",pending)),pull("wave30",me));
     }
 
     public Totals totals() {
@@ -110,13 +132,10 @@ public class GardenSurvey {
     public void prune() { prune(System.currentTimeMillis()); }
 
     void prune(long now) {
-        // Allow peers enrolled up to a week apart to finish the second seven-day window.
-        var expired = and(lte("since",now-44*DAY),or(exists("wave7"),exists("wave30")));
-        for (var row : study.find(expired)) {
-            String id = row.getString("_id");
-            count(id, ids(row,"wave30"));
-            study.updateOne(eq("_id",id),combine(unset("wave7"),unset("wave30")));
-        }
+        study.updateMany(and(exists("wave7"),or(eq("answered30",true),lte("since",now-37*DAY))),unset("wave7"));
+        for (var row : study.find(exists("wave30.0")).projection(include("wave30")))
+            settle(row.getString("_id"),ids(row,"wave30"),now);
+        study.updateMany(size("wave30",0),unset("wave30"));
     }
 
     static void erase(MongoDatabase db, String id) {
@@ -124,6 +143,7 @@ public class GardenSurvey {
         entries.deleteOne(eq("_id",id));
         entries.updateMany(or(eq("wave7",id),eq("wave30",id)),combine(pull("wave7",id),pull("wave30",id)));
         db.getCollection(GROUPS).updateMany(exists("garden"),
-                combine(pull("garden.remind",id),pull("garden.attended",id),pull("garden.removed",id)));
+                combine(pull("garden.remind",id),pull("garden.attended",id),pull("garden.removed",id),
+                        pull("garden.solo",id)));
     }
 }

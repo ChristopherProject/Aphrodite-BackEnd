@@ -19,6 +19,8 @@ try {
     const stamp = await a.evaluate(() => window.GardenModel.localStamp(new Date(Date.now()+600000)));
     await form.locator('[name=start]').fill(stamp);
     await form.locator('[name=capacity]').fill('2');
+    await form.locator('[name=area]').selectOption('bergamo');
+    await form.locator('[name=soloSeats]').fill('1');
     await form.locator('[name=weeks]').fill('2');
     const created = a.waitForResponse(r => r.url().endsWith('/web/garden/events'));
     await form.locator('[type=submit]').click();
@@ -27,13 +29,17 @@ try {
     const action = (p, key) => p.locator('#gardenDetail [data-action="'+key+'"]');
     await action(a,'join').waitFor();
     await b.goto(guest.origin+'/garden',{waitUntil:'domcontentloaded'});
+    await b.locator('#gardenArea').selectOption('bergamo');
     await b.locator('[data-event-id="'+id+'"] .garden-open').click();
+    assert.equal(await action(b,'reserve').isEnabled(),false);
+    await b.locator('#gardenSolo').check();
     await action(b,'reserve').click();
     await action(b,'join').waitFor();
     assert.equal((await read(guest)).events.find(v=>v.id===id).remaining,0);
     await action(b,'remind').click();
     await b.locator('#gardenDetail [data-action=remind][aria-pressed=false]').waitFor();
     await action(b,'repeat').click();
+    await b.locator('#gardenSolo').check();
     await action(b,'reserve').click();
     await action(b,'leave').waitFor();
     const at = user => user.origin+'/garden?event='+id;
@@ -69,5 +75,7 @@ try {
     await go(guest,guest.origin+'/garden?view=calendar');
     await b.locator('[data-event-id="'+id+'"]').waitFor();
     assert.equal((await read(guest)).events.filter(v=>v.title===title && v.joined).length,2);
-    console.log('GARDEN_OK signup discovery booking reminder weekly_rebooking check_in group_chat opt_in_report reciprocal_contact calendar');
+    await go(guest,guest.origin+'/garden?view=create');
+    await b.locator('#gardenNew[open]').waitFor();
+    console.log('GARDEN_OK signup discovery area solo_booking reminder weekly_rebooking check_in group_chat opt_in_report reciprocal_contact calendar deep_link');
 } finally { await browser.close(); }

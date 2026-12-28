@@ -29,6 +29,7 @@ public class GardenService {
     static final int NOTICE = 15 * 60_000;
     private static final Set<String> TOPICS = Set.of("gaming","art","coding","music","film","books","sport","other");
     private static final Set<String> INTENTS = Set.of("", "friends", "collab", "both");
+    private static final Set<String> AREAS = Set.of("online", "milano", "bergamo");
     private final MongoCollection<Document> rooms, users, activity;
     private final GroupRepository groups;
     private final SocialService social;
@@ -54,11 +55,21 @@ public class GardenService {
 
     public record Profile(List<String> interests, String intent) {}
     public record Plan(String title, String task, String interest, long start, int duration, int capacity,
-                       boolean micOptional, int weeks, String zone) {}
+                       boolean micOptional, int weeks, String zone, String area, int soloSeats) {
+        public Plan {
+            if (area == null) area = "online";
+        }
+
+        public Plan(String title, String task, String interest, long start, int duration, int capacity,
+                    boolean micOptional, int weeks, String zone) {
+            this(title, task, interest, start, duration, capacity, micOptional, weeks, zone, "online", 0);
+        }
+    }
     public record Person(String id, String username, String intent, boolean attended, String contact) {}
     public record Event(String id, String title, String task, String interest, long start, int duration, int capacity,
                         int remaining, boolean micOptional, String series, String hostId, String host, boolean joined,
-                        boolean attended, boolean remind, boolean cancelled, List<Person> people) {}
+                        boolean attended, boolean remind, boolean cancelled, List<Person> people,
+                        String area, int soloRemaining, boolean onlySolo) {}
     public record Overview(List<String> interests, String intent, List<Event> events, GardenSurvey.Question survey) {}
 
     static List<String> topics(List<String> values) {
@@ -136,11 +147,14 @@ public class GardenService {
                         ids(data,"attended").contains(id), relationship(self, person)));
             }
             int capacity = data.getInteger("capacity");
+            int remaining = Math.max(0, capacity - members.size());
+            int solo = soloRemaining(data, members, remaining);
             cards.add(new Event(row.getString("_id"), row.getString("name"), row.getString("description"),
                     data.getString("interest"), data.getLong("start"), data.getInteger("duration"), capacity,
-                    Math.max(0, capacity - members.size()), data.getBoolean("micOptional"), data.getString("series"),
+                    remaining, data.getBoolean("micOptional"), data.getString("series"),
                     owner, host.getString("username"), joined, joined && ids(data,"attended").contains(me),
-                    joined && ids(data,"remind").contains(me), data.getBoolean("cancelled",false), roster));
+                    joined && ids(data,"remind").contains(me), data.getBoolean("cancelled",false), roster,
+                    data.get("area", "online"), solo, solo > 0 && solo == remaining));
         }
         cards.sort(Comparator.comparingLong(Event::start));
         return new Overview(ids(self,"garden_interests"), intent(self), cards, surveys.question(me, now));
@@ -153,6 +167,8 @@ public class GardenService {
 
     static List<Long> occurrences(Plan plan, long now) {
         if (plan.interest() == null || !TOPICS.contains(plan.interest()) || plan.capacity() < 2 || plan.capacity() > 12
+                || !AREAS.contains(plan.area()) || plan.soloSeats() < 0 || plan.soloSeats() >= plan.capacity()
+                || !plan.micOptional() && plan.capacity() > 6
                 || plan.duration() < 15 || plan.duration() > 240 || plan.start() <= now || plan.start() > now + 180 * DAY
                 || plan.weeks() < 1 || plan.weeks() > 8 || plan.zone() == null || plan.zone().length() > 80)
             throw ApiException.badRequest("invalid event parameters");
@@ -176,6 +192,7 @@ public class GardenService {
             var data = new Document("series", series).append("interest",plan.interest()).append("start", start)
                     .append("end", start + plan.duration() * 60_000L).append("duration",plan.duration())
                     .append("capacity",plan.capacity()).append("micOptional",plan.micOptional())
+                    .append("area",plan.area()).append("soloSeats",plan.soloSeats()).append("solo",List.of())
                     .append("remind", List.of(me)).append("attended", List.of());
             batch.add(new Document("_id", new ObjectId().toHexString()).append("owner_id",me)
                     .append("members",List.of(me)).append("writers",List.of(me)).append("is_channel",false)
@@ -198,29 +215,47 @@ public class GardenService {
     }
 
     public void join(String me, String id) {
+        join(me, id, false);
+    }
+
+    public void join(String me, String id, boolean solo) {
         // A concurrent booking can change the roster while seats are still available.
         for (int attempt = 0; attempt < 12; attempt++) {
-            if (reserve(me,id)) return;
+            if (reserve(me,id,solo)) return;
         }
         throw conflict();
     }
 
-    private boolean reserve(String me, String id) {
+    // Unused reserved seats are part of the total. Count only current members and
+    // never expose their individual choices in the event or the public roster.
+    private static int soloRemaining(Document data, List<String> members, int remaining) {
+        int reserved = data.getInteger("soloSeats", 0);
+        for (String id : ids(data, "solo")) if (members.contains(id)) reserved--;
+        return Math.min(remaining, Math.max(0, reserved));
+    }
+
+    private boolean reserve(String me, String id, boolean solo) {
         var room = room(id);
         var members = ids(room,"members");
+        var data = room.get("garden", Document.class);
+        if (data.getBoolean("cancelled",false) || data.getLong("end") <= System.currentTimeMillis()
+                || ids(data,"removed").contains(me)) throw conflict();
         if (members.contains(me)) return true;
         var keys = new HashSet<>(members);
         keys.add(me);
         var batch = profiles(keys);
         if (members.stream().anyMatch(member -> blocked(batch.get(me), batch.get(member)))) throw missing();
-        var data = room.get("garden", Document.class);
-        if (members.size() >= data.getInteger("capacity") || data.getBoolean("cancelled",false)
-                || data.getLong("end") <= System.currentTimeMillis() || ids(data,"removed").contains(me)) throw conflict();
-        // Compare the entire roster checked for blocks, not just its length.
+        int freeCount = data.getInteger("capacity") - members.size();
+        int held = soloRemaining(data, members, freeCount);
+        if (freeCount <= 0 || !solo && held == freeCount) throw conflict();
+        // Check both arrays, including a leave/rejoin with a different choice.
         Bson free = and(eq("_id",id),eq("members",members),ne("garden.removed",me),
+                eq("garden.solo", data.get("solo")),
                 gt("garden.end",System.currentTimeMillis()),ne("garden.cancelled",true));
-        if (rooms.updateOne(free, combine(addToSet("members",me),addToSet("writers",me),addToSet("garden.remind",me)))
-                .getModifiedCount() != 1) return false;
+        List<Bson> changes = new ArrayList<>(List.of(addToSet("members",me),addToSet("writers",me),
+                addToSet("garden.remind",me)));
+        if (solo && held > 0) changes.add(addToSet("garden.solo",me));
+        if (rooms.updateOne(free, combine(changes)).getModifiedCount() != 1) return false;
         events.notifyRoom(id, true, null);
         return true;
     }
@@ -228,6 +263,7 @@ public class GardenService {
     public void leave(String me, String id) {
         room(id);
         if (!groups.removeMember(id, me)) throw conflict();
+        activity.deleteMany(and(eq("owner",me),in("kind","garden","gardenCancelled"),eq("room",id)));
         events.notifyRoom(id, true, me);
     }
 
@@ -239,6 +275,7 @@ public class GardenService {
         var before = rooms.findOneAndUpdate(and(joined(me,id), eq("owner_id",me),gt("garden.end",System.currentTimeMillis())),
                 combine(set("garden.cancelled",true),unset("garden.remind")));
         if (before == null) throw missing();
+        activity.deleteMany(and(eq("kind","garden"),eq("room",id)));
         for (var user : ids(before,"members")) alert(before, user, "gardenCancelled");
         events.notifyRoom(id,true,null);
     }

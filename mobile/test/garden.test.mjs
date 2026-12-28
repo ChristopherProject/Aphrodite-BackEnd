@@ -27,8 +27,8 @@ function page(items = [meeting]) {
         }
     });
     const call = runInContext(source, context);
-    const run = async (action = 'list', id = 'room-0', enabled = false) =>
-        JSON.parse(await call(site, action, id, enabled));
+    const run = async (action = 'list', id = 'room-0', enabled = false, view) =>
+        JSON.parse(await call(site, action, id, enabled, view));
     return {window, context, requests, run};
 }
 
@@ -66,6 +66,62 @@ test('agenda puts the next meeting first and closes past or cancelled meetings',
     assert.equal(events[2].canAttend, false);
     assert.deepEqual(events.slice(3).map(e => e.id), ['cancelled','past']);
     assert.ok(events.slice(3).every(e => !e.active && !e.canAttend && !e.canBook));
+});
+
+test('Explore prioritizes open check-ins and interests, and excludes unavailable dates', async () => {
+    const {run} = page([
+        {...meeting, id:'early', interest:'film', start:now + 30*minute},
+        {...meeting, id:'art', start:now + 35*minute},
+        {...meeting, id:'live', interest:'other', start:now - 2*minute},
+        {...meeting, id:'unavailable', remaining:0},
+        {...meeting, id:'already', remaining:0, joined:true},
+        {...meeting, id:'past', start:now - 40*minute, joined:true},
+        {...meeting, id:'cancelled', joined:true, cancelled:true}
+    ]);
+    const explore = await run('list', '', false, 'explore');
+    assert.deepEqual(explore.events.map(e => e.id), ['live','already','art','early']);
+    const calendar = await run('list', '', false, 'calendar');
+    assert.deepEqual(calendar.events.map(e => e.id), ['already','cancelled','past']);
+});
+
+test('a completed date can reserve the next available one independently of contact requests', async () => {
+    const series = {...meeting, series:'art-lab'};
+    const {run,requests} = page([
+        {...series, id:'first', start:now - 30*minute, joined:true, attended:true,
+            people:[{id:'a', username:'Private name', attended:true}]},
+        {...series, id:'cancelled', cancelled:true},
+        {...series, id:'full', remaining:0},
+        {...series, id:'elsewhere', series:'other-lab'},
+        {...series, id:'later', start:now + 4*60*minute},
+        {...series, id:'next', start:now + 3*60*minute, onlySolo:true, soloRemaining:1, area:'bergamo'}
+    ]);
+    const {events} = await run('list', '', false, 'calendar');
+    assert.equal(events.length, 1);
+    const [card] = events;
+    assert.match(card.details, /richieste di contatto/);
+    assert.match(card.next, /Bergamo/);
+    assert.deepEqual(card.booking, {id:'next', soloAvailable:true, onlySolo:true});
+    assert.equal(card.calendar, null);
+    assert.doesNotMatch(JSON.stringify(card), /Private name/);
+    await run('joinSolo', card.booking.id, false, 'calendar');
+    assert.deepEqual(requests.map(r => r.method + ' ' + r.path),
+        ['GET /web/garden', 'POST /web/garden/events/next/join', 'GET /web/garden']);
+    assert.deepEqual(JSON.parse(requests[1].body), {solo:true});
+});
+
+test('repeat dates already in the calendar have no duplicate booking action', async () => {
+    const {run} = page([
+        {...meeting, id:'done', series:'s', joined:true, start:now - 35*minute},
+        {...meeting, id:'booked', series:'s', joined:true, remaining:0, area:'milano'},
+        {...meeting, id:'available', series:'s', start:now + 90*minute, remaining:3, soloRemaining:1}
+    ]);
+    const {events:[booked, available, done]} = await run();
+    assert.match(done.next, /Già in agenda/);
+    assert.equal(done.booking, null);
+    assert.equal(available.calendar, null);
+    assert.deepEqual(available.booking, {id:'available', soloAvailable:true, onlySolo:false});
+    assert.match(available.timing, /Online/);
+    assert.deepEqual(booked.calendar, {area:'Milano', start:meeting.start, end:meeting.start + 30*minute});
 });
 
 test('seat and reminder changes reload the server state, check-in opens the assigned room', async () => {

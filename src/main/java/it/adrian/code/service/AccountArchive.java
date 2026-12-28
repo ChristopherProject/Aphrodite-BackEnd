@@ -77,7 +77,7 @@ public class AccountArchive {
             rows(out, "calls", CALLS, or(eq("from", id), eq("to", id)), null,
                     "from", "to", "mode", "created_at", "answered_at", "updated_at", "status");
             rows(out, "groups", GROUPS, eq("members", id), null, "name", "description", "is_channel", "owner_id",
-                    "garden.start", "garden.interest", "garden.duration", "garden.cancelled");
+                    "garden.start", "garden.interest", "garden.duration", "garden.cancelled", "garden.area");
             rows(out, "gardenSurvey", GardenSurvey.STUDY, eq("_id",id), null,
                     "since","answered7","answered30","wave7","wave30");
             rows(out, "posts", PostRepository.COLLECTION, eq("author_id", id), null,

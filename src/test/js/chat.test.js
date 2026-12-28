@@ -89,6 +89,20 @@ function client(respond) {
     return { ...elements, window, document, requests, timers, tick, select, fire, send: () => fire('sendBtn:click') };
 }
 
+test('an import refreshes an open direct conversation without discarding the draft', async () => {
+    let text = 'Unavailable';
+    const ui = client(() => Response.json({items:[{...row(1), message:text}], hasMore:false}));
+    await ui.select('bob');
+    await settle();
+    assert.match(ui.messages.firstElementChild.html, /Unavailable/);
+    ui.messageInput.value = 'in progress';
+    text = 'History restored';
+    await ui.fire('document:chat-history-restored');
+    await settle();
+    assert.match(ui.messages.firstElementChild.html, /History restored/);
+    assert.equal(ui.messageInput.value, 'in progress');
+});
+
 test('SSE reads one changed row, preserves scroll and handles edits and deletes', async () => {
     const items = Array.from({ length: 50 }, (_, i) => row(100 + i));
     let change = row(150);

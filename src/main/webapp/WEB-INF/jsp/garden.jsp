@@ -43,7 +43,19 @@
                 <span><spring:message code="ui.garden.interests"/></span>
             </button>
         </div>
-        <div id="gardenFilters" role="group" aria-label="<spring:message code='ui.garden.interests'/>"></div>
+        <div id="gardenDiscovery">
+            <div id="gardenFilters" role="group" aria-label="<spring:message code='ui.garden.interests'/>"></div>
+            <div class="garden-where">
+                <label for="gardenArea"><spring:message code="ui.garden.where"/></label>
+                <select id="gardenArea">
+                    <option value=""><spring:message code="ui.garden.anywhere"/></option>
+                    <c:forEach var="place" items="online,milano,bergamo">
+                        <option value="${place}"><spring:message code="ui.garden.${place}"/></option>
+                    </c:forEach>
+                </select>
+                <label class="garden-line"><input id="gardenTonight" type="checkbox"><spring:message code="ui.garden.todayOnly"/></label>
+            </div>
+        </div>
         <p id="gardenStatus" role="status"><spring:message code="ui.feed.loading"/></p>
         <button id="gardenRetry" class="garden-button" type="button" hidden><spring:message code="ui.garden.refresh"/></button>
         <div id="gardenEvents"></div>
@@ -90,15 +102,28 @@
             <input name="start" type="datetime-local" required>
             <small id="gardenZone"></small>
         </label>
+        <label><spring:message code="ui.garden.where"/>
+            <select name="area">
+                <c:forEach var="place" items="online,milano,bergamo">
+                    <option value="${place}"><spring:message code="ui.garden.${place}"/></option>
+                </c:forEach>
+            </select>
+            <small><spring:message code="ui.garden.areaHint"/></small>
+        </label>
         <div class="garden-fields">
             <label><spring:message code="ui.garden.duration"/><input type="number" min="15" max="240" required value="45" name="duration"></label>
             <label><spring:message code="ui.garden.capacity"/><input type="number" min="2" max="12" required value="4" name="capacity"></label>
         </div>
+        <label><spring:message code="ui.garden.soloSeats"/>
+            <input name="soloSeats" type="number" min="0" max="3" value="0" required>
+            <small><spring:message code="ui.garden.soloHint"/></small>
+        </label>
         <label><spring:message code="ui.garden.weeks"/>
             <input name="weeks" type="number" min="1" max="8" value="1" required>
             <small><spring:message code="ui.garden.weekHint"/></small>
         </label>
         <label class="garden-line"><input type="checkbox" name="micOptional" checked><spring:message code="ui.garden.silent"/></label>
+        <small><spring:message code="ui.garden.callLimit"/></small>
         <p role="status"></p>
         <button type="submit" class="primary"><spring:message code="ui.garden.publish"/></button>
     </form>

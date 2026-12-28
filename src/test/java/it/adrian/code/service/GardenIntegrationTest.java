@@ -171,6 +171,68 @@ class GardenIntegrationTest {
         assertThrows(ApiException.class, () -> garden.contact("b",id,"a"));
     }
 
+    @Test void reservedSeatsAreIndependentAcrossDatesAndReturnOnDeparture() {
+        var plan = new GardenService.Plan("Playtest","Find the door","gaming",
+                now+300_000,30,3,true,2,"Europe/Rome","milano",1);
+        String id = garden.create("a",plan);
+        garden.join("b",id);
+        var cards = garden.overview("c").events();
+        assertEquals("milano",cards.get(0).area());
+        assertEquals(1,cards.get(0).remaining());
+        assertTrue(cards.get(0).onlySolo());
+        assertFalse(cards.get(1).onlySolo());
+        assertTrue(cards.get(0).people().isEmpty());
+        assertThrows(ApiException.class, () -> garden.join("c",id));
+        garden.join("c",id,true);
+        garden.join("c",id,true);
+        assertThrows(ApiException.class, () -> garden.join("d",id,true));
+        garden.reminders();
+        garden.leave("c",id);
+        assertEquals(0,db.getCollection("activity").countDocuments(and(eq("owner","c"),eq("room",id))));
+        assertEquals(1,garden.overview("d").events().get(0).soloRemaining());
+        assertThrows(ApiException.class, () -> garden.join("d",id));
+        garden.join("d",id,true);
+        garden.join("d",cards.get(1).id());
+        assertEquals(0,garden.overview("d").events().get(0).soloRemaining());
+        assertEquals(1,garden.overview("d").events().get(1).soloRemaining());
+        garden.cancel("a",id);
+        assertThrows(ApiException.class, () -> garden.join("d",id,true));
+        assertEquals(0,db.getCollection("activity").countDocuments(and(eq("kind","garden"),eq("room",id))));
+    }
+
+    @Test void twoOrdinaryBookingsCannotUseTheSeatHeldForASoloGuest() throws Exception {
+        String id = garden.create("a",new GardenService.Plan("Playtest","Test","gaming",
+                now+300_000,30,3,true,1,"Europe/Rome","bergamo",1));
+        var pool = Executors.newFixedThreadPool(2);
+        var barrier = new CyclicBarrier(2);
+        try {
+            var pending = new ArrayList<Future<Boolean>>();
+            for (String user : List.of("b","c")) pending.add(pool.submit(() -> {
+                barrier.await(10,TimeUnit.SECONDS);
+                try { garden.join(user,id); return true; }
+                catch (ApiException conflict) { return false; }
+            }));
+            assertNotEquals(pending.get(0).get(), pending.get(1).get());
+        } finally { pool.shutdownNow(); }
+        garden.join("d",id,true);
+        assertEquals(3,groups.memberIds(id).size());
+    }
+
+    @Test void rejectUnknownLocationsAndImpossibleQuotasAndReadEarlierEvents() {
+        assertThrows(ApiException.class, () -> garden.create("a",new GardenService.Plan("Test","Task","art",
+                now+300_000,45,2,true,1,"Europe/Rome","online",2)));
+        assertThrows(ApiException.class, () -> garden.create("a",new GardenService.Plan("Test","Task","art",
+                now+300_000,45,2,true,1,"Europe/Rome","address",0)));
+        assertThrows(ApiException.class, () -> garden.create("a",new GardenService.Plan("Test","Task","art",
+                now+300_000,45,7,false,1,"Europe/Rome","online",0)));
+        String id = create(2,1);
+        db.getCollection(GROUPS).updateOne(eq("_id",id),
+                combine(unset("garden.area"),unset("garden.solo"),unset("garden.soloSeats")));
+        assertEquals("online",garden.overview("b").events().get(0).area());
+        garden.join("b",id);
+        assertTrue(garden.overview("b").events().get(0).joined());
+    }
+
     @Test void doubleReciprocityCountsEachPersonOnceAndExpiresNames() {
         String id = create(4,1);
         for (String user : List.of("a","b","c")) {

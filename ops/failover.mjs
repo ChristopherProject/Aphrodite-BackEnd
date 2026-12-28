@@ -28,9 +28,7 @@ try {
     const { alice, bob } = await makePair(browser, true);
     const page = bob.page;
     // Identify the exact replica holding this stream through the CI-only Nginx header.
-    const streaming = page.waitForResponse(r => r.url().endsWith('/web/events') && r.ok());
-    await page.reload({ waitUntil: 'domcontentloaded' });
-    const current = (await streaming).headers()['x-aphrodite-upstream'];
+    const current = bob.upstream;
     const primary = await nodeAt(8080);
     const secondary = await nodeAt(8081);
     assert.ok(current === primary || current === secondary, 'Identify serving node');
@@ -41,7 +39,12 @@ try {
     const bubble = text => page.locator('#messages .bubble').filter({ hasText: text });
     await bubble('before failover').waitFor();
     await alice.page.locator('#chatList .contact-name').click();
-    await alice.page.locator('#chatHeader [data-call-mode=audio]').click();
+    // Both clients must have opened the right peer and processed traffic before dialing.
+    await alice.page.locator('#messages .bubble').filter({ hasText: 'before failover' }).waitFor();
+    assert.ok(await send(bob, alice, 'ready to call'));
+    await alice.page.locator('#messages .bubble').filter({ hasText: 'ready to call' }).waitFor();
+    await alice.page.locator(`#chatHeader [data-call-mode=audio][data-call-user="${bob.id}"]`).click();
+    await alice.page.locator('.call-overlay[data-state=outgoing]').waitFor();
     await page.locator('.call-overlay[data-state=incoming] #acceptBtn').click();
     for (const p of [alice.page, page]) {
         await p.locator('.call-overlay[data-state=in-call]').waitFor();

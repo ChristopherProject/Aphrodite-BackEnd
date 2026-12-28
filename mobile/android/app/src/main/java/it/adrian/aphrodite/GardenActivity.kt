@@ -8,6 +8,7 @@ import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.net.Uri
 import android.os.Bundle
+import android.provider.CalendarContract
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup.LayoutParams.MATCH_PARENT
@@ -128,8 +129,9 @@ class GardenActivity : Activity() {
         overlay.addView(ProgressBar(this), FrameLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT, Gravity.CENTER))
         val slot = "window.__garden" + round
         val args = listOf(origin, action, id).joinToString(",") { JSONObject.quote(it) }
+        val view = if (agenda) "calendar" else "explore"
         browser.evaluateJavascript(
-            "$slot = null; ($script)($args,$enabled).then(v => $slot = v); true"
+            "$slot = null; ($script)($args,$enabled,'$view').then(v => $slot = v); true"
         ) { poll(round, slot, 130) }
     }
 
@@ -178,23 +180,27 @@ class GardenActivity : Activity() {
         }
         control("Aggiorna") { load() }
         control("Interessi") { navigate("/garden?view=preferences") }
-        control("Organizza") { navigate("/garden") }
+        control("Organizza") { navigate("/garden?view=create") }
         content.addView(controls)
         if (model.getBoolean("checkIn")) content.addView(
-            button("Racconta com’è andata · Facoltativo", false) { navigate("/garden") })
+            button("Racconta com’è andata · Facoltativo", false) { navigate("/garden?view=survey") })
         val rows = model.getJSONArray("events")
-        var count = 0
-        for (i in 0 until rows.length()) {
-            val event = rows.getJSONObject(i)
-            val joined = event.getBoolean("joined")
-            if (agenda && !joined) continue
-            if (!agenda && (!event.getBoolean("active") || !joined && !event.getBoolean("canBook"))) continue
-            count++
-            content.addView(card(event), LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply {
-                topMargin = dp(15)
-            })
+        // A pilot can have hundreds of dates. Build a small batch at a time.
+        var index = 0
+        val more = button("Mostra altri incontri", false) {}
+        fun appendPage() {
+            content.removeView(more)
+            val end = minOf(index + 12, rows.length())
+            while (index < end) {
+                content.addView(card(rows.getJSONObject(index++)), LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply {
+                    topMargin = dp(15)
+                })
+            }
+            if (index < rows.length()) content.addView(more, MATCH_PARENT, WRAP_CONTENT)
         }
-        if (count == 0) content.addView(label(
+        more.setOnClickListener { appendPage() }
+        appendPage()
+        if (rows.length() == 0) content.addView(label(
             if (agenda) "Non hai ancora prenotato. Trova un incontro in Esplora."
             else "Non ci sono incontri in programma. Proponi tu una serata.", 18))
         overlay.removeAllViews()
@@ -214,12 +220,34 @@ class GardenActivity : Activity() {
             addView(button(title, primary, perform), LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT)
                 .apply { topMargin = dp(5) })
         }
-        if (e.getBoolean("canBook")) row("Prenota un posto", true) { load("join", id) }
+        val followUp = !e.isNull("next")
+        if (followUp) addView(label(e.getString("next"), 15, violet, true))
+        e.optJSONObject("booking")?.let { booking ->
+            val onlySolo = booking.getBoolean("onlySolo")
+            val solo = if (booking.getBoolean("soloAvailable")) {
+                CheckBox(context).apply {
+                    text = if (onlySolo) "Solo per chi viene da solo" else "Vengo da solo"
+                    isChecked = onlySolo
+                    isEnabled = !onlySolo
+                    setTextColor(ink)
+                    minHeight = dp(48)
+                }.also { addView(it) }
+            } else null
+            val action = if (followUp) "Prenota il prossimo incontro" else "Prenota un posto"
+            row(if (onlySolo) "$action come singolo" else action, true) {
+                load(if (onlySolo || solo?.isChecked == true) "joinSolo" else "join", booking.getString("id"))
+            }
+        }
         if (e.getBoolean("canAttend")) row("Entra nel gruppo", true) { load("attend", id) }
         if (e.getBoolean("joined") && e.getBoolean("upcoming")) {
             val next = !e.getBoolean("remind")
             row(if (next) "Attiva promemoria" else "Disattiva promemoria", false) { load("reminder", id, next) }
-            if (!e.getBoolean("host")) row("Libera il posto", false) {
+            e.optJSONObject("calendar")?.let { dates ->
+                row("Aggiungi al calendario", false) { calendar(e.getString("title"), dates) }
+            }
+        }
+        if (e.getBoolean("joined") && e.getBoolean("active") && !e.getBoolean("host")) {
+            row("Libera il posto", false) {
                 val round = generation
                 AlertDialog.Builder(this@GardenActivity).setTitle("Vuoi lasciare l’incontro?")
                     .setNegativeButton("Resta", null).setPositiveButton("Lascia") { _, _ ->
@@ -227,7 +255,21 @@ class GardenActivity : Activity() {
                     }.show()
             }
         }
-        row("Dettagli e partecipanti", false) { navigate("/garden?event=" + Uri.encode(id)) }
+        row(e.getString("details"), false) { navigate("/garden?event=" + Uri.encode(id)) }
+    }
+
+    private fun calendar(title: String, dates: JSONObject) {
+        val insert = Intent(Intent.ACTION_INSERT, CalendarContract.Events.CONTENT_URI).apply {
+            putExtra(CalendarContract.Events.TITLE, title)
+            putExtra(CalendarContract.Events.EVENT_LOCATION, dates.getString("area"))
+            putExtra(CalendarContract.EXTRA_EVENT_BEGIN_TIME, dates.getLong("start"))
+            putExtra(CalendarContract.EXTRA_EVENT_END_TIME, dates.getLong("end"))
+        }
+        try {
+            startActivity(insert)
+        } catch (_: android.content.ActivityNotFoundException) {
+            toast("Nessuna app calendario disponibile.")
+        }
     }
 
     private fun column() = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }

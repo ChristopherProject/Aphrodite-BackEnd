@@ -182,7 +182,7 @@ public class GroupRepository {
                 .append("members", members)
                 .append("writers", new Document("$setUnion", List.of(writers, new Document("$literal", List.of(successor)))));
         if (groups.find(Filters.and(eligible,Filters.exists("garden"))).projection(Projections.include("_id")).first() != null) {
-            for (var field : List.of("garden.remind","garden.attended")) {
+            for (var field : List.of("garden.remind","garden.attended","garden.solo")) {
                 changes.append(field, new Document("$setDifference", List.of(
                         new Document("$ifNull",List.of("$"+field,List.of())),departing)));
             }
@@ -235,6 +235,7 @@ public class GroupRepository {
         if (event != null) {
             changes.add(Updates.pull("garden.remind", userId));
             changes.add(Updates.pull("garden.attended", userId));
+            changes.add(Updates.pull("garden.solo", userId));
             if (!callerId.equals(userId)) changes.add(Updates.addToSet("garden.removed",userId));
         }
         // Revocation also invalidates links that could immediately undo a removal.

@@ -69,13 +69,22 @@ public class WebGardenController {
         return Map.of("ok",true,"id",garden.create(caller.userId(), plan));
     }
 
-    @PostMapping("/web/garden/events/{id}/{action:join|leave|attend|cancel}")
+    public record Booking(boolean solo) {}
+
+    @PostMapping("/web/garden/events/{id}/join")
+    @ResponseBody
+    public Map<String,Boolean> join(@AuthUser AuthenticatedUser caller, @PathVariable String id,
+                                    @RequestBody(required = false) Booking booking) {
+        garden.join(caller.userId(), id, booking != null && booking.solo());
+        return Map.of("ok", true);
+    }
+
+    @PostMapping("/web/garden/events/{id}/{action:leave|attend|cancel}")
     @ResponseBody
     public Map<String,Boolean> change(@AuthUser AuthenticatedUser caller, @PathVariable String id,
                                       @PathVariable String action) {
         String me = caller.userId();
         switch (action) {
-            case "join" -> garden.join(me,id);
             case "leave" -> garden.leave(me,id);
             case "attend" -> garden.attend(me,id);
             case "cancel" -> garden.cancel(me,id);

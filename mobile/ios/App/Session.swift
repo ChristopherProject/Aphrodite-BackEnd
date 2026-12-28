@@ -2,8 +2,19 @@ import SwiftUI
 import WebKit
 
 struct Meeting: Decodable, Identifiable {
-    let id, title, task, status, label, timing, extra: String
-    let joined, host, active, remind, canAttend, canBook, upcoming: Bool
+    struct Booking: Decodable {
+        let id: String
+        let soloAvailable, onlySolo: Bool
+    }
+    struct Dates: Decodable {
+        let start, end: TimeInterval
+        let area: String
+    }
+    let id, title, task, status, label, timing, extra, details: String
+    let booking: Booking?
+    let next: String?
+    let calendar: Dates?
+    let joined, host, active, remind, canAttend, upcoming: Bool
 }
 
 private struct Response: Decodable {
@@ -78,8 +89,9 @@ final class Session: NSObject, ObservableObject, WKNavigationDelegate, WKUIDeleg
         page = destination
         waiting = true
         notice = nil
-        let args: [String: Any] = ["site": origin, "action": action, "id": id, "enabled": enabled]
-        browser.callAsyncJavaScript("return await (\(script))(site, action, id, enabled)",
+        let args: [String: Any] = ["site": origin, "action": action, "id": id, "enabled": enabled,
+                                   "view": destination == .calendar ? "calendar" : "explore"]
+        browser.callAsyncJavaScript("return await (\(script))(site, action, id, enabled, view)",
                                     arguments: args, in: nil, in: .page) { [weak self] value in
             guard let self, current == self.version else { return }
             self.waiting = false
@@ -89,9 +101,7 @@ final class Session: NSObject, ObservableObject, WKNavigationDelegate, WKUIDeleg
                 switch data.status {
                 case "ok":
                     self.checkIn = data.checkIn == true
-                    self.meetings = (data.events ?? []).filter {
-                        destination == .calendar ? $0.joined : ($0.active && ($0.joined || $0.canBook))
-                    }
+                    self.meetings = data.events ?? []
                     self.monitor(current)
                 case "room":
                     guard let room = data.roomId, room == id else { throw URLError(.badServerResponse) }
