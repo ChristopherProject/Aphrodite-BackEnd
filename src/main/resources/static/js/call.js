@@ -57,6 +57,11 @@
     hangupBtn.addEventListener('click', hangup);
     muteBtn.addEventListener('click', toggleMute);
     resumeBtn.addEventListener('click', () => { if (active) playRemote(active); });
+    overlay.addEventListener('cancel', e => {
+        e.preventDefault();
+        if (active?.state === 'incoming') rejectIncomingCall();
+        else hangup();
+    });
     window.addEventListener('pagehide', hangup);
     document.addEventListener('i18n-ready', () => { if (active) renderLabels(active); });
 
@@ -173,6 +178,8 @@
         call.output = mode === 'audio' ? remoteAudio : remoteVideo;
         call.previousFocus = document.activeElement;
         document.dispatchEvent(new Event('aphrodite-call-start'));
+        // Avoid accepting an incoming call with a keystroke meant for the chat.
+        overlay.showModal();
         show(call, offer ? 'incoming' : 'preparing');
         armDeadline(call, 60000);
         return call;
@@ -323,6 +330,8 @@
     function connecting(call) {
         show(call, 'connecting');
         armDeadline(call, 30000);
+        // Start the lease at answer time, even if ICE never finishes connecting.
+        heartbeat(call);
     }
 
     async function playRemote(call) {
@@ -379,7 +388,6 @@
                     call.started = Date.now();
                     call.clock = setInterval(() => renderDuration(call), 1000);
                     renderDuration(call);
-                    heartbeat(call);
                 }
             } else if (connection.connectionState === 'disconnected') {
                 show(call, 'reconnecting');
@@ -449,6 +457,7 @@
         remoteVideo.srcObject = null;
         localVideo.srcObject = null;
         resumeBtn.hidden = true;
+        overlay.close();
         overlay.classList.remove('open');
         delete overlay.dataset.state;
         delete overlay.dataset.mode;
@@ -512,15 +521,17 @@
         hangupBtn.hidden = state === 'incoming';
         muteBtn.hidden = state !== 'in-call' && state !== 'reconnecting';
         if (first || document.activeElement === acceptBtn) {
-            (state === 'incoming' ? acceptBtn : hangupBtn).focus();
+            (state === 'incoming' ? overlay.querySelector('.call-card') : hangupBtn).focus();
         }
     }
 
     function buildOverlay() {
-        const el = document.createElement('div');
+        const el = document.createElement('dialog');
         el.className = 'call-overlay';
+        el.setAttribute('aria-labelledby', 'callName');
+        el.setAttribute('aria-describedby', 'callStatus');
         el.innerHTML = `
-            <section class="call-card" role="dialog" aria-modal="true" aria-labelledby="callName" aria-describedby="callStatus">
+            <section class="call-card" tabindex="-1" autofocus>
                 <div class="call-kind"></div>
                 <div class="call-monogram" aria-hidden="true"></div>
                 <div class="call-title" id="callName"></div>

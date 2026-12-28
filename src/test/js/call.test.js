@@ -15,6 +15,7 @@ function loadCall({ capture, deliver, ...extra } = {}) {
         return Object.assign(new EventTarget(), {
             dataset: {}, classList: { add() {}, remove() {}, contains: () => false },
             querySelector: find, focus() {}, setAttribute(name, value) { this[name] = value; },
+            showModal() { this.open = true; }, close() { this.open = false; },
             click() { this.dispatchEvent(new Event('click')); }
         });
     }
@@ -35,6 +36,7 @@ function loadCall({ capture, deliver, ...extra } = {}) {
         addTrack(track) { this.track = track; }
         createOffer() { return { type: 'offer' }; }
         setLocalDescription() {}
+        setRemoteDescription(description) { this.remoteDescription = description; }
         close() { this.closed = true; }
     }
     vm.runInNewContext(source, {
@@ -135,6 +137,10 @@ test('a voice call sends only the mic, toggles mute and ignores unrelated hangup
     assert.equal(constraints[0].video, false);
     assert.ok(constraints[0].audio);
     assert.equal(user.peer.track, mic);
+    assert.ok(!user.requests.includes('/web/call/1/heartbeat'));
+    signal({ type: 'answer', callId: '1', from: 'bob', sdp: { type: 'answer', sdp: 'm=audio 9 RTP/SAVPF 111' } });
+    await settle();
+    assert.ok(user.requests.includes('/web/call/1/heartbeat'));
     user.peer.connectionState = 'connected';
     user.peer.dispatchEvent(new Event('connectionstatechange'));
     const mute = find('#muteBtn');
@@ -161,6 +167,18 @@ test('rejecting an offer and declining a second caller while busy never open the
     find('#rejectBtn').click();
     await settle();
     assert.deepEqual(requests, ['/web/call/2/answer?accept=false', '/web/call/1/answer?accept=false']);
+    assert.deepEqual(constraints, []);
+});
+
+test('dismissing the incoming dialog declines without accessing the microphone', async () => {
+    const { signal, find, requests, constraints } = loadCall();
+    signal(offer);
+    const overlay = find('.call-overlay');
+    assert.equal(overlay.open, true);
+    overlay.dispatchEvent(new Event('cancel'));
+    await settle();
+    assert.equal(overlay.open, false);
+    assert.deepEqual(requests, ['/web/call/1/answer?accept=false']);
     assert.deepEqual(constraints, []);
 });
 

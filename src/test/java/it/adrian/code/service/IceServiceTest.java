@@ -6,6 +6,7 @@ import it.adrian.code.web.exception.GlobalExceptionHandler;
 import it.adrian.code.web.security.AuthenticatedUser;
 import it.adrian.code.web.security.AuthenticatedUserArgumentResolver;
 import org.junit.jupiter.api.Test;
+import org.springframework.http.MediaType;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 
 import java.util.List;
@@ -33,6 +34,7 @@ class IceServiceTest {
         mvc.perform(get("/web/call/ice").requestAttr(AuthenticatedUserArgumentResolver.ATTRIBUTE,
                         new AuthenticatedUser("42", "test", "user")))
                 .andExpect(status().isOk())
+                .andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_JSON))
                 .andExpect(header().string("Cache-Control", "no-store"))
                 .andExpect(jsonPath("$.iceTransportPolicy").value("all"))
                 .andExpect(jsonPath("$.iceServers[0].urls[0]").value(STUN))

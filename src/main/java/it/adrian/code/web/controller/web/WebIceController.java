@@ -6,6 +6,7 @@ import it.adrian.code.web.security.AuthUser;
 import it.adrian.code.web.security.AuthenticatedUser;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.CacheControl;
+import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.RestController;
@@ -15,7 +16,7 @@ import org.springframework.web.bind.annotation.RestController;
 public class WebIceController {
     private final IceService ice;
 
-    @GetMapping("/web/call/ice")
+    @GetMapping(value = "/web/call/ice", produces = MediaType.APPLICATION_JSON_VALUE)
     public ResponseEntity<IceService.Configuration> ice(@AuthUser AuthenticatedUser caller) {
         return ResponseEntity.ok().cacheControl(CacheControl.noStore())
                 .body(ice.configuration(caller.userId(), TimeUtil.nowSeconds()));
