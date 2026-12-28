@@ -67,14 +67,25 @@
             if (dialog.open && space === 'activity') drawActivity();
         } catch { if (dialog.open && space === 'activity') failure(); }
     }
+    async function resolve(item) {
+        if (!item?.peer || !item.text?.startsWith('e2e1:')) return item;
+        // The sidebar also appears on pages without the chat client.
+        if (!window.ChatE2EE) return {...item, text:'🔒'};
+        const [row] = await window.ChatE2EE.rows('direct', item.peer, [{
+            _id:item.id, message:item.text, from:item.from,
+            to:item.from === item.peer ? window.APHRODITE.meId : item.peer
+        }]);
+        return {...item, text:row.message};
+    }
     async function saved(append = false) {
         const token = ++version;
         more.hidden = true;
         try {
             const data = await request('saved' + (append && next ? '?before=' + encodeURIComponent(next) : ''));
+            const rows = await Promise.all(data.items.map(resolve));
             if (space !== 'saved' || token !== version) return;
             if (!append) items.replaceChildren();
-            for (const row of data.items) {
+            for (const row of rows) {
                 const card = document.createElement('article');
                 const body = document.createElement(row.peer ? 'button' : 'p');
                 if (row.peer) body.onclick = () => showChat(row);
@@ -144,8 +155,9 @@
         if (!bar || !active) return;
         try {
             const rows = await request('pin/' + encodeURIComponent(active));
+            const head = await resolve(rows[0]);
             if (token !== revision) return;
-            pin = rows[0];
+            pin = head;
             bar.hidden = !pin;
             if (pin) get('jumpPin').textContent = t('pinned') + ' · ' + (pin.text || t('attachment'));
         } catch { if (token === revision) bar.hidden = true; }

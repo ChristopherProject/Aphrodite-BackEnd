@@ -68,12 +68,24 @@ public class DirectDocumentService {
         return id;
     }
 
+    public String uploadSealed(String owner, String peer, String envelope, byte[] ciphertext) {
+        media.guardMessageGate(owner, peer);
+        if (!ChatEnvelopeService.encrypted(envelope) || ciphertext == null
+                || ciphertext.length <= 16 || ciphertext.length > 49 * 1024 * 1024 + 16) {
+            throw ApiException.badRequest("invalid encrypted file");
+        }
+        String id = messages.insertSealedDocument(owner, peer, envelope, ciphertext);
+        events.notifyNewMessage(peer, owner, id, null);
+        return id;
+    }
+
     public Download download(String owner, String id) {
         var row = messages.findDirectForParticipant(id, owner)
                 .filter(d -> d.containsKey("document_size"))
                 .orElseThrow(() -> ApiException.notFound("document unavailable"));
-        var data = messages.documentBytes(owner, id).orElseThrow(() -> ApiException.notFound("document unavailable"));
         String name = row.getString("message");
+        if (ChatEnvelopeService.encrypted(name)) return new Download("file.bin", messages.sealedBytes(id));
+        var data = messages.documentBytes(owner, id).orElseThrow(() -> ApiException.notFound("document unavailable"));
         validate(name, data);
         return new Download(name, data);
     }

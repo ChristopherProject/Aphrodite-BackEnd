@@ -20,7 +20,9 @@ async function traffic({ page, origin }, peer, lane) {
             const start = performance.now();
             const r = await fetch(paths[i], {
                 redirect: 'error', cache: 'no-store', signal: AbortSignal.timeout(10000),
-                ...(i === 0 ? { method: 'POST', body: new URLSearchParams({ message: 'sample-' + lane + '-' + n }) } : {})
+                ...(i === 0 ? { method: 'POST', body: new URLSearchParams({
+                    message: await window.ChatE2EE.seal('direct', id, {text:'sample-' + lane + '-' + n})
+                }) } : {})
             });
             if (!r.ok) throw new Error(actions[i] + ' HTTP ' + r.status);
             const result = await r.json();

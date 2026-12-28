@@ -17,6 +17,15 @@ class ChatHistoryServiceTest {
     private final ChatHistoryService history = new ChatHistoryService(messages);
 
     @Test
+    void legacySearchSkipsEncryptedRecordsEvenWhenTheirHeadersMatch() {
+        var old = new Document("message", "Meet in our group");
+        var encrypted = new Document("message", "e2e1:{\"kind\":\"group\"}");
+        var page = history.search("group", null, null, limit -> List.of(encrypted, old));
+        assertEquals(List.of(old), page.items());
+        assertFalse(page.hasMore());
+    }
+
+    @Test
     void searchIsLiteralAndAdvancesAcrossAWindowWithoutMatches() {
         var rows = IntStream.rangeClosed(0, 200).mapToObj(i ->
                 new Document("_id", "m" + i).append("timestamp", "t")

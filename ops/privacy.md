@@ -5,8 +5,9 @@ inspection, admin conversation browsing and last-seen timestamps in the admin
 directory are disabled by default, including their REST and browser endpoints.
 Deployments intentionally retaining the older audited inspection tools must
 explicitly set `APHRODITE_ADMIN_INSPECTION=true`. The single-VPS profile leaves
-this option off. This limits the built-in admin console. The service operator
-still controls the server and keys for ordinary chats.
+this option off. The operator controls the web client and public key directory.
+For [new private and group messages](chat-encryption.md), private keys stay on
+the devices. Older conversations and channel content remain server-readable.
 
 Open **Settings → Privacy**. Each row has an audience and a list of exceptions.
 Choose **Everyone**, **Mutual contacts**, or **Nobody**. An exclusion overrides

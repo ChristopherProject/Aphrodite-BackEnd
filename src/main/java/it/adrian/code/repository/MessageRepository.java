@@ -4,6 +4,8 @@ import com.mongodb.MongoException;
 import com.mongodb.MongoWriteException;
 import com.mongodb.client.MongoCollection;
 import com.mongodb.client.MongoDatabase;
+import com.mongodb.client.gridfs.GridFSBuckets;
+import com.mongodb.client.gridfs.model.GridFSUploadOptions;
 import com.mongodb.client.model.Filters;
 import com.mongodb.client.model.Indexes;
 import com.mongodb.client.model.IndexOptions;
@@ -11,7 +13,6 @@ import com.mongodb.client.model.FindOneAndDeleteOptions;
 import com.mongodb.client.model.Projections;
 import com.mongodb.client.model.Sorts;
 import com.mongodb.client.model.Updates;
-import com.mongodb.client.result.DeleteResult;
 import it.adrian.code.service.MessageCryptoService;
 import it.adrian.code.util.IdGenerator;
 import it.adrian.code.util.TimeUtil;
@@ -32,16 +33,17 @@ import java.util.concurrent.TimeUnit;
 
 /**
  * MongoDB persistence for the {@code messages} collection: direct and group
- * messages and threaded replies attached to a parent message. Message bodies
- * are encrypted at rest by {@link MessageCryptoService} (server-side AES with
- * an {@code enc:} marker), decrypted transparently on read. Legacy plaintext
- * rows without the marker are returned as-is for backward compatibility.
+ * messages and threaded replies attached to a parent message. Client-encrypted
+ * {@code e2e1:} bodies pass through unchanged. {@link MessageCryptoService}
+ * handles server-side encryption for channels and older {@code enc:} rows.
  */
 @Slf4j
 @Repository
 public class MessageRepository {
 
     private final MongoCollection<Document> messages;
+    private final MongoDatabase db;
+    private static final String PRIVATE_FILES = "sealed_direct_files";
     private final MongoCollection<Document> documents;
     private final MongoCollection<Document> users;
     private final ObjectProvider<MessageCryptoService> cryptoProvider;
@@ -49,6 +51,7 @@ public class MessageRepository {
 
     public MessageRepository(MongoDatabase database, ObjectProvider<MessageCryptoService> cryptoProvider,
                              GroupRepository groups) {
+        this.db = database;
         this.messages = database.getCollection(CollectionNames.MESSAGES);
         this.users = database.getCollection(CollectionNames.USERS);
         this.documents = database.getCollection("direct_documents");
@@ -137,11 +140,13 @@ public class MessageRepository {
 
     /** A quoted reply is a normal message, with an encrypted, bounded excerpt of its parent. */
     public String insertQuoted(String from, String to, String content, String timestamp, Document parent) {
-        return insert(from, to, content, timestamp, null, null, quote(parent));
+        return insert(from, to, content, timestamp, null, null, quote(parent, content));
     }
 
-    private Document quote(Document parent) {
+    private Document quote(Document parent, String reply) {
         String text = parent.getString("message");
+        // The client includes the quote inside the new encrypted payload.
+        if (it.adrian.code.service.ChatEnvelopeService.encrypted(reply)) text = "";
         if (text == null) text = "";
         int length = text.codePointCount(0, text.length());
         if (length > 180) text = text.substring(0, text.offsetByCodePoints(0, 180)) + "…";
@@ -153,7 +158,7 @@ public class MessageRepository {
     public boolean insertDelivery(String id, String from, String peer, String encrypted, Document parent, Date expires) {
         Document row = new Document("_id", id).append("from", from).append("to", peer)
                 .append("group_id", null).append("timestamp", TimeUtil.nowFormatted()).append("message", encrypted);
-        if (parent != null) row.append("reply_to", quote(parent));
+        if (parent != null) row.append("reply_to", quote(parent, encrypted));
         if (expires != null) row.append("expires_at", expires);
         try {
             messages.insertOne(row);
@@ -161,6 +166,37 @@ public class MessageRepository {
         } catch (MongoWriteException duplicate) {
             if (duplicate.getCode() != 11000) throw duplicate;
             return false;
+        }
+    }
+
+    /** GridFS supports encrypted video beyond the BSON document limit. No file keys or names in metadata. */
+    public String insertSealedDocument(String from, String peer, String wire, byte[] data) {
+        var bucket = GridFSBuckets.create(db, PRIVATE_FILES);
+        var metadata = new Document("from", from).append("to", peer);
+        var file = bucket.uploadFromStream("file.bin", new java.io.ByteArrayInputStream(data),
+                new GridFSUploadOptions().metadata(metadata));
+        String id = file.toHexString();
+        try {
+            messages.insertOne(new Document("_id", id).append("from", from).append("to", peer)
+                    .append("group_id", null).append("timestamp", TimeUtil.nowFormatted())
+                    .append("document_size", data.length).append("message", wire).append("sealed_file", true));
+        } catch (RuntimeException failed) {
+            bucket.delete(file);
+            throw failed;
+        }
+        return id;
+    }
+
+    public byte[] sealedBytes(String id) {
+        var buffer = new java.io.ByteArrayOutputStream();
+        GridFSBuckets.create(db, PRIVATE_FILES).downloadToStream(new ObjectId(id), buffer);
+        return buffer.toByteArray();
+    }
+
+    public static void eraseSealedFiles(MongoDatabase db, String owner) {
+        var bucket = GridFSBuckets.create(db, PRIVATE_FILES);
+        for (var file : bucket.find(Filters.or(Filters.eq("metadata.from", owner), Filters.eq("metadata.to", owner)))) {
+            bucket.delete(file.getObjectId());
         }
     }
 
@@ -400,9 +436,12 @@ public class MessageRepository {
      * @return true if a document was actually removed.
      */
     public boolean delete(String messageId) {
-        DeleteResult res = messages.deleteOne(Filters.eq("_id", messageId));
-        if (res.getDeletedCount() > 0) documents.deleteOne(Filters.eq("_id", messageId));
-        return res.getDeletedCount() > 0;
+        var deleted = messages.findOneAndDelete(Filters.eq("_id", messageId),
+                new FindOneAndDeleteOptions().projection(Projections.include("sealed_file", "document_size")));
+        if (deleted == null) return false;
+        if (deleted.getBoolean("sealed_file", false)) GridFSBuckets.create(db, PRIVATE_FILES).delete(new ObjectId(messageId));
+        else if (deleted.containsKey("document_size")) documents.deleteOne(Filters.eq("_id", messageId));
+        return true;
     }
 
     /***

@@ -29,6 +29,7 @@
             <div class="contact-meta">
                 <h2 class="contact-name" id="roomTitle"></h2>
                 <span class="muted contact-sub" id="roomCount"></span>
+                <c:if test="${not channel}"><button type="button" class="link contact-sub" id="e2eeDetails"></button></c:if>
             </div>
             <button type="button" class="link" id="roomCall" hidden title="<spring:message code='ui.call.video'/>">
                 <svg class="icon" aria-hidden="true"><use href="#i-video"/></svg>
@@ -44,6 +45,7 @@
         <div class="messages" id="roomMessages" role="log" aria-labelledby="roomTitle"></div>
         <button type="button" class="link room-chip" id="roomLatest" hidden><spring:message code="ui.rooms.latest"/></button>
         <p id="roomStatus" role="status" class="room-chip" hidden></p>
+        <c:if test="${not channel}"><p id="e2eeStatus" role="status" class="room-chip" hidden></p></c:if>
         <button type="button" class="link room-chip" id="roomRetry" hidden><spring:message code="ui.rooms.retry"/></button>
         <p id="roomReadonly" class="room-chip" hidden><spring:message code="ui.rooms.readonly"/></p>
         <div id="roomTools" hidden>
@@ -63,7 +65,7 @@
             <div id="roomMentions" hidden></div>
         </div>
         <form id="roomComposer" hidden>
-            <input id="roomMessage" name="message" maxlength="4096" autocomplete="off" required
+            <input id="roomMessage" maxlength="4096" autocomplete="off" required
                    aria-label="<spring:message code='ui.label.compose_placeholder'/>"
                    placeholder="<spring:message code='ui.label.compose_placeholder'/>">
             <button class="primary" type="submit" aria-label="<spring:message code='ui.action.send'/>">
@@ -191,6 +193,11 @@
         </div>
     </form>
 </dialog>
+<c:if test="${not channel}">
+    <script src="/js/nacl-fast.min.js"></script>
+    <script src="/js/secret-chat-crypto.js"></script>
+    <%@ include file="chat-encryption.jspf" %>
+</c:if>
 <script src="/js/people.js"></script>
 <script src="/js/room-actions.js"></script>
 <script src="/js/groups.js"></script>

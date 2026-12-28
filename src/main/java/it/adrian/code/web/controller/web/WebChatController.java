@@ -7,7 +7,7 @@ import it.adrian.code.service.DirectDeliveryService;
 import it.adrian.code.service.DirectDocumentService;
 import it.adrian.code.service.ChatHistoryService;
 import it.adrian.code.service.ChatService;
-import it.adrian.code.service.MediaService;
+import it.adrian.code.service.ChatEnvelopeService;
 import it.adrian.code.service.SocialService;
 import it.adrian.code.service.UserService;
 import it.adrian.code.web.exception.ApiException;
@@ -50,7 +50,7 @@ public class WebChatController {
     private final ChatHistoryService history;
     private final SocialService social;
     private final UserService users;
-    private final MediaService media;
+    private final ChatEnvelopeService envelopes;
     private final DirectDocumentService documents;
     private final DirectDeliveryService delivery;
     private final DirectStateRepository states;
@@ -128,18 +128,18 @@ public class WebChatController {
         return Map.of("ok", true);
     }
 
-    @PostMapping("/web/chat/{peerId}/attachment")
+
+    @PostMapping({"/web/chat/{peerId}/attachment", "/web/chat/{peerId}/voice"})
     @ResponseBody
     public Map<String, Object> attachment(@AuthUser AuthenticatedUser caller, @PathVariable String peerId,
-                                           @RequestParam("file") MultipartFile file) throws IOException {
-        if (file.isEmpty()) throw ApiException.badRequest("missing file");
-        if (DirectDocumentService.supported(file.getOriginalFilename())) {
-            return Map.of("ok", true, "message_id", documents.upload(caller.userId(), peerId, file));
+                                          @RequestParam("message") String message,
+                                          @RequestParam("file") MultipartFile file) throws IOException {
+        envelopes.requireDirect(caller.userId(), peerId, message);
+        if (!"file.bin".equals(file.getOriginalFilename()) ||
+                !MediaType.APPLICATION_OCTET_STREAM_VALUE.equals(file.getContentType())) {
+            throw ApiException.badRequest("encrypted binary required");
         }
-        try (var input = file.getInputStream()) {
-            var result = media.sendAttachment(input, caller.userId(), peerId, file.getContentType());
-            return Map.of("ok", true, "media_url", result.url(), "message_id", result.messageId());
-        }
+        return Map.of("ok", true, "message_id", documents.uploadSealed(caller.userId(), peerId, message, file.getBytes()));
     }
 
     @GetMapping("/web/chat/document/{messageId}")
@@ -187,6 +187,7 @@ public class WebChatController {
                                     @RequestParam(required = false) String owner,
                                     @RequestParam(required = false) Long sendAt,
                                     @RequestParam(defaultValue = "0") int ttlSeconds) {
+        envelopes.requireDirect(caller.userId(), peerId, message);
         if (clientId != null || sendAt != null || ttlSeconds != 0 || owner != null) {
             if (!caller.userId().equals(owner)) throw ApiException.forbidden("different account");
             return delivery.submit(caller.userId(), peerId, clientId, message, replyTo, sendAt, ttlSeconds);
@@ -225,6 +226,7 @@ public class WebChatController {
     public Map<String, Object> edit(@AuthUser AuthenticatedUser caller,
                                     @PathVariable String messageId,
                                     @RequestParam("content") String content) {
+        envelopes.requireDirect(caller.userId(), chat.directPeer(caller.userId(), messageId), content);
         Map<String, Object> response = new LinkedHashMap<>();
         response.put("ok", chat.edit(messageId, caller.userId(), content));
         return response;
@@ -256,36 +258,14 @@ public class WebChatController {
     @ResponseBody
     public Map<String, Object> forward(@AuthUser AuthenticatedUser caller,
                                        @PathVariable String messageId,
-                                       @RequestParam("to") String to) {
+                                       @RequestParam("to") String to, @RequestParam("content") String content) {
+        envelopes.requireDirect(caller.userId(), to, content);
         Map<String, Object> response = new LinkedHashMap<>();
-        chat.forward(messageId, caller.userId(), to).ifPresentOrElse(
+        chat.forward(messageId, caller.userId(), to, content).ifPresentOrElse(
                 id -> { response.put("ok", true); response.put("message_id", id); },
                 () -> response.put("ok", false)
         );
         return response;
     }
 
-    /***
-     *
-     * @param caller authenticated user (the sender)
-     * @param peerId recipient user id
-     * @param audio multipart voice clip (typically audio/webm from MediaRecorder)
-     * @return success flag and the uploaded media URL (the message body itself
-     *         is the URL — the chat.js renderer detects audio URLs and shows
-     *         an inline {@code <audio controls>} player).
-     */
-    @PostMapping("/web/chat/{peerId}/voice")
-    @ResponseBody
-    public Map<String, Object> voice(@AuthUser AuthenticatedUser caller,
-                                     @PathVariable String peerId,
-                                     @RequestParam("audio") MultipartFile audio) throws IOException {
-        if (audio == null || audio.isEmpty()) throw ApiException.badRequest("missing audio");
-        String contentType = audio.getContentType();
-        String url = media.sendAudio(audio.getInputStream(), caller.userId(), peerId,
-                contentType == null ? "audio/webm" : contentType);
-        Map<String, Object> response = new LinkedHashMap<>();
-        response.put("ok", true);
-        response.put("media_url", url);
-        return response;
-    }
 }

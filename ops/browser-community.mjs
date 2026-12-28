@@ -85,7 +85,12 @@ try {
         assert.match(protectedPath, /^\/web\/stories\/[^/]+\/media$/);
         assert.equal((await carol.page.request.get(carol.origin + protectedPath)).status(), 404);
         await b.locator('#storyReply input').fill('Great photo');
+        const replySent = b.waitForRequest(r => r.method() === 'POST' && r.url().endsWith('/reply'));
         await b.locator('#storyReply button').click();
+        const fields = new URLSearchParams((await replySent).postData());
+        assert.deepEqual([...fields.keys()].sort(), ['clientId', 'message']);
+        assert.match(fields.get('message'), /^e2e1:/);
+        assert.doesNotMatch(fields.get('message'), /Great photo|📸/);
         await b.waitForFunction(() => document.querySelector('#storyReply input').value === '');
         await submitReport(b, '#flagStory');
         await b.locator('#closeStory').click();
@@ -99,10 +104,10 @@ try {
         assert.equal((await b.request.get(bob.origin + protectedPath)).status(), 404);
         await prepare(alice, '/chat');
         await a.locator('#chatList .contact-open').first().click();
-        await a.locator('.bubble.other').filter({hasText:'Great photo'}).waitFor();
+        await a.locator('.bubble.other').filter({hasText:'↪ 📸 Great photo'}).waitFor();
         await prepare(bob, '/profile/' + alice.id);
         await submitReport(b, '[data-report-kind=user]');
-        console.log('STORIES_OK 24h mutual_visibility author_removal user_report story_report');
+        console.log('STORIES_OK 24h mutual_visibility encrypted_reply author_removal user_report story_report');
 
     }
 

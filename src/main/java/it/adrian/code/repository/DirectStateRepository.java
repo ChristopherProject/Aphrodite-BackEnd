@@ -11,6 +11,7 @@ import com.mongodb.client.model.UpdateOneModel;
 import com.mongodb.client.model.UpdateOptions;
 import com.mongodb.client.model.Updates;
 import com.mongodb.client.model.WriteModel;
+import it.adrian.code.service.ChatEnvelopeService;
 import it.adrian.code.service.MessageCryptoService;
 import it.adrian.code.web.exception.ApiException;
 import org.springframework.http.HttpStatus;
@@ -316,7 +317,8 @@ public class DirectStateRepository {
         if (incoming == null || (outgoing != null && newer(outgoing, incoming))) head = outgoing;
         if (head == null) return null;
         String text = crypto.decrypt(head.getString("message"));
-        if (text != null && text.codePointCount(0, text.length()) > 120) {
+        // A recipient needs the entire envelope to construct the preview on its own device.
+        if (text != null && !ChatEnvelopeService.encrypted(text) && text.codePointCount(0, text.length()) > 120) {
             text = text.substring(0, text.offsetByCodePoints(0, 120)) + "…";
         }
         head.put("message", text);

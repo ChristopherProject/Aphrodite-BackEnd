@@ -40,6 +40,7 @@ public class ChatService {
 
     private static String enforceLimit(String body, String fieldName) {
         if (body == null) return "";
+        if (ChatEnvelopeService.encrypted(body) && body.length() <= ChatEnvelopeService.MAX_LENGTH) return body;
         String content = body.replace("%20", " ");
         if (content.length() > MAX_MESSAGE_LENGTH) {
             throw ApiException.badRequest(fieldName + " must be at most "
@@ -70,7 +71,7 @@ public class ChatService {
         } else {
             messageId = messages.insertMessage(fromId, toId, content, TimeUtil.nowFormatted());
         }
-        notifier.notifyNewMessage(toId, fromId, messageId, content);
+        notifier.notifyNewMessage(toId, fromId, messageId, ChatEnvelopeService.encrypted(content) ? null : content);
         return Optional.of(messageId);
     }
 
@@ -82,6 +83,12 @@ public class ChatService {
 
     void requireDelivery(String from, String peer) {
         if (!canSend(from, peer, false)) throw ApiException.forbidden("cannot send message");
+    }
+
+    public String directPeer(String caller, String messageId) {
+        var row = messages.findDirectForParticipant(messageId, caller)
+                .orElseThrow(() -> ApiException.notFound("direct message unavailable"));
+        return caller.equals(row.getString("from")) ? row.getString("to") : row.getString("from");
     }
 
     public void react(String actor, String peer, String messageId, String emoji) {
@@ -132,8 +139,9 @@ public class ChatService {
         if (msg.isEmpty()) return false;
         if (!callerUserId.equals(msg.get().getString("from"))) return false;
         boolean direct = isDirect(msg.get(), messageId, callerUserId);
+        if (!direct) return false;
         if (!messages.updateContent(messageId, enforceLimit(newContent, "message_content"))) return false;
-        if (direct) notifyChange(msg.get(), messageId);
+        notifyChange(msg.get(), messageId);
         return true;
     }
 
@@ -191,6 +199,10 @@ public class ChatService {
      *         friendship) prevents delivery to the target.
      */
     public Optional<String> forward(String messageId, String callerUserId, String targetUserId) {
+        return forward(messageId, callerUserId, targetUserId, null);
+    }
+
+    public Optional<String> forward(String messageId, String callerUserId, String targetUserId, String sealed) {
         Optional<Document> orig = messages.findDirectForParticipant(messageId, callerUserId);
         if (orig.isEmpty() || orig.get().containsKey("expires_at") || orig.get().containsKey("document_size")) {
             return Optional.empty();
@@ -205,7 +217,8 @@ public class ChatService {
         users.findById(origFrom).ifPresent(u -> attribution.put("username", u.getString("username")));
         attribution.put("message_id", messageId);
         Document origin = new Document(attribution);
-        String content = doc.getString("message");
+        String content = sealed != null ? sealed : doc.getString("message");
+        if (sealed == null && ChatEnvelopeService.encrypted(content)) return Optional.empty();
         String id = messages.insertForwarded(callerUserId, targetUserId, content, TimeUtil.nowFormatted(), origin);
         notifier.notifyNewMessage(targetUserId, callerUserId, id, null);
         return Optional.of(id);

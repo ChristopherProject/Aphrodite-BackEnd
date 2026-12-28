@@ -69,6 +69,7 @@
 
     document.getElementById('backToList').addEventListener('click', () => {
         saveDraft();
+        fileVisibility?.disconnect();
         direct?.close();
         direct = null;
         restartRecovery();
@@ -97,7 +98,11 @@
     function updateChatHeader() {
         chatHeader.hidden = false;
         secretToggle.ariaPressed = String(secretMode);
+        document.getElementById('e2eeStatus').hidden = true;
         window.SecretUI?.select(secretMode ? activePeerId : null);
+        // The separate secret chat has its own identity and comparison code.
+        const details = document.getElementById('e2eeDetails');
+        if (details) details.hidden = secretMode;
         attach.hidden = !secretMode;
         stickerBtn.hidden = secretMode;
         setPicker(false);
@@ -135,6 +140,7 @@
     }
 
     function openConversation() {
+        fileVisibility?.disconnect();
         direct?.close();
         direct = null;
         secretRead++;
@@ -151,6 +157,7 @@
                 scheduleRecovery();
             }, entries => {
                 window.inbox?.history(peer, entries);
+                displayFiles(entries);
                 remember(entries);
                 panel?.afterRender();
             });
@@ -255,11 +262,64 @@
         if (!activePeerId || secretMode || !window.AphroditeLocal?.enabled()) return;
         const title = document.getElementById('activeName').textContent;
         window.AphroditeLocal.remember('direct:' + activePeerId, title, entries.slice(-50)
-            .filter(({row}) => !row.expires_at && !row.media_url)
+            .filter(({row}) => !row.expires_at && !row.media_url && !row.file && !row.locked)
             .map(({row}) => ({id:row._id, from:row.from === window.APHRODITE.meId ? window.t('ui.videoRoom.you') : title,
                 text:row.message, time:row.timestamp})), true);
     }
     document.addEventListener('save-offline', () => { if (direct) remember([...direct.entries.values()]); });
+
+    // Load only visible attachments. Never point a media element at ciphertext or a user-supplied URL.
+    const fileVisibility = window.IntersectionObserver && new IntersectionObserver(records => {
+        for (const {target, isIntersecting} of records) {
+            if (!isIntersecting) continue;
+            fileVisibility.unobserve(target);
+            loadFile(target);
+        }
+    }, {root: messages, rootMargin: '200px'});
+
+    function displayFiles(entries) {
+        fileVisibility?.disconnect();
+        for (const {row, node} of entries) {
+            if (!row.file || row.locked) continue;
+            const slot = node.querySelector('.encrypted-file');
+            if (!slot || slot.dataset.loading) continue;
+            if (fileVisibility) fileVisibility.observe(slot);
+            else loadFile(slot);
+        }
+    }
+
+    async function loadFile(slot) {
+        const line = slot.closest('.message-line');
+        const row = direct?.entries.get(line?.dataset.id)?.row;
+        if (!row?.file || !messages.contains(slot) || slot.dataset.loading) return;
+        slot.dataset.loading = '1';
+        try {
+            const url = await window.ChatE2EE.fileURL(row, '/web/chat/document/' + encodeURIComponent(row._id));
+            if (!messages.contains(slot) || !url.startsWith('blob:')) return;
+            const type = row.file.type; // Allow-listed by the envelope reader.
+            const tag = type.startsWith('image/') ? 'img' : type.startsWith('video/') ? 'video'
+                : type.startsWith('audio/') ? 'audio' : 'a';
+            const media = document.createElement(tag);
+            if (tag === 'a') {
+                media.className = 'chat-document';
+                media.download = row.file.name;
+                media.href = url;
+                media.textContent = row.file.name + ' · ' + Math.ceil(row.file.size / 1024) + ' KB';
+            } else {
+                media.className = tag === 'img' ? 'inline-photo' : tag === 'video' ? 'inline-video' : 'inline-voice';
+                if (tag === 'img') media.alt = row.file.name;
+                else {
+                    media.controls = true;
+                    media.preload = 'metadata';
+                }
+                media.src = url;
+            }
+            slot.replaceWith(media);
+        } catch {
+            slot.textContent = window.t('ui.error.generic');
+            delete slot.dataset.loading;
+        }
+    }
 
     function renderBubble(m) {
         const meId = window.APHRODITE.meId;
@@ -269,9 +329,9 @@
             ? `<div class="forwarded">${window.t('ui.label.forwarded_from')} ${escapeHtml(m.forwarded_from.username || m.forwarded_from.user_id)}</div>`
             : '';
         const id = escapeHtml(m._id);
-        const available = m.expires_at ? [] : m.document_size ? ['reply'] : ['reply', 'forward'];
-        if (mine && !m.document_size && !m.expires_at) available.push('edit');
-        if (!m.expires_at && window.Personal) available.push('bookmark', 'pinMessage');
+        const available = m.expires_at || m.locked ? [] : m.document_size || m.file ? ['reply'] : ['reply', 'forward'];
+        if (mine && !m.document_size && !m.file && !m.expires_at && !m.locked) available.push('edit');
+        if (!m.locked && !m.expires_at && window.Personal) available.push('bookmark', 'pinMessage');
         available.push(mine ? 'delete' : 'report');
         const buttons = available.map(action =>
             `<button data-action="${action}" data-id="${id}">${window.t('ui.action.' + action)}</button>`).join('');
@@ -288,13 +348,16 @@
         const parent = m.reply_to;
         const quote = parent ? `<blockquote><svg class="icon" aria-hidden="true"><use href="#i-reply"/></svg>${escapeHtml(parent.message)}</blockquote>` : '';
         const sent = mine ? '<span class="receipt" role="img"><svg class="icon" aria-hidden="true"><use href="#i-check"/></svg><svg class="icon" aria-hidden="true"><use href="#i-check"/></svg></span>' : '';
+        const legacy = !m.encrypted && !m.locked ? '<small class="legacy-chat">🔓 pre-E2EE</small> ' : '';
         const time = escapeHtml(window.inbox?.time(m.timestamp) ?? m.timestamp ?? '');
-        const body = m.document_size
+        const body = m.locked ? escapeHtml(m.message)
+            : m.file ? `<span class="encrypted-file">🔒 ${escapeHtml(m.file.name)}</span>`
+            : m.document_size && !m.encrypted
             ? `<a class="chat-document" download href="/web/chat/document/${encodeURIComponent(m._id)}"><svg class="icon" aria-hidden="true"><use href="#i-attach"/></svg>${escapeHtml(m.message)} · ${Math.ceil(m.document_size / 1024)} KB</a>`
-            : renderBody(m.message || '');
+            : renderBody(m.message || '', !m.encrypted);
         const lifetime = m.expires_at
             ? `<small class="chat-expiry"><svg class="icon" aria-hidden="true"><use href="#i-clock"/></svg>${window.t('ui.direct.expires')} ${escapeHtml(new Date(m.expires_at).toLocaleString())}</small>` : '';
-        return `<div class="message-line" data-id="${id}" data-peer="${escapeHtml(activePeerId)}"><div class="bubble ${mine ? 'me' : 'other'}">${fwd}${quote}${body}${lifetime}<span class="meta" title="${escapeHtml(m.timestamp || '')} UTC">${time}${sent}</span>${summary ? `<div class="reaction-bar">${summary}</div>` : ''}
+        return `<div class="message-line" data-id="${id}" data-peer="${escapeHtml(activePeerId)}"><div class="bubble ${mine ? 'me' : 'other'}">${fwd}${quote}${body}${lifetime}<span class="meta" title="${escapeHtml(m.timestamp || '')} UTC">${legacy}${time}${sent}</span>${summary ? `<div class="reaction-bar">${summary}</div>` : ''}
             <details class="message-menu">
                 <summary class="icon-btn" aria-label="${window.t('ui.chat.actions')}"><svg class="icon" aria-hidden="true"><use href="#i-more"/></svg></summary>
                 ${actions}
@@ -329,14 +392,19 @@
                 await submit(url, { method: 'DELETE' });
                 history.update(id);
             } else if (btn.dataset.action === 'edit') {
-                const content = await panel.edit(history.entries.get(id)?.row);
-                if (!content) return;
+                const row = history.entries.get(id)?.row;
+                const text = await panel.edit(row);
+                if (!text || history !== direct) return;
+                const content = await window.ChatE2EE.seal('direct', history.peerId,
+                    {text, quote: panel.excerpt(row.reply_to)});
                 await submit(url + '/edit', { method: 'POST', body: new URLSearchParams({ content }) });
                 history.update(id);
             } else if (btn.dataset.action === 'forward') {
                 const to = await window.inbox.pickContact();
-                if (!to) return;
-                const result = await submit(url + '/forward', { method: 'POST', body: new URLSearchParams({ to }) });
+                const row = history.entries.get(id)?.row;
+                if (!to || !row || row.locked || row.file || history !== direct) return;
+                const content = await window.ChatE2EE.seal('direct', to, {text: row.message});
+                const result = await submit(url + '/forward', { method: 'POST', body: new URLSearchParams({ to, content }) });
                 if (to === activePeerId) direct?.update(result.message_id);
             }
         } catch {
@@ -359,11 +427,13 @@
                 await SecretChat.sendSecretMessage(window.APHRODITE.meId, activePeerId, text, secretPrivateKey);
                 if (target === key()) loadMessages();
             } else if (window.ChatTools) {
-                if (!await window.ChatTools.send(activePeerId, text, replyTo)) return;
+                if (!await window.ChatTools.send(activePeerId, text, replyTo, panel?.quoteText())) return;
                 if (target === key() && replyTo && panel?.replyId() === replyTo) panel.setQuote(null);
             } else {
-                const result = await submit('/web/chat/' + activePeerId + '/send', {
-                    method: 'POST', body: new URLSearchParams(replyTo ? { message: text, replyTo } : { message: text })
+                const peer = activePeerId;
+                const message = await window.ChatE2EE.seal('direct', peer, {text, quote: panel?.quoteText()});
+                const result = await submit('/web/chat/' + encodeURIComponent(peer) + '/send', {
+                    method: 'POST', body: new URLSearchParams(replyTo ? { message, replyTo } : { message })
                 });
                 if (!result.message_id) throw new Error('Missing message id');
                 if (target === key()) {
@@ -498,9 +568,9 @@
         }
     }, true);
 
-    function renderBody(raw) {
+    function renderBody(raw, legacy) {
         // 1) URL to media uploaded by us → inline player / preview
-        if (typeof raw === 'string' && /^(?:https?:\/\/|\/media\/|\/web\/assets\/)\S+\.(?:webm|ogg|mp3|m4a|mp4|jpg|jpeg|png|gif)(?:\?\S*)?$/i.test(raw.trim())) {
+        if (legacy && typeof raw === 'string' && /^(?:https?:\/\/|\/media\/|\/web\/assets\/)\S+\.(?:webm|ogg|mp3|m4a|mp4|jpg|jpeg|png|gif)(?:\?\S*)?$/i.test(raw.trim())) {
             const url = safeUrl(raw.trim());
             if (!url) return escapeHtml(raw);
             const lower = url.toLowerCase().split('?')[0];
@@ -636,11 +706,9 @@
                         }
                         return;
                     }
-                    const fd = new FormData();
-                    fd.append('audio', blob, 'voice.' + (recording.mimeType.includes('mp4') ? 'm4a' : 'webm'));
                     try {
-                        await submit('/web/chat/' + activePeerId + '/voice', { method: 'POST', body: fd });
-                        if (!connected && recordingTarget === key()) direct?.refresh();
+                        const name = recording.mimeType.includes('mp4') ? 'voice.m4a' : 'voice.webm';
+                        await panel.upload(direct, new File([blob], name, {type: blob.type}));
                     } catch {
                         if (recordingTarget === key()) showError('ui.chat.send_failed');
                     }
@@ -672,9 +740,9 @@
             direct?.update(msg.message_id);
             return;
         }
-        window.inbox?.preview(fromId, { _id: msg.message_id, message: msg.preview, timestamp: msg.timestamp });
+        window.inbox?.preview(fromId, { _id: msg.message_id, message: '🔒', timestamp: msg.timestamp });
         if (panel?.muted(fromId)) return;
-        showToast(fromId, msg.preview || '');
+        showToast(fromId, '🔒');
         beep();
     });
 

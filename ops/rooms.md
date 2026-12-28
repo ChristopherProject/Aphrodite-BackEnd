@@ -47,6 +47,10 @@ one selection per member.
 
 ## Storage and rollout
 
+- [New group content is encrypted on the client](chat-encryption.md). Each
+  participant must have a registered device before anyone can send. A new
+  member can see previous encrypted records but cannot open their content.
+  Channels keep the existing server-readable format.
 - Deploy matching application and frontend versions on every replica. No
   manual schema migration is required. Existing owners retain management
   rights and existing rooms start without delegated grants.
@@ -74,14 +78,14 @@ Use POST for mutations except the explicit DELETE action.
 | `/permissions/{user}` | JSON array of grant names from `invite`, `members`, `writers`, `pin` |
 | `/invite` | POST creates a link and PNG data URL. DELETE revokes the link |
 | `/invite/open` | `token` and `join=false` for preview or `join=true` to accept |
-| `/send` | `message` and optional `replyTo` |
-| `/messages/{id}/edit` | `message` |
+| `/send` | `message` (encrypted envelope in groups) and optional `replyTo` |
+| `/messages/{id}/edit` | `message` (fresh envelope in groups) |
 | `/messages/{id}/pin` | `enabled` |
 | `/messages/{id}/react` | `emoji`, empty to withdraw |
-| `/polls` | JSON object with `question` and an `options` array |
+| `/polls` | JSON with `question` and `options`. Groups put both texts and choices in the `question` envelope and send index strings in `options`. |
 | `/messages/{id}/vote` | `choice` is a zero-based index or -1 to withdraw |
-| `/attachment` | Multipart `file` |
-| `/attachment/{id}` | GET sends approved media inline and documents as downloads |
+| `/attachment` | Multipart `file`. Groups send encrypted bytes as file.bin with an encrypted `message` field. |
+| `/attachment/{id}` | GET returns encrypted group bytes for local decryption. Channels support inline media and document downloads. |
 
 ## Verification
 

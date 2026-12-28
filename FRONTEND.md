@@ -130,6 +130,11 @@ Disappearing messages show their expiry in the bubble. Open chats remove them
 when the deadline passes. Their menu omits quoting, forwarding and editing.
 Expiration cannot remove copies a recipient has already saved elsewhere.
 
+### Default message encryption
+
+New private and group messages are encrypted locally, including uploaded files.
+Open the lock label to compare the device code. See [device setup, history and limits](ops/chat-encryption.md).
+
 ### Secret chats
 
 Use the lock in a direct conversation for end-to-end encrypted texts and attachments.
@@ -142,7 +147,8 @@ device and are never forwarded automatically to a changed key.
 For optional personal backups, open the safety bar. Keep the generated recovery
 key separate from the server. Provide it to restore a snapshot on a new browser.
 Read the [device guide](ops/device-privacy.md) before upgrading older backups.
-Ordinary chats, groups and the feed remain server-readable.
+This backup covers secret chats only. It excludes the separate keys for
+ordinary conversations and groups. Channels and the feed remain server-readable.
 
 Settings includes a local screen lock with PIN or a registered passkey, shared
 computer mode and automatic deletion rules. See the [linked devices guide](ops/security-controls.md)
@@ -184,12 +190,13 @@ Select **Add story** above the feed to preview a JPEG, PNG or MP4 up to
 Stories are visible to mutual contacts for 24 hours by default. Open a
 profile in the story row to see the time remaining, use the arrows to move
 between stories, or delete your own story early. The author sees who opened
-the story. Replying sends a normal private message with a photo marker.
+the story. Replying sends an end-to-end encrypted private message with a photo marker.
 The message remains in the conversation after the slide expires.
 
 Use **Report** on another person's profile, post, comment, story, regular
 direct message or group/channel message. Select a reason and add up to 600
-characters of optional detail. Moderators can review the reported item.
+characters of optional detail. For encrypted messages the moderator sees
+your report and metadata. Include only details you wish to share.
 In **Admin → Open reports**, **Inspect** displays available content.
 **Dismiss** or **Mark as resolved** closes the case.
 

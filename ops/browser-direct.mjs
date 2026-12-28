@@ -14,7 +14,12 @@ try {
     const open = p => p.locator('#chatList .contact-name').click();
     const send = async (p, text) => {
         await p.locator('#messageInput').fill(text);
+        const request = p.waitForRequest(r => r.url().endsWith('/send') && r.url().includes('/web/chat/'));
         await p.locator('#sendBtn').click();
+        const form = new URLSearchParams((await request).postData());
+        assert.ok(form.get('message')?.startsWith('e2e1:'));
+        assert.ok(!form.get('message').includes(text));
+        assert.ok(!form.has('quote'));
         await p.locator('.bubble.me').filter({hasText: text}).waitFor();
     };
     const menu = async (p, selector) => {
@@ -28,8 +33,20 @@ try {
     await visible(b, '.unread-badge');
     await b.reload({waitUntil:'domcontentloaded'});
     await visible(b, '.unread-badge');
+    const history = b.waitForResponse(r => r.url().endsWith('/history') && r.url().includes('/web/chat/'));
     await open(b);
+    const stored = await (await history).json();
+    assert.ok(stored.items[0].message.startsWith('e2e1:'));
+    assert.ok(!JSON.stringify(stored).includes('Aegean sunset'));
     await visible(a, '.receipt[data-state=read]');
+    const codes = await Promise.all([a,b].map(async page => {
+        await page.locator('#e2eeDetails').click();
+        await page.locator('#e2eeDialog').waitFor();
+        const code = await page.locator('#e2eeDialog output').textContent();
+        await page.locator('#e2eeDialog button').click();
+        return code;
+    }));
+    assert.ok(codes[0] === codes[1] && codes[0].replaceAll(' ', '').length === 64);
     console.log('Direct chat delivered and read across replicas after reload');
     await b.locator('#messageInput').fill('draft');
     await visible(a, '#activeTyping');
@@ -41,11 +58,24 @@ try {
     await a.locator('.bubble.other [data-emoji="👍"]').click();
     await visible(b, '.reaction-bar [data-emoji="👍"]');
     await menu(b, '#findMessages');
+    let remoteQuery = false;
+    const watchSearch = r => { if (r.url().includes('sunset')) remoteQuery = true; };
+    b.on('request', watchSearch);
     await b.locator('#messageSearch input').fill('sunset');
     await b.locator('#messageSearch input').press('Enter');
     await b.locator('#matches button').filter({hasText:'Aegean sunset'}).click();
     await visible(b, '.message-line.matched');
-    console.log('Typing, quoted replies, reactions and search verified');
+    b.off('request', watchSearch);
+    assert.equal(remoteQuery, false, 'search term stays in the browser');
+    await a.locator('.bubble.me summary').click();
+    await a.locator('.bubble.me [data-action=edit]').click();
+    const edited = a.waitForRequest(r => r.url().endsWith('/edit'));
+    await a.locator('#editDialog textarea').fill('Evening on the Aegean');
+    await a.locator('#editDialog [value=save]').click();
+    const update = new URLSearchParams((await edited).postData()).get('content');
+    assert.ok(update?.startsWith('e2e1:') && !update.includes('Evening on the Aegean'));
+    await b.locator('.bubble.other').filter({hasText:'Evening on the Aegean'}).waitFor();
+    console.log('Typing, quoted replies, reactions, local search and encrypted edits verified');
     const chooser = a.waitForEvent('filechooser');
     await a.locator('#attachBtn').click();
     const uploaded = a.waitForResponse(r => r.url().endsWith('/attachment'));
@@ -53,6 +83,7 @@ try {
     assert.equal((await uploaded).status(), 200, 'Attachment upload status');
     await visible(b, '.inline-photo');
     await b.waitForFunction(() => document.querySelector('.inline-photo')?.naturalWidth > 0);
+    assert.match(await b.locator('.inline-photo').getAttribute('src'), /^blob:/);
     console.log('Recipient decoded the uploaded photo');
     for (const key of ['pinned', 'muted', 'archived']) {
         await menu(a, '[data-pref=' + key + ']');

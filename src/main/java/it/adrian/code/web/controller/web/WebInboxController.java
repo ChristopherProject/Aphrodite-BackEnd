@@ -4,6 +4,7 @@ import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import it.adrian.code.repository.DirectStateRepository;
+import it.adrian.code.service.ChatHistoryService;
 import it.adrian.code.signaling.RealtimeNotifier;
 import it.adrian.code.web.exception.ApiException;
 import it.adrian.code.web.security.AuthUser;
@@ -51,6 +52,24 @@ public class WebInboxController {
     public Map<String, Document> inbox(@AuthUser AuthenticatedUser caller,
                                        @RequestParam(required = false) String peerId) {
         return states.inbox(caller.userId(), peerId);
+    }
+
+    /** A bounded, newest-first window for local search. Only the cursor crosses the network. */
+    @GetMapping("/window")
+    public ChatHistoryService.SearchPage window(@AuthUser AuthenticatedUser caller,
+                                               @RequestParam(required = false) String before,
+                                               @RequestParam(required = false) String beforeId) {
+        if ((before == null) != (beforeId == null)
+                || before != null && (before.isBlank() || beforeId.isBlank()
+                    || before.length() > MAX_ID || beforeId.length() > MAX_ID)) {
+            throw ApiException.badRequest("invalid search cursor");
+        }
+        int size = 50;
+        var rows = states.globalWindow(caller.userId(), before, beforeId, size + 1);
+        if (rows.size() <= size) return new ChatHistoryService.SearchPage(rows, false, null, null);
+        Document cursor = rows.get(size - 1);
+        return new ChatHistoryService.SearchPage(rows.subList(0, size), true,
+                cursor.getString("timestamp"), cursor.getString("_id"));
     }
 
     @PostMapping("/{peerId}/preferences")

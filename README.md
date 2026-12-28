@@ -24,6 +24,8 @@ Back up existing data before switching profiles.
 
 ## Account controls
 
+- [Default end-to-end encryption for direct messages and groups](ops/chat-encryption.md)
+
 - [Privacy settings and exceptions](ops/privacy.md)
 - [Session limits, sign-in notifications and recovery codes](ops/security-controls.md)
 - [Secret chat, screen lock, shared computers and retention](ops/device-privacy.md)

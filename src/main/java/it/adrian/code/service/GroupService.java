@@ -221,14 +221,16 @@ public class GroupService {
      *
      * @param fromId sender user id
      * @param groupId target group id
-     * @param body message body (encrypted at rest by MessageRepository)
+     * @param body encrypted group envelope or channel body
      * @return the new message id; empty when sender cannot write here.
      */
     public Optional<String> send(String fromId, String groupId, String body) {
         restrictions.assertAllowed(fromId, RestrictionService.RESTRICT_MESSAGE);
         if (groups.access(groupId, fromId).filter(GroupRepository.Access::canWrite).isEmpty()) return Optional.empty();
-        String content = body == null ? "" : body.replace("%20", " ");
-        if (content.isBlank() || content.length() > ChatService.MAX_MESSAGE_LENGTH) {
+        boolean encrypted = ChatEnvelopeService.encrypted(body);
+        String content = encrypted ? body : body == null ? "" : body.replace("%20", " ");
+        int limit = encrypted ? ChatEnvelopeService.MAX_LENGTH : ChatService.MAX_MESSAGE_LENGTH;
+        if (content.isBlank() || content.length() > limit) {
             throw ApiException.badRequest("invalid message length");
         }
         String id = messages.insertGroupMessage(fromId, groupId, content, TimeUtil.nowFormatted());
@@ -240,7 +242,7 @@ public class GroupService {
      *
      * @param viewerId caller (must be a member)
      * @param groupId target group id
-     * @return the conversation as JSON nodes (decrypted bodies).
+     * @return group envelopes and readable legacy or channel entries.
      */
     public List<JsonNode> conversation(String viewerId, String groupId) {
         requireMember(viewerId, groupId);

@@ -1,8 +1,27 @@
 import assert from 'node:assert/strict';
 import { promisify } from 'node:util';
 import { execFile } from 'node:child_process';
+import { setTimeout as delay } from 'node:timers/promises';
 
 const docker = promisify(execFile);
+
+// Redis can answer PING before the two applications have renewed their subscriptions.
+// Check the known channels of this disposable stack before starting a separate failover test.
+async function waitForRelays() {
+    const channels = ['aphrodite:aphrodite:direct-chat', 'aphrodite:aphrodite:calls:find'];
+    const until = Date.now() + 60000;
+    do {
+        const {stdout} = await docker('docker', ['compose', 'exec', '-T', 'redis',
+            'redis-cli', '--raw', 'PUBSUB', 'NUMSUB', ...channels], {timeout: 5000});
+        const fields = stdout.trim().split(/\r?\n/);
+        if (channels.every((channel, i) => fields[i * 2] === channel && Number(fields[i * 2 + 1]) >= 2)) {
+            console.log('RELAYS_READY both replicas subscribed to chat and calls');
+            return;
+        }
+        await delay(1000);
+    } while (Date.now() < until);
+    assert.fail('Both replicas must resume chat and call subscriptions after Redis recovery');
+}
 
 // The interruption tests must only control their own disposable runner project.
 export async function withStopped(service, test) {
@@ -21,4 +40,5 @@ export async function withStopped(service, test) {
         await docker('docker', ['compose', 'up', '-d', '--no-deps', '--no-recreate',
             '--wait', '--wait-timeout', '120', service], { timeout: 140000 });
     }
+    if (service === 'redis') await waitForRelays();
 }

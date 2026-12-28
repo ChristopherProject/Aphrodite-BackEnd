@@ -7,6 +7,10 @@
     const createDialog = get('newGroupDialog');
     const createForm = get('newGroupForm');
     const channel = createForm.dataset.isChannel === 'true';
+    const legacy = {
+        it: 'Prima della cifratura end-to-end',
+        ru: 'До сквозного шифрования'
+    }[document.documentElement.lang.split(/[_-]/)[0]] || 'Before end-to-end encryption';
     const index = get('roomIndex');
     const list = index.querySelector('.contact-list');
     const buttons = new Map(Array.from(list.querySelectorAll('.room-open'), btn => [btn.dataset.groupId, btn]));
@@ -35,7 +39,7 @@
     let active, connected = false, directoryTimer, syncing = false, syncAgain = false;
 
     const tools = window.AphroditeRoomActions?.({
-        current: () => active, refresh: room => load(room), liveEnd, showMembers, notice,
+        current: () => active, refresh: room => load(room), liveEnd, showMembers, notice, textBody,
         jump: (room, id) => openRoom(room.opener, id)
     });
 
@@ -90,7 +94,7 @@
         closeRoom();
         const id = opener.dataset.groupId;
         active = {
-            id, opener, focusId, base: '/web/groups/' + encodeURIComponent(id),
+            id, opener, focusId, channel, base: '/web/groups/' + encodeURIComponent(id),
             owner: me === opener.dataset.roomOwner,
             controller: new AbortController(), rows: [], head: [], members: []
         };
@@ -208,6 +212,9 @@
         if (!mine) node.append(element('strong', 'room-author', authors[row.from] || t('ui.people.former')));
         if (tools) tools.decorate(active, row, node);
         else node.append(element('span', 'room-text', row.message));
+        if (!channel && !row.encrypted && !row.locked) {
+            node.append(element('small', 'room-edited room-legacy', ' · ' + legacy));
+        }
         const date = new Date((row.timestamp || '').replace(' ', 'T') + 'Z');
         node.append(element('time', 'meta', Number.isNaN(date.getTime()) ? row.timestamp : dateFormat.format(date)));
         if (!mine) {
@@ -223,7 +230,9 @@
 
     function archive(room, page, replace) {
         window.AphroditeLocal?.remember('room:' + room.id, get('roomTitle').textContent,
-            page.items.map(m => ({id: m._id, from: page.authors[m.from] || t('ui.people.former'), text: m.message, time: m.timestamp})),
+            page.items.filter(m => !m.locked).map(m => ({
+                id: m._id, from: page.authors[m.from] || t('ui.people.former'), text: m.message, time: m.timestamp
+            })),
             replace);
     }
     document.addEventListener('save-offline', () => {
@@ -237,7 +246,8 @@
         const previous = new Map(room.rows.map(item => [item.row._id, item]));
         const incoming = page.items.map(row => {
             const item = previous.get(row._id);
-            if (item?.row.file && item.row.revision === row.revision && !room.permissionsChanged) return item;
+            if (item?.row.file && item.row.locked === row.locked &&
+                    item.row.revision === row.revision && !room.permissionsChanged) return item;
             return { row, node: bubble(row, page.authors) };
         });
         room.permissionsChanged = false;
@@ -275,6 +285,20 @@
         notice(room.rows.length ? null : 'ui.rooms.empty');
     }
 
+    async function readPage(room, path, options, revisions = false) {
+        const page = await request(path, options);
+        if (room.channel || room !== active) return page;
+        // A pin can be outside the current page or accompany a revision-only refresh.
+        if (!revisions) page.items = await window.ChatE2EE.rows('group', room.id, page.items);
+        if (page.pin) {
+            const {id, from, text} = page.pin;
+            const [pin] = await window.ChatE2EE.rows('group', room.id, [{_id:id, from, message:text}]);
+            const label = pin.encrypted || pin.locked ? '' : legacy + ' · ';
+            page.pin = {id, text:label + pin.message.slice(0, 180)};
+        }
+        return page;
+    }
+
     // SSE drives normal updates. The revision-only read catches dropped frames after a bus outage.
     async function load(room, mode = 'head') {
         if (!room || room !== active) return;
@@ -289,7 +313,7 @@
             const options = { signal: room.controller.signal };
             const path = room.base + '/history';
             if (mode !== 'older' && room.initialized && (mode === 'check' || room.focusId)) {
-                const state = await request(path + '?revisions=true', options);
+                const state = await readPage(room, path + '?revisions=true', options, true);
                 if (room !== active) return;
                 updateAccess(room, state);
                 // Keep search results anchored until the reader returns to the live end.
@@ -304,7 +328,7 @@
             const cursor = mode === 'older' && room.rows[0]?.row;
             const query = cursor ? '?' + new URLSearchParams({ before: cursor.timestamp, beforeId: cursor._id })
                 : room.focusId ? '?' + new URLSearchParams({ messageId: room.focusId }) : '';
-            const page = await request(path + query, options);
+            const page = await readPage(room, path + query, options);
             if (room !== active) return;
             updateAccess(room, page);
             render(room, page, !!cursor);
@@ -402,6 +426,41 @@
     retry.addEventListener('click', () => load(active));
     scheduleDirectory(60000);
 
+    function mentions(text) {
+        const handles = new Set();
+        for (const match of text.matchAll(/(?<![\p{L}\p{N}_@])@([\p{L}\p{N}_-]{1,64})(?![\p{L}\p{N}_-])/gu)) {
+            handles.add(match[1]);
+            if (handles.size === 20) break;
+        }
+        return handles;
+    }
+
+    async function textBody(room, draft, reply, previous = '') {
+        const text = draft.trim();
+        if (!text || text.length > 4096) throw new Error('Invalid message');
+        const body = new URLSearchParams();
+        if (reply) body.set('replyTo', reply._id);
+        if (room.channel) {
+            body.set('message', text);
+            return body;
+        }
+        // Keep the original encrypted quote addressed to its original members.
+        // Only legacy rows need a local excerpt in the new payload.
+        const payload = {text};
+        if (reply && !reply.encrypted) payload.quote = reply.message.slice(0, 180);
+        const message = await window.ChatE2EE.seal('group', room.id, payload);
+        body.set('message', message);
+        const handles = mentions(text);
+        for (const old of mentions(previous)) handles.delete(old);
+        if (handles.size) {
+            const roster = await request(room.base + '/members', {signal:room.controller.signal});
+            for (const member of roster) {
+                if (member.userId !== me && handles.has(member.username)) body.append('mentions', member.userId);
+            }
+        }
+        return body;
+    }
+
     composer.addEventListener('submit', async e => {
         e.preventDefault();
         const room = active;
@@ -411,9 +470,9 @@
         const submit = composer.querySelector('button');
         submit.disabled = true;
         try {
-            await request(room.base + '/send', {
-                method: 'POST', body: new URLSearchParams({ message: draft.trim(), ...(room.reply ? {replyTo:room.reply._id} : {}) })
-            });
+            const body = await textBody(room, draft, room.reply);
+            if (room !== active) return;
+            await request(room.base + '/send', {method:'POST', body});
             if (drafts.get(room.id) === draft) drafts.delete(room.id);
             if (room.id === active?.id ? input.value === draft : !drafts.has(room.id)) {
                 window.AphroditeLocal?.clear('room:' + room.id, draft);

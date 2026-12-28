@@ -75,7 +75,8 @@ public class DirectDeliveryService {
         if (row == null) {
             long now = System.currentTimeMillis();
             long due = sendAt == null ? now : sendAt;
-            if (text == null || text.isBlank() || text.length() > ChatService.MAX_MESSAGE_LENGTH
+            boolean sealed = ChatEnvelopeService.encrypted(text);
+            if (text == null || text.isBlank() || text.length() > (sealed ? ChatEnvelopeService.MAX_LENGTH : ChatService.MAX_MESSAGE_LENGTH)
                     || due < now || due > now + Duration.ofDays(365).toMillis()
                     || ttlSeconds != 0 && (ttlSeconds < 10 || ttlSeconds > 604800)) {
                 throw ApiException.badRequest("invalid text, schedule or lifetime");
@@ -83,7 +84,7 @@ public class DirectDeliveryService {
             chat.requireDelivery(owner, peer);
             if (replyTo != null) chat.parent(owner, peer, replyTo);
             String encoded = crypto.encrypt(text);
-            if (text.equals(encoded)) throw ApiException.internal("could not queue text");
+            if (!sealed && text.equals(encoded)) throw ApiException.internal("could not queue text");
             row = new Document("_id", id).append("peer", peer).append("messageId", new ObjectId().toHexString())
                     .append("content", encoded).append("replyTo", replyTo).append("ttlSeconds", ttlSeconds)
                     .append("dueAt", new Date(due)).append("availableAt", new Date(due)).append("status", "pending")
@@ -163,7 +164,9 @@ public class DirectDeliveryService {
                     && messages.insertDelivery(messageId, owner, peer, job.getString("content"), quote, expires);
             jobs.updateOne(lease, terminal("sent"));
             if (created) {
-                events.notifyNewMessage(peer, owner, messageId, expires == null ? crypto.decrypt(job.getString("content")) : null);
+                String body = job.getString("content");
+                events.notifyNewMessage(peer, owner, messageId,
+                        expires == null && !ChatEnvelopeService.encrypted(body) ? crypto.decrypt(body) : null);
             }
             return result("sent", messageId);
         } catch (ApiException denied) {

@@ -5,6 +5,7 @@ import it.adrian.code.repository.DirectStateRepository;
 import it.adrian.code.signaling.RealtimeNotifier;
 import it.adrian.code.web.exception.ApiException;
 import it.adrian.code.web.security.AuthenticatedUser;
+import org.bson.Document;
 import org.junit.jupiter.api.Test;
 
 import java.util.Map;
@@ -19,6 +20,22 @@ class WebInboxControllerTest {
     private final it.adrian.code.service.PrivacyService privacy = mock(it.adrian.code.service.PrivacyService.class);
     private final WebInboxController controller = new WebInboxController(states, notifier, new ObjectMapper(), privacy);
     private final AuthenticatedUser caller = new AuthenticatedUser("a", "Alice", "user");
+
+    @Test
+    void localSearchReceivesOnlyTheCallersBoundedWindowWithAnExactCursor() {
+        var rows = java.util.stream.IntStream.range(0, 51)
+                .mapToObj(i -> new Document("_id", "m" + i).append("timestamp", "t").append("message", "e2e1:opaque"))
+                .toList();
+        when(states.globalWindow("a", null, null, 51)).thenReturn(rows);
+        when(states.globalWindow("a", "t", "m49", 51)).thenReturn(rows.subList(50, 51));
+        var first = controller.window(caller, null, null);
+        assertEquals(rows.subList(0, 50), first.items());
+        assertTrue(first.hasMore());
+        var last = controller.window(caller, first.before(), first.beforeId());
+        assertEquals(rows.subList(50, 51), last.items());
+        assertFalse(last.hasMore());
+        assertThrows(ApiException.class, () -> controller.window(caller, null, "id"));
+    }
 
     @Test
     void deliveryBatchIsBoundToCallerAndDoesNotAdvanceReadState() {

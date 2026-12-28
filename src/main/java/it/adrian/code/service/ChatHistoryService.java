@@ -26,7 +26,7 @@ public class ChatHistoryService {
     public record SearchPage(List<Document> items, boolean hasMore, String before, String beforeId) {}
 
     /**
-     * Bodies are encrypted at rest. Search a bounded, keyset-paged window in memory,
+     * Search older rows and channels in a bounded, keyset-paged window in memory,
      * with no text index or server-side regular expression on sensitive message bodies.
      * The cursor advances even when this particular window contains zero matches.
      */
@@ -46,7 +46,8 @@ public class ChatHistoryService {
         while (scanned < Math.min(rows.size(), SEARCH_SCAN) && hits.size() < SEARCH_HITS) {
             var row = rows.get(scanned++);
             String text = row.getString("message");
-            if (text != null && text.toLowerCase(Locale.ROOT).contains(needle)) hits.add(row);
+            if (text != null && !ChatEnvelopeService.encrypted(text)
+                    && text.toLowerCase(Locale.ROOT).contains(needle)) hits.add(row);
         }
         if (scanned == rows.size()) return new SearchPage(hits, false, null, null);
         Document cursor = rows.get(scanned - 1);

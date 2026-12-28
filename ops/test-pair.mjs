@@ -82,6 +82,7 @@ export async function account(browser, origin) {
 
 async function ready(page) {
     await page.waitForFunction(() => window.sseOpens > 0 && window.AphroditeRequestAuth?.hasChain());
+    await page.evaluate(async () => { await window.ChatE2EE.ready(); });
 }
 
 async function addContact(user, peer) {

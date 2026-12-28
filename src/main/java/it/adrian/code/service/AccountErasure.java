@@ -134,6 +134,7 @@ public class AccountErasure {
         db.getCollection("direct_chat_state").deleteMany(or(eq("_id.owner", id), eq("_id.peer", id)));
         db.getCollection("direct_outbox").deleteMany(or(eq("_id.owner", id), eq("peer", id)));
         db.getCollection("direct_documents").deleteMany(or(eq("from", id), eq("to", id)));
+        it.adrian.code.repository.MessageRepository.eraseSealedFiles(db, id);
         db.getCollection("direct_folders").deleteOne(eq("_id", id));
         db.getCollection("direct_folders").updateMany(eq("folders.peers", id), pull("folders.$[].peers", id));
         db.getCollection("moderation_reports").deleteMany(or(eq("reporter", id), eq("author", id),

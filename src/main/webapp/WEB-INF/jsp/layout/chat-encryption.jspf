@@ -1,0 +1,6 @@
+<dialog id="e2eeDialog" class="chat-dialog" aria-labelledby="e2eeDetails">
+    <p></p>
+    <output dir="ltr"></output>
+    <form method="dialog"><button class="primary" type="submit">OK</button></form>
+</dialog>
+<script src="/js/chat-e2ee.js"></script>

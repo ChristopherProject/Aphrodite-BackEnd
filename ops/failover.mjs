@@ -15,7 +15,7 @@ async function nodeAt(port) {
 async function send(from, to, message) {
     return from.page.evaluate(async ({ id, message }) => {
         const response = await fetch('/web/chat/' + encodeURIComponent(id) + '/send', {
-            method: 'POST', body: new URLSearchParams({ message })
+            method: 'POST', body: new URLSearchParams({ message: await window.ChatE2EE.seal('direct', id, {text:message}) })
         });
         return response.ok && (await response.json()).ok;
     }, { id: to.id, message });
@@ -34,7 +34,8 @@ try {
     const primary = await nodeAt(8080);
     const secondary = await nodeAt(8081);
     assert.ok(current === primary || current === secondary, 'Identify serving node');
-    await page.waitForFunction(() => window.sseOpens === 1);
+    await page.waitForFunction(() => window.sseOpens === 1 && window.AphroditeRequestAuth?.hasChain());
+    await page.evaluate(async () => { await window.ChatE2EE.ready(); });
     await page.locator('#chatList .contact-name').click();
     assert.ok(await send(alice, bob, 'before failover'));
     const bubble = text => page.locator('#messages .bubble').filter({ hasText: text });

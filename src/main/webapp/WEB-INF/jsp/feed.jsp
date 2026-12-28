@@ -69,7 +69,7 @@
     <details id="storyViews" hidden><summary><spring:message code="ui.story.viewers"/> <span></span></summary><p></p></details>
     <form id="storyReply" hidden>
         <input required maxlength="2000" autocomplete="off" placeholder="<spring:message code='ui.story.respond'/>" aria-label="<spring:message code='ui.story.respond'/>">
-        <button type="submit"><spring:message code="ui.action.send"/></button>
+        <button type="submit">🔒 <spring:message code="ui.action.send"/></button>
     </form>
     <small role="status" id="replyStatus"></small>
     <footer>
@@ -79,6 +79,9 @@
         <button id="nextStory" type="button" aria-label="<spring:message code='ui.story.next'/>">›</button>
     </footer>
 </dialog>
+<script src="/js/nacl-fast.min.js"></script>
+<script src="/js/secret-chat-crypto.js"></script>
+<script src="/js/chat-e2ee.js"></script>
 <script src="/js/stories.js"></script>
 <script src="/js/feed.js"></script>
 </body>

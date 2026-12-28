@@ -69,6 +69,7 @@
                 <strong class="contact-name" id="activeName"></strong>
                 <span class="contact-status" id="activeStatus"></span>
                 <span id="activeTyping" hidden></span>
+                <button type="button" class="link contact-sub" id="e2eeDetails"></button>
             </div>
             <button type="button" class="icon-btn" id="audioCall" data-call-mode="audio" title="<spring:message code='ui.call.audio'/>" aria-label="<spring:message code='ui.call.audio'/>"><svg class="icon" aria-hidden="true"><use href="#i-audio"/></svg></button>
             <button type="button" class="icon-btn" id="videoCall" data-call-mode="video" title="<spring:message code='ui.call.video'/>" aria-label="<spring:message code='ui.call.video'/>"><svg class="icon" aria-hidden="true"><use href="#i-video"/></svg></button>
@@ -101,6 +102,7 @@
         <button id="olderMessages" type="button" class="link" hidden><spring:message code='ui.chat.older'/></button>
         <div class="messages" id="messages"></div>
         <div id="chatStatus" role="status" hidden></div>
+        <div id="e2eeStatus" role="status" class="room-chip" hidden></div>
         <div id="pendingTexts" hidden aria-live="polite"></div>
         <button id="sendPlan" class="link" type="button" hidden></button>
         <div id="quoteDraft" hidden><span></span><button type="button" class="icon-btn" id="cancelQuote" title="<spring:message code='ui.action.cancel'/>" aria-label="<spring:message code='ui.action.cancel'/>"><svg class="icon" aria-hidden="true"><use href="#i-close"/></svg></button></div>
@@ -182,6 +184,7 @@
 <script src="/js/qrcode.js"></script>
 <script src="/js/jsQR.js"></script>
 <script src="/js/secret-chat-crypto.js"></script>
+<%@ include file="layout/chat-encryption.jspf" %>
 <script src="/js/secret-chat-store.js"></script>
 <script src="/js/secret-chat-backup.js"></script>
 <script src="/js/secret-identity.js"></script>
