@@ -1,0 +1,62 @@
+{
+  "version": 1,
+  "ordinary": {
+    "label": "public-only-ordinary-message-fixture",
+    "plaintext": "Messaggio di prova 🌍",
+    "stored": "enc:WzQxLCA1MSwgNDksIDQ0LCA0MiwgNDEsIDU1LCA0NywgNDIsIDc3LCA2NywgNEEsIDQzLCA2NywgNzMsIDRELCA0NCwgNTEsIDM0LCA1MCwgNDUsIDRELCA0RSwgNjgsIDY1LCA0NSwgNDYsIDJCLCA2MSwgNzQsIDJCLCA1MCwgNTMsIDRFLCAzMCwgNEUsIDM0LCAyRiwgNjcsIDczLCA0QSwgNjIsIDU3LCA2NCwgNjQsIDRDLCA0RCwgMkIsIDMyLCA2MiwgNzEsIDU1LCA3OCwgNzQsIDUyLCA3MiwgNDMsIDM1LCA0RSwgNDQsIDQ3LCA0RSwgNDksIDcxXQ=="
+  },
+  "box": {
+    "alice": {
+      "id": "alpha",
+      "publicKey": "box1:TSe87jE1xJRLKNJ92Amwe+EMNRYNIBMcqn6FV1SY0Hw=",
+      "testBytes": "ERITFBUWFxgZGhscHR4fICEiIyQlJicoKSorLC0uLzA="
+    },
+    "bob": {
+      "id": "beta",
+      "publicKey": "box1:XJFPDyg19iEXrUo/5ORDGaYSBfWwRhtB2lWV97tI7yg=",
+      "testBytes": "VVZXWFlaW1xdXl9gYWJjZGVmZ2hpamtsbW5vcHFyc3Q="
+    },
+    "code": "69F93A0D2FAC416A072B2A103C675C43653C6200E78374968231BB51BDD60C91",
+    "message": {
+      "id": "a890c5e1-a26d-4c63-8ff3-39c6d392f760",
+      "timestamp": "2023-11-14T22:13:20.000Z",
+      "from": "alpha",
+      "to": "beta",
+      "plaintext": "Ciao, com’è andata? 🌍"
+    },
+    "payload": {
+      "id": "a890c5e1-a26d-4c63-8ff3-39c6d392f760",
+      "v": 2,
+      "iv": "c3R1dnd4eXp7fH1+f4CBgoOEhYaHiImK",
+      "ciphertext": "uUBWNNCDnzHTSef4kTqokS9uA3HHHFWi3W0btnzaddNwqPkrIqZ5bkzMOgeqIeNWZJBvDyd/zgIi1UzAQ+wSzTAQbbLtDfkqD/C86WG726VfR2xC4yYD5SUlC/qTSsLO44TXg+Ok5WiTmAN6KH9mX8aH/6nFOZMWhhWVAH2p13h9PcD1ysJSpP48SBUQ/QejbreZcsA2zGogb+EDAKTK9tkMhn7EluLwoA=="
+    }
+  },
+  "attachment": {
+    "plaintext": "8PHy8/T19vf4+fr7/P3+/wABAgMEBQYHCAkKCwwNDg8=",
+    "key": "i4yNjo+QkZKTlJWWl5iZmpucnZ6foKGio6Slpqeoqao=",
+    "iv": "s7S1tre4ubq7vL2+",
+    "ciphertext": "Mumssc4NvkfLRjjO/mR70i9DXmesswSII5TZ1oNZm2rqaQRimU3cZXTL/N3FUfyf"
+  },
+  "backup": {
+    "format": 2,
+    "contents": {
+      "owner": "beta",
+      "version": 1700000000500,
+      "messages": [
+        {
+          "id": "a890c5e1-a26d-4c63-8ff3-39c6d392f760",
+          "timestamp": "2023-11-14T22:13:20.000Z",
+          "from": "alpha",
+          "to": "beta",
+          "plaintext": "Ciao, com’è andata? 🌍",
+          "mine": false,
+          "peerId": "alpha",
+          "peer": "alpha:beta"
+        }
+      ]
+    },
+    "key": "v8DBwsPExcbHyMnKy8zNzs/Q0dLT1NXW19jZ2tvc3d4=",
+    "iv": "5+jp6uvs7e7v8PHy",
+    "ciphertext": "XSQqHC4zs/xB6Vc2r75Lfn69OoT2akbTUSi1s1uI4FGGp9uKM1g1Mr8B9RAkaB/elozmT7sBFbUzVjtMt0wTOln4+NIQZD/TiuUHYEzz0MLWE4vf/0JDQRSDeaqPsKsWn+ajJFQ5QUggWtfMLcK91l8qLYdonS8COHdIEGksTTeSUJy86rn9+UytWPEw3hjaemstZT8Zax1JmvGR74ICSQkjWEB646IffBiWEDisekkVNSgUr6dgcjcZRNj83N5bPcI7vGBCgTME4vhMBbyNMvDrnL/dEoJWsioW1muG3SBfV5qET4+9afclrxPApR5w6mSVWUsc4W3RnFgYhJux6Vy8emu6FSlnNptuQFyhfplk"
+  }
+}
