@@ -1,346 +1,165 @@
-# Aphrodite — Frontend documentation
+# Aphrodite web client
 
-JSP-rendered server-side UI with vanilla JavaScript + AJAX (no framework). Telegram-style layout: dark sidebar, central panel, bubble messages, lazy-loaded feed, call overlay.
+Spring MVC renders JSP and JSTL views. Plain JavaScript updates the page through
+`fetch` and server-sent events (SSE). The client ships in the same WAR as the
+backend and has no separate build step.
 
-For the Spring Boot backend it talks to see [BACKEND.md](BACKEND.md).
+Follow the [setup guide](README.md), open `/chat` and sign in. Use HTTPS or
+localhost for calls, voice notes, secret chat and the service worker. For a
+two-person test, use separate browser profiles so each has its own session.
 
----
+## Navigation and appearance
 
-## Stack
+On desktop the sidebar sits beside the inbox and conversation. At 760 px or
+less, navigation moves to the bottom. Open a conversation and use its back
+arrow to return to the list.
 
-- **Server-rendered**: JSP + JSTL via Spring MVC (`spring.mvc.view.prefix=/WEB-INF/jsp/`, `suffix=.jsp`)
-- **Client-side**: vanilla JS (ES2020), no build step, no framework
-- **Styling**: hand-written CSS in `static/css/telegram.css` (no preprocessor)
-- **Real-time**: native `EventSource` (single SSE stream from `call.js`, dispatches CustomEvents to other modules)
-- **Localization**: server-side via `<spring:message>` + client-side bundle fetched at boot from `/web/i18n/{lang}.json`
-- **3rd-party JS**: only `qrcode` (loaded from jsDelivr CDN by `qr-login.jsp`; scheduled to be vendored locally on 2026-05-14 by routine `trig_01Qa9pXqX45sCgYNxg7SdXE7`)
+- **New chat** opens contact requests. Accept or dismiss an invitation, or
+  enter an exact username and select **Find a user**. **Add and open** sends
+  a request. Depending on privacy settings, the other person may need to
+  accept before you can exchange messages.
+- **Settings** controls who can see your last activity, message you or call
+  you. Under **Appearance on this device**, choose light, dark or system
+  theme and preview the chat wallpaper. These preferences live in
+  `localStorage` and apply across tabs in the same browser profile.
+- **Account** opens your profile, blocked users, language and sign-out controls.
+  Administrators also get links to moderation and asset management.
 
----
+## Direct messages
 
-## Source layout
+Search the inbox locally by contact name. **All**, **Unread** and **Online**
+exclude archived chats. Open **Archived** to restore one. The conversation
+menu lets you pin, mute or archive a chat and search its messages. Selecting a
+search result loads any missing earlier pages and highlights the message.
 
-```
-src/main/webapp/WEB-INF/jsp/
-├── layout/
-│   ├── head.jspf                       # <head>: charset, viewport, title, telegram.css
-│   └── sidebar.jspf                    # nav, logout button, lang select, refresh.js
-├── login.jsp                           # 2-step (password + optional 2FA)
-├── register.jsp                        # 2-step OTP (email|sms channel)
-├── qr-login.jsp                        # passwordless QR
-├── chat.jsp                            # contacts pane + chat pane + composer
-├── feed.jsp                            # lazy-loaded timeline + compose dialog
-├── profile.jsp                         # own profile (bio + photo upload)
-├── profile-other.jsp                   # someone else's profile (add friend / block)
-├── enemies.jsp                         # blocked-users list
-├── settings.jsp                        # privacy + 2FA
-├── groups.jsp                          # 👥 groups list
-├── channels.jsp                        # 📢 channels list
-├── admin.jsp                           # admin panel (user table, ban/unban, ghost link)
-├── admin-inspect.jsp                   # ghost-mode 360° + conversation reader
-└── admin-assets.jsp                    # sticker upload + system icon overrides
+- Use the message menu to quote a reply, react or forward. Forwarding opens
+  a searchable contact picker. You can edit your own message in a dialog or
+  delete it. Select the same reaction again to remove it.
+- Enter sends text. The composer keeps drafts in memory for each contact and
+  chat mode while the page stays open. A successful send clears only the
+  submitted draft.
+- Use the paperclip for JPEG, PNG, MP4 video, MP3, M4A, WebM or Ogg audio
+  up to 49 MiB. The microphone starts and stops a recorded voice note.
+  Switching conversations cancels an unfinished recording. Stickers, photos,
+  videos and audio play or display inline.
+- **Sent**, **Delivered** and **Read** appear on outgoing messages. A visible
+  inbox acknowledges delivery in batches. The client marks a conversation
+  read when its latest incoming message is loaded and the visible conversation
+  is scrolled near the bottom. Unread counts, receipts and conversation
+  preferences persist on the server. Typing indicators expire automatically.
+- Muting suppresses message alerts in the chat page and direct-message push
+  notifications. Incoming calls still ring.
 
-src/main/resources/static/
-├── css/telegram.css                    # full theme + components
-├── images/default-avatar.svg
-└── js/
-    ├── i18n.js                         # bundle fetcher + window.t()
-    ├── auth.js                         # legacy logout-button shim (sidebar)
-    ├── refresh.js                      # 14-min refresh-token rotator
-    ├── login.js                        # password + 2FA flow
-    ├── register.js                     # OTP-gated 2-step signup
-    ├── qr-login.js                     # QR passwordless polling
-    ├── chat.js                         # composer, edits, forwards, voice, stickers and notifications
-    ├── chat-history.js                 # direct chat paging and incremental updates
-    ├── call.js                         # WebRTC client + SSE/HTTP signaling + new-message dispatcher
-    ├── feed.js                         # IntersectionObserver lazy load, like, comment, repost
-    ├── profile.js                      # bio + photo upload, friend / enemy buttons
-    ├── settings.js                     # privacy + 2FA forms
-    ├── groups.js                       # group/channel list + create dialog
-    ├── admin.js                        # ban/unban
-    ├── admin-inspect.js                # ghost mode load conversation, restrict form
-    └── admin-assets.js                 # sticker + icon upload/delete
-```
+The lock button switches to **Secret chat**. The browser encrypts messages
+and attachments before sending. History and the pending outbox use IndexedDB.
+Reopening secret mode retries pending messages. Search scans the secret
+messages displayed on this device. The client keeps secret unread IDs locally
+and skips direct-message read receipts and typing updates in this mode.
 
----
+## Groups, channels and feed
 
-## Layout & theme
+Create a group at `/groups` or a channel at `/channels`. Open **Participants**
+to view roles. The owner can add a member by exact username, allow or revoke
+posting, and remove members. New group members can post by default. New
+channel members start as readers.
 
-**Two-column app shell** (`body.app`): fixed-width dark `.sidebar` (`#17212b`) on the left, flex-1 `.layout-main` on the right. Inside `layout-main`:
+The active conversation supports text, per-room drafts and paginated history.
+While visible, it checks the newest page for revisions and posting rights
+roughly every 6–8 seconds. Losing posting rights hides the composer. Losing
+access clears the conversation on the next access check.
 
-- Chat → `chat-list` + `chat-pane` (3-column-feel)
-- Feed → single `feed-pane` with centered `.feed`
-- Profile / Settings / Admin → centered `.profile-card` inside `profile-pane`
+At `/feed`, publish text with an optional image or video, like posts, repost
+and open comment threads. Scrolling loads the next page. Older comments
+load on demand.
 
-**Bubbles** (`.bubble.me` / `.bubble.other`): rounded `border-radius: 14px`, mine right-aligned `#2b5278` white text, theirs left-aligned white background. Hover reveals action buttons (`.bubble:hover .actions { display: flex }`).
+## Voice and video calls
 
-**Color tokens** in `:root`:
-```
---sidebar-bg: #17212b;       --sidebar-fg: #e1e4e8;
---bubble-me: #2b5278;        --bubble-other: #ffffff;
---accent: #5288c1;           --danger: #e74c3c;
---muted: #708499;            --border: rgba(0,0,0,0.06);
-```
+Start a call from a contact, the chat header or **Calls**. Incoming calls
+appear on any signed-in page. The caller repeats the offer while ringing so a
+browser opened by a notification can still answer. Tabs in the same browser
+profile use `BroadcastChannel` where available to dismiss duplicate rings
+once you answer. Declining requires no device access.
 
----
+- A voice call requests the microphone only. A video call also requests the
+  camera. **Mute** stops sending your voice. **Play audio** retries playback
+  if the browser blocks it.
+- Use **Devices** to switch microphones or, in video calls, cameras. Audio
+  output selection requires `setSinkId`. Otherwise the system output is used.
+- **Share screen** uses the browser's capture picker during either call type.
+  It shares the picture while keeping the microphone as the audio source.
+  Stop sharing to restore the camera or return to voice only. The control
+  requires `getDisplayMedia` and track replacement support.
+- **Hang up** releases capture devices and closes the WebRTC connection.
+  Leaving or reloading the page ends the call. Browsers may show a warning
+  before navigation.
+- Open **Calls** or `/chat#calls` to filter for missed calls, load older
+  entries or redial by voice or video. Older records with no answer tracking
+  may appear only under **All calls**.
 
-## Authentication flow (browser side)
+WebRTC carries live media. The client fetches its ICE settings from
+`/web/call/ice`. For calls across restrictive networks, see
+[WebRTC media and TURN](BACKEND.md#webrtc-media-and-turn).
 
-The session lives on **two HTTP-only cookies** set by the backend; the JS never sees the token directly:
+## Install and receive notifications
 
-| Cookie | Lifetime | Use |
-|---|---|---|
-| `aphrodite_session` | 15 min | Compact browser transport for the access token |
-| `aphrodite_refresh` | 7 days | HTTP-only refresh cookie with path `/` |
+Under **Settings → App and notifications**, use **Install Aphrodite** when
+offered, or **Add to Home Screen** in a supporting browser. The installed app
+opens `/chat`. The service worker caches only the offline notice and brand
+icon. If navigation fails offline, reconnect and retry.
 
-The server encodes the existing envelope as a bounded `gz1.` cookie to keep
-browser headers small. Older cookies remain readable. REST bearer tokens
-and server-side validation are unchanged. During a rolling upgrade, route
-browser requests to replicas that understand this format. Older releases
-cannot read newly issued cookies.
+Enable push on each device where you want alerts. The browser asks for
+permission only after you opt in. If the control is unavailable, check the
+status shown in Settings, browser permissions and [server setup](README.md).
+Disabling push or signing out attempts to remove the device subscription.
 
-### `refresh.js` (loaded by `sidebar.jspf`)
-Runs `setInterval(rotate, 14*60*1000)`. Calls `POST /web/auth/refresh`; on `ok:false` redirects to `/login`. Backend rotates both cookies in the same response.
+Push payloads contain the event type, peer ID and language. Notifications
+show a generic translated label. Selecting one focuses an existing chat tab
+or opens `/chat?peer=<id>` for a message or `/chat#calls` for a call.
 
-### Login (`login.js`)
-Password-only:
-1. `POST /web/login` → on `{ok:true, redirect}` → `window.location.href = redirect`
+## Source map
 
-With 2FA on:
-1. `POST /web/login` → `{ok:true, two_factor:true, challenge_id}`
-2. UI swaps to OTP form
-3. `POST /web/login/2fa` `{challenge_id, otp_code}` → tokens via cookies + redirect
+Views live in [the JSP directory](src/main/webapp/WEB-INF/jsp/). Scripts,
+styles, the web manifest and `sw.js` live in
+[static resources](src/main/resources/static/).
 
-### QR passwordless (`qr-login.js`)
-1. `POST /web/auth/qr/start` → `{challenge_id, payload, ttl_seconds}`
-2. Render `payload` as QR via `qrcode.min.js` (CDN today, vendored locally on 2026-05-14)
-3. `setInterval(poll, 2000)` → `GET /web/auth/qr/status?challenge_id=`
-4. On `status:"approved"` the backend installs cookies and returns `{redirect:"/chat"}`; the JS does `window.location.href` for a **full reload** so sidebar/icons/privacy reflect the freshly authenticated user
+| Area | Entry points |
+| --- | --- |
+| Shared layout | `layout/head.jspf` applies `appearance.js` before first paint. `layout/sidebar.jspf` includes the SVG sprite, session helpers, translations, push and calls. |
+| Styles | `telegram.css` defines tokens and shared controls. `shell.css` and `pages.css` handle navigation and pages. `chat.css` and `direct.css` load on chat. `social.css`, `calls.css` and `appearance.css` complete the cascade. |
+| Authentication | `register.js`, `login.js` and `qr-login.js` handle registration, password and optional second factor, and QR sign-in. `refresh.js` renews the cookie session. `auth.js` handles account actions. |
+| Messaging | `people.js` provides account lookup and recipient selection. `inbox.js` renders contacts, `direct.js` handles receipts and preferences, `chat-history.js` reconciles pages and `chat.js` manages the composer and bubbles. |
+| Social | `layout/room.jspf` and `groups.js` serve both groups and channels. `feed.js` owns the timeline. |
+| Calls and push | Load `call-devices.js` and `call-history.js` before `call.js`. `pwa.js` registers `/sw.js` and handles install and subscription controls. |
 
-### Registration (`register.js`)
-1. `POST /web/register/start` `{username, password, country_code, number, email?, channel}` → `{ok, challenge_id}`
-2. UI swaps to OTP form (channel chosen by the user — email or SMS)
-3. `POST /web/register/confirm` `{challenge_id, otp_code}` → tokens via cookies + redirect to `/chat`
+### Browser recovery
 
----
+`call.js` opens one EventSource per signed-in page. Chat uses `/web/events`
+and dispatches document events including `aphrodite-new-message`,
+`aphrodite-chat-state` and `aphrodite-chat-typing`. Other pages use
+`/web/events?callsOnly=true`. Outbound signaling uses signed requests to
+`/web/signaling/send`.
 
-## Chat (`chat.js`)
+The inbox refreshes from `/web/chat/inbox` after events, reconnects and tab
+activation. Replaying a notification therefore does not increment a counter
+twice. Direct history uses `before` and `beforeId` cursors. The visible chat
+checks revisions of the newest page and rotates through older loaded pages to
+recover missed edits or deletions. Switching conversations aborts previous
+reads.
 
-Each peer and chat mode has a separate in-memory draft. The composer clears
-only after confirmed success and only when its text still matches the submitted draft.
+### Localization and checks
 
-### Direct chat history
+Use `<spring:message>` in JSP and `window.t(key, ...args)` in JavaScript.
+The browser fetches `/web/i18n/{lang}.json` and dispatches `i18n-ready` on
+`document`. Update the [Italian, English and Russian bundles](src/main/resources/i18n/)
+together. The service worker has its own short notification labels.
 
-Opening a chat loads the latest 50 messages via `GET /web/chat/{peerId}/history`.
-The older messages button requests the preceding page using `before` and
-`beforeId`, keeping the previous first bubble anchored. SSE notifications
-trigger a single-message read. Unchanged bubbles keep their DOM nodes and
-readers scrolled up stay in place. Switching conversations aborts old reads.
+Run browser logic tests from the repository root with Node.js 20 or newer.
 
-For an active, visible direct chat the client requests the newest revision page
-every 10–12 seconds while SSE is available, or every 15 seconds while disconnected.
-The timer starts after the previous check completes. It also checks one older
-loaded page per cycle in rotation. Only a mismatch triggers a full page read.
-Older edits can therefore take more than one cycle to appear. The check stops
-in a hidden tab or when switching conversations. The client refreshes on
-reconnection and on returning to the tab, reading at most the loaded page count
-plus one. Older messages remain accessible through the existing button.
-
-SSE reconnects start with a randomized 1–2 second delay. The maximum wait doubles
-up to 20 seconds and resets on success. During WebRTC setup, locally gathered
-ICE candidates wait for the local description to be relayed before being sent
-in order. Secret chat history continues to come from IndexedDB.
-
-### Message rendering (`renderBody(raw)`)
-Routing logic for the message body:
-
-1. **URL to media uploaded by us** (regex matches our R2 URLs by extension):
-   - `.webm` / `.ogg` → `<audio class="inline-voice" controls>` (voice-note bubble)
-   - `.mp3` / `.m4a` → **Telegram-style music card** (see below)
-   - `.mp4` → `<video class="inline-video" controls>`
-   - `.jpg` / `.jpeg` / `.png` / `.gif` → `<img class="inline-photo">`
-2. **Plain text** → `escapeHtml` + replace `:shortcode:` with `<img class="inline-sticker" src="{R2 url}">` from the local sticker catalog
-
-### Sticker picker
-Bootstrap fetches `GET /web/stickers` once and caches the catalog. Composer has a 😀 button that toggles `.sticker-picker.open` (4-column grid). Clicking a sticker appends `:shortcode:` to the input (the receiver's renderer turns it back into an inline image).
-
-### Voice notes (`MediaRecorder`)
-🎤 button toggles recording:
-1. `getUserMedia({audio:true})`
-2. `new MediaRecorder(stream, { mimeType: 'audio/webm;codecs=opus' })` (fallback `audio/mp4`)
-3. On stop → blob assembled, posted to `POST /web/chat/{peerId}/voice` as multipart `audio`
-4. The sender and recipient receive an update for the voice bubble via SSE.
-
-### Music cards (Telegram-style)
-For uploaded `.mp3` / `.m4a` files (e.g. via `/api/sendAudio`) `renderMusicCard(url)` produces:
-```html
-<div class="music-card" data-music-src="...">
-  <button class="music-play" type="button">▶</button>
-  <div class="music-meta">
-    <div class="music-title">{filename}</div>
-    <div class="music-duration">--:--</div>
-  </div>
-  <audio preload="metadata" src="..."></audio>
-</div>
-```
-Delegated handlers on `#messages` wire:
-- Click on `.music-play` → toggles `audio.play()`/`pause()`, pauses other cards' audio first (single-track-at-a-time)
-- `loadedmetadata` → fills `.music-duration` with `m:ss`
-- `ended` → resets the play button glyph
-
-### Telegram-style new-message toast
-`call.js` opens `/web/events` and dispatches `aphrodite-new-message` CustomEvents. `chat.js` subscribes:
-- For the active peer, fetch only the indicated message and update its bubble.
-- Otherwise → bumps unread badge on the contact, slides in a `.toast` (top-right, 5s), beeps via `AudioContext`, and triggers a native `Notification` if the user granted permission
-
-### Other actions
-- **Edit** (own messages) → `prompt()` → `POST /web/chat/message/{id}/edit`
-- **Delete** (own messages) → `DELETE /web/chat/message/{id}`
-- **Forward** (any message) → `prompt()` for target user_id → `POST /web/chat/message/{id}/forward`
-
-### Last-seen / online indicators
-`startPresence()` makes one `GET /web/user/statuses` request for the entire
-sidebar. The active chat header reads from the same snapshot. The next
-refresh starts 30 seconds after completion. Hiding the tab aborts the current
-request and pauses the timer. Returning to the tab triggers a fresh snapshot.
-The translated labels distinguish a private last-seen time from an unknown one.
-
----
-
-## WebRTC calls (`call.js`)
-
-Both users keep `/chat` open on HTTPS or localhost. Each contact has a phone
-button (`data-call-mode="audio"`) and a camera button (`data-call-mode="video"`).
-The phone requests the microphone with `video: false`. Live audio travels
-as a WebRTC track, separate from the voice-note upload flow.
-
-1. The caller grants device access. The client fetches the
-   [ICE configuration](BACKEND.md#webrtc-media-and-turn), then posts to
-   `/web/call/initiate/{calleeId}` for a call ID and ringing timeout.
-2. The caller adds local tracks to an `RTCPeerConnection`, sets the local
-   description and sends the signed offer via `POST /web/signaling/send`.
-3. The recipient sees the media type from the offer. **Decline** needs no
-   device access. **Answer** requests access, fetches ICE settings and
-   accepts via `POST /web/call/{callId}/answer?accept=true`. The client
-   sets the remote offer and sends an SDP answer. Each side queues incoming
-   ICE candidates until it has applied the remote description.
-4. The overlay plays remote audio through `#remoteAudio` for voice calls or
-   `#remoteVideo` for video calls. **Play audio** retries blocked playback.
-   **Mute** disables the outbound audio track while leaving the other side audible.
-5. **Hang up** stops local tracks, closes the peer connection and requests
-   termination. A remote `hangup` closes the overlay only for the matching
-   peer and call ID.
-
----
-
-## Feed (`feed.js`)
-
-Cursor-based infinite scroll:
-
-1. `IntersectionObserver` on `#feedSentinel` (the loading marker at the bottom)
-2. Fetch `GET /web/feed/page` and use `?cursor=<nextCursor>&cursorId=<nextCursorId>` for subsequent pages
-3. Items are appended via `renderCard(post)`. `nextCursor === null` ends the feed (sentinel text → `ui.feed.end`)
-
-### Card rendering
-- Header: avatar + author username + `created_at` formatted via `Date.toLocaleString()`
-- Body: text, then media (inline `<img>` or `<video controls>`)
-- Repost banner (when `post.reposted_from`): `🔁 <author> ${ui.label.reposted}` + the original embedded
-- Like counters change on confirmation. The comment button opens an inline thread with an older-comments button and a reply form. Failed submissions retain the draft.
-
-### Compose
-`<dialog id="composeDialog">` with textarea + file picker (image/video). Submit → `POST /web/feed/post` (multipart) → on success the feed is **wiped and reloaded from the top**.
-
----
-
-## Custom system icons (`SystemIconsAdvice`)
-
-Backend exposes `${icons}` to every JSP via `@ControllerAdvice`. Sidebar uses `<c:choose>`:
-```jsp
-<c:when test="${not empty icons['chat']}"><img src="${icons['chat']}" class="nav-icon"></c:when>
-<c:otherwise>💬</c:otherwise>
-```
-Default-emoji fallback when no admin override is in place. Same pattern for `feed`, `groups`, `channels`, `profile`, `blocked`, `settings`, `admin`, etc.
-
-Admin uploads via `/admin/assets` (`admin-assets.jsp` + `admin-assets.js`) — table of known keys with per-row file-input + `↑` button.
-
----
-
-## i18n (`i18n.js`)
-
-On boot reads cookie `aphrodite_lang` (default `it`) and fetches `/web/i18n/{lang}.json` (full bundle). Exposes:
-
-```js
-window.t(key, ...args)              // 'ui.action.send' → "Invia"; placeholders {0}/{1}/...
-window.formatLastSeen(status)       // {is_online, last_seen} → "Online ora" / "Ultimo accesso 5 min fa"
+```sh
+node --test src/test/js/*.test.js
 ```
 
-After load, dispatches `i18n-ready` on `document` for late subscribers.
-
-Server-side: every JSP uses `<spring:message code="..."/>`. Switch language via `?lang=en|it|ru` (handled by `LocaleChangeInterceptor`, sets cookie).
-
-Bundles in `src/main/resources/i18n/messages_{it,en,ru}.properties` cover: menu, actions, labels, time formatting, privacy values, restriction tokens, admin labels, channel labels, 2FA / QR / register copy, voice & toast notifications.
-
----
-
-## AJAX conventions
-
-- Every browser → backend call goes through `fetch()`, never form-action navigation (login / register / logout included)
-- POST bodies: `URLSearchParams` for forms, `FormData` for multipart (file uploads)
-- Most web actions return JSON `{ok: true|false, error?, redirect?, ...}`.
-  `GET /web/call/ice` returns the browser's RTC configuration directly.
-- The frontend **never** calls `/api/*` directly — those exist for mobile/programmatic clients
-
----
-
-## Stylesheet anatomy (`telegram.css`)
-
-Rough sections, top-to-bottom:
-1. CSS variables (color tokens)
-2. Reset + body
-3. Sidebar + nav-link + lang select
-4. Layout main + chat-list + contact rows + avatars
-5. Chat pane + bubbles + composer
-6. Buttons (`.primary`, `.danger`, `.link`)
-7. Feed + post-card + sentinel
-8. Profile pane + auth pages + dialogs
-9. Admin table + chips
-10. Call overlay + video grid
-11. Toast stack + unread badge + repost banner
-12. Sidebar custom icons + sticker picker + sticker tile
-13. Music card + voice/photo/video inline + recording animation
-
----
-
-## Browser compatibility
-
-Designed for evergreen browsers (Chrome 100+, Firefox 100+, Safari 15.4+, Edge). Hard requirements:
-- `fetch`, `Promise`, async/await
-- `IntersectionObserver` (feed lazy load)
-- `MediaRecorder` (voice notes — Safari 14.1+ for `audio/mp4`, all others `audio/webm`)
-- `RTCPeerConnection` + `getUserMedia` (calls)
-- `EventSource` and `fetch` (signaling + push)
-- `<dialog>` element (compose modals — Safari 15.4+)
-- `Notification` API (toast push, optional — graceful skip if denied)
-- `AudioContext` (toast beep, optional)
-
-No polyfills are shipped. IE / very old mobile = unsupported by design.
-
----
-
-## Adding a new browser-facing feature (recipe)
-
-1. **Backend service** + repository if persistence is needed (see [BACKEND.md](BACKEND.md))
-2. **Web controller** under `web/controller/web/` returning JSON `{ok, ...}` from a `@PostMapping("/web/<area>/<action>")` (mark with `@ResponseBody`)
-3. **Reuse the JWT cookie filter** — the controller can take `@AuthUser AuthenticatedUser caller` directly
-4. **JSP** if the feature needs its own page; otherwise add to an existing one
-5. **JS module** in `static/js/<feature>.js`, hooked up via `<script src="/js/<feature>.js">` at the bottom of the JSP
-6. **i18n keys** in all three properties files (`messages_{it,en,ru}.properties`)
-7. **CSS** at the bottom of `telegram.css` in a new commented section
-8. **Never bypass the AJAX convention** — no `<form action method="post">` that navigates; always `fetch` + JSON
-
----
-
-## Known follow-ups
-
-- `auth.js` is mostly legacy after the auth-v2 migration (only the sidebar's `data-logout` button still uses it). Scheduled cleanup in routine `trig_01Qa9pXqX45sCgYNxg7SdXE7` on **2026-05-14** — will inline the logout fetch into `refresh.js` and delete `auth.js`
-- `qrcode.min.js` from jsDelivr → vendor locally to `static/js/vendor/qrcode.min.js` in the same routine (security: no third-party CDN at runtime, deterministic builds)
-- Read receipts and typing indicators could use the existing SSE stream
+The [CI workflow](.github/workflows/ci.yml) sets up Chromium and the test
+stack. `ops/browser-direct.mjs` covers direct chat, appearance and offline
+navigation. `ops/browser-social.mjs` covers contacts and room permissions.
+`ops/browser-call.mjs` and `ops/browser-voice.mjs` exercise live media.

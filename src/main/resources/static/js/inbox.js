@@ -72,7 +72,7 @@ window.inbox = (() => {
         if (!item) return;
         const line = item.querySelector('.contact-preview');
         const text = row?.message || '';
-        line.textContent = /^https?:\/\/\S+\.(webm|ogg|mp3|m4a|mp4|jpe?g|png|gif)(\?\S*)?$/i.test(text)
+        line.textContent = /^(?:https?:\/\/|\/media\/)\S+\.(webm|ogg|mp3|m4a|mp4|jpe?g|png|gif)(\?\S*)?$/i.test(text)
             ? window.t('ui.chat.media') : text.slice(0, 100);
         line.dataset.messageId = row?._id || '';
         const date = parse(row?.timestamp);

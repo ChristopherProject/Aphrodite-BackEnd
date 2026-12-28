@@ -41,7 +41,9 @@ try {
     await b.locator('#messageSearch input').press('Enter');
     await b.locator('#matches button').filter({hasText:'Aegean sunset'}).click();
     await visible(b, '.message-line.matched');
-    await a.locator('#attachment').setInputFiles('src/main/resources/static/images/aphrodite-192.png');
+    const chooser = a.waitForEvent('filechooser');
+    await a.locator('#attachBtn').click();
+    await (await chooser).setFiles('src/main/resources/static/images/aphrodite-192.png');
     await b.waitForFunction(() => document.querySelector('.inline-photo')?.naturalWidth > 0);
     for (const key of ['pinned', 'muted', 'archived']) {
         await menu(a, '[data-pref=' + key + ']');

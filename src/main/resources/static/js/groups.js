@@ -161,7 +161,10 @@
                 if (room !== active) return;
                 updateAccess(room, state);
                 if (state.items.length === room.head.length && state.items.every((item, i) =>
-                    room.head[i]._id === item._id && room.head[i].revision === item.revision)) return;
+                    room.head[i]._id === item._id && room.head[i].revision === item.revision)) {
+                    if (!retry.hidden) notice(room.rows.length ? null : 'ui.rooms.empty');
+                    return;
+                }
             }
             const cursor = mode === 'older' && room.rows[0]?.row;
             const query = cursor ? '?' + new URLSearchParams({ before: cursor.timestamp, beforeId: cursor._id }) : '';
@@ -174,8 +177,9 @@
             if ([403, 404].includes(error.status)) {
                 room.revoked = true;
                 room.controller.abort();
-                room.rows = room.head = [];
+                room.rows = room.head = room.members = [];
                 messages.replaceChildren();
+                get('roomDescription').textContent = get('roomCount').textContent = '';
                 members.close();
                 composer.hidden = older.hidden = get('roomReadonly').hidden = true;
                 get('roomMembers').disabled = true;

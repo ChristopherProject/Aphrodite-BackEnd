@@ -63,7 +63,9 @@ use only fixed local application addresses.
 
 | Job output | What it verifies |
 | --- | --- |
-| `WEBRTC_OK` | Two isolated Chromium contexts use different JVMs. Both receive audio packets and decode video frames. Hanging up closes both peer connections. Video and audio use simulated devices with local ICE only. |
+| `DIRECT_OK` | Cross-replica unread counts after refresh, delivery and read receipts, typing, replies, reactions, search, a file upload, persistent chat preferences, appearance, service worker and offline fallback. |
+| `SOCIAL_OK` | Two accounts start with no contacts, find each other, accept a request, forward a message, post in a group and exercise channel membership and publishing permissions. |
+| `WEBRTC_OK` | Two isolated Chromium contexts use different JVMs. The recipient answers in Settings. A synthetic shared screen exercises video track replacement and restoration. Both receive audio packets and decode video frames. Hanging up closes both peer connections. Video and audio use simulated devices with local ICE only. |
 | `VOICE_OK` | Two Chromium contexts send distinct synthetic microphone tones (613 Hz and 1039 Hz). Each receiver checks the other tone in the decoded audio stream and verifies playback. The test checks consent before capture, no camera requests, one-way mute, unmute and track release on hangup. |
 | `STACK_LOAD` and `STACK_OP` | Nginx distributes 720 measured requests across both JVMs. Twelve users each run two sequential request loops concurrently. Each loop sends 30 requests across messaging, history, contacts, presence, feed and revisions. The test compares all 120 acknowledged message IDs against history on both sides. |
 | `RECOVERY_OK` | With Redis stopped and SSE still open, an active recipient on a different node sees an insert, edit and deletion. Each must appear within 30 seconds. Redis restarts in a cleanup block. |
@@ -73,6 +75,15 @@ The scaled job runs `node ops/browser-voice.mjs` with direct ICE, then
 `sh ops/test-turn.sh` repeats the test with an isolated coturn server.
 The second run forces relay-only ICE and checks the selected candidate on
 both peers (`relay: true` in each `VOICE_OK` participant).
+
+For Web Push, Java tests prepare encrypted requests with temporary keys and
+JavaScript tests simulate device consent, registration, notification clicks
+and unsubscribe. No real notification provider is contacted. On a staging
+device, [configure push](../README.md#installation-and-optional-web-push),
+close the app, send a direct message from a second test account, and check
+that tapping the generic alert opens the right conversation. Repeat with
+an incoming call while ringing, then disable notifications and verify that
+the device stops receiving alerts.
 
 Load timings include browser-side HTTP request and JSON processing.
 Registration, startup and final reconciliation are outside the measured

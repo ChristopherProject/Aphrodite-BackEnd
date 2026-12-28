@@ -11,7 +11,8 @@ For the JSP/JS/CSS UI see [FRONTEND.md](FRONTEND.md).
 | Layer | Tech |
 |---|---|
 | Runtime | Spring Boot 3.2.12, Java 17, WAR (embedded Tomcat + Jasper) |
-| Web | Spring MVC with Server-Sent Events (SSE) |
+| Web | Spring MVC, Server-Sent Events (SSE), optional Web Push |
+| Cross-instance events | Optional Redis Pub/Sub relays for chat and WebRTC signaling |
 | Persistence | MongoDB sync driver 4.11.2 (wrapped in `@Repository`) |
 | Object storage | Cloudflare R2 via AWS SDK v2 (S3-compatible) |
 | Mail | Spring Boot Starter Mail (`JavaMailSender`) |
@@ -23,6 +24,8 @@ For the JSP/JS/CSS UI see [FRONTEND.md](FRONTEND.md).
 ---
 
 ## Project layout
+
+Selected classes and packages
 
 ```
 src/main/java/it/adrian/code/
@@ -37,6 +40,7 @@ src/main/java/it/adrian/code/
 ├── repository/                               # Mongo collection wrappers
 │   ├── CollectionNames.java
 │   ├── CallRepository.java
+│   ├── DirectStateRepository.java            # inbox, preferences and receipts
 │   ├── GroupRepository.java
 │   ├── MessageRepository.java
 │   ├── PendingLoginRepository.java
@@ -53,7 +57,8 @@ src/main/java/it/adrian/code/
 │   ├── AuthService.java                      # password login + 2FA branch
 │   ├── AuthTokens.java                       # record(authToken, refreshToken)
 │   ├── CallService.java
-│   ├── ChatService.java                      # send/edit/delete/reply/forward
+│   ├── ChatHistoryService.java               # pages, revisions and bounded search
+│   ├── ChatService.java                      # messages, quotes, reactions and typing
 │   ├── CryptoService.java                    # AES-CBC sign/verify (JWT)
 │   ├── FeedService.java                      # cursor-paginated timeline
 │   ├── GroupService.java                     # groups + channels (is_channel)
@@ -64,7 +69,7 @@ src/main/java/it/adrian/code/
 │   ├── MessageCryptoService.java             # at-rest body encryption
 │   ├── OtpChannel.java                       # enum EMAIL / SMS
 │   ├── OtpService.java                       # password-reset OTP
-│   ├── PasswordService.java                  # SHA-256
+│   ├── PasswordService.java                  # bcrypt and legacy SHA-256 verification
 │   ├── PrivacyService.java                   # last_seen / calls / messages
 │   ├── ProfileService.java
 │   ├── QrLoginService.java                   # passwordless QR
@@ -78,10 +83,13 @@ src/main/java/it/adrian/code/
 │   ├── StoryService.java
 │   ├── SystemIconService.java                # admin overrides for UI icons
 │   ├── TwoFactorService.java                 # 2FA opt-in
-│   └── UserService.java
+│   ├── UserService.java
+│   └── WebPushService.java                   # browser subscriptions and delivery
 ├── signaling/
+│   ├── RedisCallRelay.java                   # call routing and delivery acknowledgements
+│   ├── RedisChatRelay.java                   # direct chat metadata
 │   ├── SignalingRelayService.java            # WebRTC offer/answer/ICE relay
-│   ├── RealtimeNotifier.java                 # new-message and hangup events
+│   ├── RealtimeNotifier.java                 # chat and call event delivery
 │   └── SseSignalingHub.java                  # active event streams
 ├── util/
 │   ├── IdGenerator.java
@@ -107,9 +115,10 @@ src/main/java/it/adrian/code/
 | `server.tomcat.max-connections` | `8192` | |
 | `server.tomcat.threads.max` | `200` | |
 | `server.shutdown` | `graceful` | with `spring.lifecycle.timeout-per-shutdown-phase: 30s` |
-| `spring.servlet.multipart.max-file-size` | `50MB` | |
+| `spring.servlet.multipart.max-file-size`, `max-request-size` | `50MB` each | The whole request includes multipart overhead. |
 | `spring.mvc.async.request-timeout` | `30000` | ms |
-| `aphrodite.jwt.secret` | `${APHRODITE_JWT_SECRET:B374A26A71490437}` | AES-CBC key |
+| `aphrodite.jwt.secret` | Development fallback | Set `APHRODITE_JWT_SECRET` in production. |
+| `aphrodite.jwt.previous-secret` | Empty | `APHRODITE_JWT_SECRET_PREVIOUS` enables reads during key rotation. |
 | `aphrodite.jwt.expiration-seconds` | `900` | 15min — rotate via refresh |
 | `aphrodite.jwt.refresh-expiration-seconds` | `604800` | 7d |
 | `aphrodite.jwt.qr-challenge-ttl-seconds` | `60` | |
@@ -124,7 +133,7 @@ src/main/java/it/adrian/code/
 | `aphrodite.registration.otp-ttl-seconds` | `600` | 10min |
 | `aphrodite.sms.provider` | `${SMS_PROVIDER:noop}` | `noop` or `twilio` |
 | `aphrodite.sms.{account-sid,auth-token,from-number}` | env (Twilio) | |
-| `aphrodite.cors-allowed-origin` | `*` | |
+| `aphrodite.cors-allowed-origin` | Empty | Same origin by default. Set `APHRODITE_CORS_ORIGINS` for additional origins. |
 | `aphrodite.online-threshold-seconds` | `300` | online presence window |
 | `aphrodite.story-ttl-seconds` | `86400` | 24h |
 | SMTP (`spring.mail.*`) | `ssl0.ovh.net:587` | starttls + 5s/10s timeouts |
@@ -133,7 +142,7 @@ src/main/java/it/adrian/code/
 
 ## MongoDB schema
 
-Database: `aphrodite`. All collections.
+The default database is `aphrodite`. Key collections are listed below.
 
 ### `userData`
 ```jsonc
@@ -141,16 +150,17 @@ Database: `aphrodite`. All collections.
   "_id": "5288764",                       // user_id
   "username": "Adrian",
   "number": "+393519508016",
-  "hash_password": "<sha256>",
+  "hash_password": "<bcrypt>",
   "biography": "...",
   "profile_pic": "https://.../pic.jpg",
   "role": "user" | "admin",
   "banned": false,
   "restrictions": ["story", "post", ...],
   "friends": ["6741019"],
+  "contact_requests": ["9123456"],        // incoming, one-way contact additions
   "enemies": ["1234567"],                 // ex `blocked`, migrated on boot
   "last_seen": 1698765432,                // unix epoch sec
-  "otp_code": "<sha256>",                 // only during password reset
+  "otp_code": "<bcrypt>",                 // only during password reset
   "two_factor": { "enabled": true, "channel": "email" },
   "privacy": { "last_seen": "friends", "calls": "everyone", "messages": "friends" }
 }
@@ -160,16 +170,40 @@ Database: `aphrodite`. All collections.
 ```jsonc
 {
   "_id": "67a1f3bd10317bc899f33407",           // opaque string, legacy decimal strings remain valid
-  "revision": 2,                         // absent until first edit or reply
+  "revision": 2,                         // absent until first edit, threaded reply or reaction
   "from": "5288764",
   "to": "6741019",                        // peer user_id OR group_id
   "group_id": null,                       // null for direct messages, group ID for groups and channels
   "message": "enc:<base64-aes>",          // ciphertext (legacy plaintext also works)
   "timestamp": "2026-04-30 12:34:56",
   "forwarded_from": { "user_id": "...", "username": "...", "message_id": "..." },
+  "reply_to": { "_id": "...", "from": "...", "message": "enc:..." },
+  "reactions": { "6741019": "👍" },
   "replies": [{ "reply_id": "...", "from": "...", "content": "enc:...", "timestamp": "..." }]
 }
 ```
+
+The optional `reply_to` stores a snapshot of the quoted message, truncated after
+180 Unicode code points. A quote creates a new message. The legacy REST reply
+operation appends to the parent's `replies` array instead.
+
+### `direct_chat_state`
+
+`DirectStateRepository` stores one row per `_id: {owner, peer}`. The private flags
+`pinned`, `archived` and `muted` default to false. The `delivered` and `read`
+positions each contain `{timestamp, _id}` of an incoming message. MongoDB
+`$max` advances each position independently so a late acknowledgement from
+another device cannot move it backwards. Reading also confirms delivery.
+
+The inbox aggregates the latest messages in both directions and counts incoming
+messages after the owner's read position. This keeps previews and counts current
+after edits or deletions without storing a second copy of the message body.
+
+### `browser_push`
+
+When enabled, `WebPushService` indexes subscriptions by owner and uses the
+provider endpoint as `_id`. Each row includes `p256dh`, `auth`, `lang` and
+`updated`. A TTL index expires subscriptions 90 days after their last registration.
 
 ### `posts`
 ```jsonc
@@ -190,11 +224,14 @@ Database: `aphrodite`. All collections.
 `{ _id, user_id, media_url, media_type, caption, created_at }` — TTL applied via `aphrodite.story-ttl-seconds` server-side filter.
 
 ### `calls`
-`{ _id, from, to, status: pending|answered|rejected|ended, created_at, updated_at }`
+`{ _id, from, to, mode: audio|video, status: pending|answered|rejected|ended, created_at, updated_at }`
+
+Accepting a call sets `answered_at`. History queries use separate indexes on
+`from` and `to`, each followed by descending `created_at` and `_id`.
 
 New calls reserve both IDs in `active_participants` using a unique sparse
-multikey index. Rejecting or ending a call releases both IDs. A status read
-or a new call attempt releases expired reservations on demand.
+multikey index. Rejecting or ending a call releases both IDs. Status reads,
+history reads and new call attempts release expired reservations on demand.
 Pending calls expire after `APHRODITE_CALLS_RING_SECONDS` (default 60).
 Connected browsers send heartbeats every 20 seconds. Each side's last heartbeat
 (`from_seen` or `to_seen`) expires after 90 seconds. A side that has never sent
@@ -240,20 +277,24 @@ client signing flow also applies. Generic map responses retain flexible schemas.
 
 ## Authentication
 
-### Custom JWT (preserved verbatim from v1)
-- Envelope: `Base64({ "accessToken": Base64(AES(session)), "signature": AES(header) })`
-- `session` carries `username`, `hash_password`, `role`, `renewal`, `expiration` (epoch sec)
-- AES key in `aphrodite.jwt.secret`
-- `JwtService.issue` / `validate` are 1:1 ports of the original v1 logic
+### Custom JWT
+
+`JwtService` preserves the v1 envelope format. The session carries `serial`
+(user ID), `username`, `hash_password`, `role`, `renewal` and `expiration`
+(epoch seconds). Validation checks the session against the live account.
 
 ### Transports
-- **REST `/api/*`** → `Authorization: Bearer <token>` (mobile / integrations)
+- **REST `/api/*`** → `Authorization: Bearer <token>` (mobile / integrations).
+  By default protected operations also require request signing. The chain
+  management routes `POST /api/auth/chain/bootstrap`, `POST /api/auth/chain/rotate`
+  and `POST /api/auth/chain/invalidate` are exempt from signing.
 - **Web `/web/*`** + JSP → HTTP-only cookie `aphrodite_session`
 - **Signaling** uses the browser session on `GET /web/events` and `POST /web/signaling/send`.
 
 ### Refresh tokens
 - Short JWT (15min) + opaque refresh token (7d) in cookie `aphrodite_refresh`
-- `RefreshTokenService.rotate()` rotates within the same `family_id`; **reuse of a revoked refresh nukes the entire family** (OWASP token-theft pattern)
+- `RefreshTokenService.rotate()` issues a new token in the same `family_id`.
+  Reusing a revoked refresh token revokes the whole family.
 - Endpoint `POST /api/auth/refresh` and `POST /web/auth/refresh`
 
 ### 2FA opt-in
@@ -278,7 +319,7 @@ client signing flow also applies. Generic map responses retain flexible schemas.
 
 ## REST API `/api/*`
 
-### Auth (public)
+### Auth
 | Method | Path | Body |
 |---|---|---|
 | POST | `/api/login` | `{username, password}` → `{state:"ok", authToken, refreshToken}` or `{state:"2fa_required", challenge_id}` |
@@ -323,24 +364,10 @@ membership, blocks and the recipient's policy in one query across the two
 user IDs. It inserts the message directly under the unique MongoDB primary key.
 Contact additions and blocks use atomic updates on the owning user document.
 
-The web client uses three additional direct chat reads. Existing full-history
-routes remain available for older clients.
-
-- `GET /web/chat/{peerId}/history` returns `{items, hasMore}` with the latest
-  50 messages in chronological order. For an older page pass the first
-  item's `timestamp` and `_id` as `before` and `beforeId` together.
-  IDs are strings, so ties within one second use lexical ID order.
-  Edits preserve the timestamp and set `edited_at`.
-- `GET /web/chat/{peerId}/revisions` accepts the same cursor as history.
-  It returns up to 50 entries with `_id`, `timestamp` and an optional `revision`.
-  Treat a missing revision as zero. Edits and replies increment the revision
-  in the same update. A missing ID in the checked range signals removal.
-- `GET /web/chat/{peerId}/messages/{messageId}` returns a single direct
-  message or 404 when absent or outside this conversation.
-
-At startup the repository requests the index
-`{from: 1, to: 1, group_id: 1, timestamp: -1, _id: -1}` on `messages`.
-For large deployments provision it ahead of rollout.
+At startup `MessageRepository` requests three indexes on `messages`. Each ends
+with descending `timestamp` and `_id`. The leading fields are `(from, to, group_id)`
+for direct messages, `group_id` for groups and `to` for older group messages.
+For large deployments provision them ahead of rollout.
 
 ### Media (raw binary body)
 | Method | Path | Content-Type |
@@ -354,7 +381,6 @@ For large deployments provision it ahead of rollout.
 |---|---|
 | POST | `/api/createStory?caption=` (raw body) |
 | GET | `/api/getStories?user_id=` |
-| DELETE | `/api/deleteStory?story_id=` |
 
 ### Calls
 | Method | Path |
@@ -405,8 +431,10 @@ The default limit is 20, clamped to 1–50. Missing posts return 404.
 
 ### Groups & broadcast channels (one schema, two URLs)
 
-New members can write in ordinary groups. Channel members need an explicit
-grant. Inviting an existing member again preserves their current permissions.
+Group details and history require membership. New members can write in ordinary
+groups. Channel members need an explicit grant. Inviting an existing member
+again preserves their current permissions. The owner cannot remove or mute
+themselves. Invitations require an existing user and no block in either direction.
 
 History uses the internal `group_id` field to distinguish group messages from
 direct messages, even when a group and a user share an ID. Older documents
@@ -419,7 +447,7 @@ The history response keeps its original fields.
 |---|---|
 | POST | `/api/groups?name=&description=&is_channel=` |
 | GET | `/api/groups` (mine) |
-| GET | `/api/groups/{id}` |
+| GET | `/api/groups/{id}` (member only) |
 | POST | `/api/groups/{id}/members/{userId}` (owner only) / DELETE same |
 | POST | `/api/groups/{id}/writers/{userId}` (owner only) / DELETE same |
 | POST | `/api/groups/{id}/messages?message=` (writer only) |
@@ -443,63 +471,163 @@ The history response keeps its original fields.
 | POST | `/api/admin/restrict/{userId}?permissions=story,post,...` |
 | GET | `/api/admin/inspect/{userId}` (👻 ghost — audit log) |
 | GET | `/api/admin/inspect/{userId}/conversation/{peerId}` (👻 audit log) |
+| GET | `/api/admin/security/rotation-status` |
 
 ---
 
 ## Web `/web/*` (browser, cookie session)
 
-Mirrors the REST surface for the JSP UI; identical handlers go through the same services. Same paths conceptually but cookie-authenticated and JSON-fragment-shaped for AJAX consumption (see [FRONTEND.md](FRONTEND.md)).
+The [JSP client](FRONTEND.md) uses the session cookie. Web controllers return
+JSON and accept query or form parameters unless a different body is specified.
 
-Key web-only endpoints:
+### Session, settings and presence
+
 - `POST /web/login`, `/web/login/2fa`, `/web/register/start`, `/web/register/confirm`, `/web/logout`
+- `POST /web/auth/chain` uses the refresh cookie to bootstrap signaling signatures.
 - `POST /web/auth/refresh` (cookie-driven), `POST /web/auth/qr/start`, `GET /web/auth/qr/status`
 - `GET /web/user/{userId}/status` (real-time presence)
 - `GET /web/user/statuses` returns the signed-in user's contacts keyed by user ID.
   Values contain `is_online` and `last_seen` (epoch seconds, `never` or `private`).
   One read gets the contact IDs, then one projection retrieves their policy,
   reciprocal contact status and last-seen data. Empty lists skip the second read.
-- `POST /web/chat/{peerId}/voice` (multipart `audio`)
-- `POST /web/call/initiate/{calleeId}` returns `ok`, `call_id` and `ring_seconds` on success.
-- `POST /web/call/{callId}/answer?accept=true|false`, `POST /web/call/{callId}/heartbeat`,
-  `POST /web/call/{callId}/end` and `GET /web/call/{callId}/status` manage the call.
 - `POST /web/settings/privacy`, `/web/settings/2fa`
 - `GET /web/i18n/{lang}.json`
+
+### Direct messages
+
+| Method and path | Request and result |
+|---|---|
+| `GET /web/chat/inbox` | Optional `peerId`. Returns the caller's contacts keyed by ID, excluding blocks in either direction. |
+| `POST /web/chat/{peerId}/preferences` | Supply at least one boolean among `pinned`, `archived` and `muted`. Omitted flags stay unchanged. |
+| `POST /web/chat/{peerId}/receipt` | `messageId` and optional `read` (default false). Confirms delivery through that incoming message. |
+| `POST /web/chat/delivered` | Form field `batch` contains a JSON object such as `{"6741019":"67a1f3bd10317bc899f33407"}`. Up to 250 peer/message pairs per request. |
+| `GET /web/chat/{peerId}/history` | Returns `{items, hasMore}` with up to 50 messages in chronological order. |
+| `GET /web/chat/{peerId}/revisions` | Same page format, only `_id`, `timestamp` and optional `revision` (default zero). |
+| `GET /web/chat/{peerId}/messages/{messageId}` | Returns one message or 404 when missing or outside this conversation. Omit the final ID for legacy full history. |
+| `GET /web/chat/{peerId}/search` | Nonblank `q` up to 200 characters. Literal, case-insensitive matches, newest first. |
+| `POST /web/chat/{peerId}/send` | `message` and optional `replyTo` from this conversation. Success returns `{ok, message_id}`. |
+| `POST /web/chat/{peerId}/typing` | Boolean `typing` sends a transient event to the peer. |
+| `POST /web/chat/{peerId}/messages/{messageId}/reaction` | Send a supported `emoji` to replace the caller's reaction, or an empty string to remove it. |
+| `POST /web/chat/{peerId}/attachment` | Multipart `file` for JPEG, PNG, MP4 video or MP3, M4A, WebM or Ogg audio. Returns `{ok, media_url, message_id}`. |
+| `POST /web/chat/{peerId}/voice` | Multipart `audio` returns `{ok, media_url}`. |
+
+Each inbox entry contains `unread`, the three flags and `last` (a `message` preview
+truncated after 120 code points with `_id`, `from`, `to` and `timestamp`). `incoming` points
+to the newest received message. `myDelivered` and `myRead` describe the caller's
+progress. `delivered` and `read` describe the peer's progress. Missing previews
+and positions are null. The server resolves positions from incoming IDs.
+Duplicates, deleted messages and IDs from other conversations have no effect.
+
+For older history or revision pages pass the first item's `timestamp` and
+`_id` together as `before` and `beforeId`. Ties use lexical ID order. Edits
+preserve the timestamp and set `edited_at`. An edit, threaded reply or reaction
+increments `revision`. A missing ID in the checked range signals removal.
+
+Search decrypts a bounded window in memory. A page scans up to 200 messages
+and returns up to 25 matches. While `hasMore` is true, use the response's
+`before` and `beforeId` for the next request, even when `items` is empty.
+
+Attachments require mutual contacts, message permission and both the message
+and media restriction checks. The server checks MIME type and file signatures.
+
+### Contacts and groups
+
+- `GET /web/search?q=...` matches an exact username, excluding the caller and blocked pairs.
+- `POST /web/friends/add/{userId}` adds the caller's contact and returns `{ok, mutual}`.
+  The other person can add the caller back using the same route.
+- `GET /web/friends/requests` lists up to 50 incoming requests with `user_id`,
+  `username` and `profile_pic`. `POST /web/friends/requests/{userId}/dismiss`
+  clears a request without adding the contact.
+- `GET /web/groups/{groupId}/members` returns `{userId, username, owner, writer}` per member.
+- `GET /web/groups/{groupId}/history` uses the direct history cursor and page
+  size. It returns `{items, hasMore, canWrite, memberCount, authors}` for members.
+  With `revisions=true`, items contain only `_id` and optional `revision`, and
+  `authors` is empty. `POST /web/groups/{groupId}/send` accepts `message` and
+  returns `{ok, message_id}` on success.
+
+### Call lifecycle and history
+
+- `POST /web/call/initiate/{calleeId}` accepts `mode=audio` (default) or
+  `mode=video`. Success returns `{ok, call_id, ring_seconds}`.
+- `POST /web/call/{callId}/answer` accepts the callee's boolean `accept`.
+  Each side uses `POST /web/call/{callId}/heartbeat` while connected.
+- `POST /web/call/{callId}/end` accepts `pendingOnly=true` to cancel ringing
+  without terminating a call already accepted in another tab.
+- `GET /web/call/{callId}/status` returns a participant's snapshot including
+  the peer's username and avatar when available.
+- `GET /web/call/history` returns `{items, hasMore}`, up to 40 calls newest
+  first. Entries include `id`, `peerId`, `username`, `avatar`, `mode`, `createdAt`,
+  `status`, `incoming` and `missed`. For older calls pass the last item's
+  `createdAt` and `id` as `before` and `beforeId`.
+  With `missed=true` only unanswered incoming calls that ended are included.
+  Rejected calls and legacy rows without a mode are excluded from this filter.
+
+### Optional Web Push
+
+Leave all three settings empty to disable delivery. To enable it, configure
+`APHRODITE_PUSH_SUBJECT` (a `mailto:` or HTTPS URI), `APHRODITE_PUSH_PUBLIC_KEY`
+(Base64 X.509) and `APHRODITE_PUSH_PRIVATE_KEY` (Base64 PKCS#8) with the same
+VAPID key pair across instances. Partial configuration fails startup.
+
+- `GET /web/push/key` returns the browser application server key in `key`, or an empty string when disabled.
+- `POST /web/push/subscribe?lang=it` accepts the browser's JSON `PushSubscription`.
+  Supported locales are `it` (default), `en` and `ru`. The limit is eight devices per account.
+- `POST /web/push/unsubscribe` removes the caller's subscription by `endpoint`.
+
+New direct messages and web call invitations enqueue best-effort notifications
+with only `{kind, peer, lang}`. Muting suppresses message push. Calls still ring.
+Provider TTL is 3,600 seconds for messages and 25 seconds for calls. HTTP 404
+or 410 from the provider removes the expired subscription.
 
 ---
 
 ## WebRTC signaling over HTTP and SSE
 
 Subscribe to `GET /web/events` with the session cookie. Each SSE event named
-`signal` contains a JSON payload. Send client events to `POST /web/signaling/send`
-as JSON. The response includes `ok` and, on success, `delivered`. If the peer is
-offline the response includes a `peer-unreachable` event.
+`signal` contains a JSON payload, beginning with `type: connected`. Views outside
+chat use `GET /web/events?callsOnly=true` to receive calls while excluding direct
+chat events and secret messages. Send signaling frames as JSON to
+`POST /web/signaling/send`. The response includes `ok` and, on success,
+`delivered`. A failed delivery includes a `peer-unreachable` event.
 
 ### Envelope
-Client payload before signing (see `request-auth.js` for the `_auth` envelope)
+
+The browser signs the following payload with `request-auth.js` when request
+signing is enabled. The relay derives `from` from the authenticated session.
+
 ```json
-{ "type": "incoming-offer", "to": "<peer userId>", "callId": "...",
+{ "type": "incoming-offer", "to": "<peer userId>", "callId": "...", "mode": "audio",
   "sdp": { "type": "offer", "sdp": "..." } }
 ```
-The server stamps `from` server-side from the authenticated session — peers cannot spoof identity.
 
-Server → client (push):
-- `incoming-offer` / `answer` / `ice-candidate` — peer-to-peer relay
-- `hangup` — the server notifies the other participant after rejection or termination
-- `new-message` carries `from`, `to`, `message_id` and an optional local text preview for the recipient.
-- `message-changed` carries the same IDs for sender sync, edits, replies and deletions. Read the indicated message again and remove it on 404.
+Call frames (`incoming-offer`, `answer`, `ice-candidate`, `hangup`) target one
+eligible stream, preferring the most recent connection. So does `secret-message`,
+which requires a full chat stream on the same instance. A voice call can
+reserve a video track for screen sharing. The relay preserves `mode: audio`
+so the browser can distinguish it from a camera call.
 
-Direct chat updates reach all registered tabs on an instance. Call signaling
-and secret chat still target one stream, preferring the most recent connection.
+### Direct chat events
+
+These events include `from` and `to` and reach all full chat streams for the
+intended users.
+
+- `new-message` gives the recipient a `message_id` and optional local `preview`.
+- `message-changed` supplies `message_id` for sender sync, edits, reactions,
+  threaded replies and deletions. Fetch the message again and remove it on 404.
+- `chat-state` signals an inbox refresh. Receipt changes reach both participants.
+  Preference changes reach the owner only. A multi-peer batch sends one owner
+  refresh with `from` and `to` both set to the owner.
+- `chat-typing` carries a boolean `typing` for the recipient only.
 
 ### Direct chat across instances
 
-The default configuration needs no Redis server. To relay persisted direct
-chat notifications, set `APHRODITE_CHAT_REDIS_ENABLED=true` on all nodes and
+The default configuration needs no Redis server. To relay direct chat
+events, set `APHRODITE_CHAT_REDIS_ENABLED=true` on all nodes and
 configure the same Redis service using Spring Boot's `SPRING_DATA_REDIS_*`
 settings. `APHRODITE_CHAT_REDIS_CHANNEL` defaults to
 `aphrodite:<Mongo database>:direct-chat`. Use a separate channel per deployment.
 
-Pub/Sub forwards IDs and event types only. Message bodies, previews, calls
+Pub/Sub forwards IDs, event types and the typing flag. Message bodies, previews, calls
 and secret chat frames stay off this channel. Delivery is best effort. A Redis
 outage or a full queue may drop remote events. The client reconciles its
 loaded window against MongoDB on reconnection and when the tab regains visibility.
@@ -528,6 +656,8 @@ with TLS when crossing hosts, since signaling data passes through Redis.
 ### WebRTC media and TURN
 
 Browsers exchange live audio and optional video directly when possible.
+The response's `Permissions-Policy` allows same-origin microphone, camera,
+screen capture and speaker selection, subject to browser support and consent.
 STUN helps discover reachable addresses. A TURN server relays media when
 direct paths fail. The authenticated `GET /web/call/ice` endpoint returns
 `{iceServers, iceTransportPolicy}` with `Cache-Control: no-store`. Each browser
@@ -570,7 +700,7 @@ Token list on `userData.restrictions`. `RestrictionService.assertAllowed(userId,
 | `story` | Cannot create stories |
 | `post` | Cannot create feed posts (incl. repost) |
 | `media` | Cannot send photo/video/audio in chat |
-| `message` | Cannot send chat messages |
+| `message` | Cannot send messages, attachments, typing indicators or reactions |
 | `call` | Cannot initiate calls |
 
 ---
@@ -584,13 +714,15 @@ Every access logs `AUDIT ghost-{inspect,conversation} admin=<who> ...` on WARN l
 
 ---
 
-## Encryption-at-rest (NOT E2EE)
+## Message storage and encryption
 
-`MessageCryptoService` wraps `CryptoService` (AES-CBC + Base64). Marker `enc:` prefixes ciphertext; rows without it are returned as-is for backward compatibility.
-
-`MessageRepository` encrypts on `insertMessage`/`insertForwarded`/`updateContent`/`appendReply` and decrypts in `findById`/`conversation`/`getReplies`.
-
-> ⚠ The server holds the key — admin ghost mode and full DB access read plaintext. This is **encryption-at-rest with admin override**, not real end-to-end encryption. By design, for moderation.
+For regular direct and group chat, `MessageCryptoService` wraps `CryptoService`
+(AES-CBC + Base64). The server holds the key and can read message bodies,
+quoted excerpts and threaded replies for history, search and moderation.
+Ciphertext carries the `enc:` marker. Unmarked rows remain readable as plaintext.
+The current service also falls back to plaintext if encryption fails. Reactions,
+participant IDs, timestamps and receipt positions are stored as metadata.
+Secret chat uses a separate client-side flow.
 
 ---
 
@@ -623,9 +755,13 @@ mvn spring-boot:run
 
 ## Security notes
 
-- ⚠ Default JWT secret (`B374A26A71490437`) is committed for v1 backward-compat and is also the default at-rest message-encryption key. In prod **override** with `APHRODITE_JWT_SECRET`. Rotating it invalidates outstanding sessions and renders existing encrypted messages unreadable — plan a migration window.
-- ⚠ R2 dev credentials live in the `legacy` branch's history (`config.yaml` at commit `f9e19e9`). Rotate them on the Cloudflare dashboard before sharing the repo publicly.
-- Passwords are SHA-256 (preserved from v1). bcrypt/argon2 with lazy migration on next login is recommended for v2.x.
-- Cookies are HTTP-only, `Secure=false` in dev. **Set `Secure=true`** behind HTTPS in prod (`WebAuthController.buildCookie`).
+- The `prod` profile and `APHRODITE_ENFORCE_PRODUCTION_SECURITY=true` each
+  activate startup checks in `ProductionSecurityRules`. Set a random
+  `APHRODITE_JWT_SECRET` of at least 32 characters. This key also protects
+  regular chat bodies. Keep the previous key configured during rotation until
+  old tokens expire and stored messages have been migrated.
+- Passwords use bcrypt (cost 12). Successful password login upgrades legacy SHA-256 hashes.
+- Session and refresh cookies are HTTP-only, with `SameSite=Strict` by default.
+  Production checks require `APHRODITE_COOKIE_SECURE=true` and `APHRODITE_REQUIRE_TLS=true`.
 - Logout clears cookies and revokes the refresh token server-side; access JWTs are not blacklist-tracked individually (their 15-min TTL is the bound).
 - Admin actions (ban / restrict / ghost) are **audit-logged** at WARN level for compliance.

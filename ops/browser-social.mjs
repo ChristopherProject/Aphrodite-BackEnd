@@ -47,7 +47,7 @@ try {
     await b.locator('#newChat').click();
     await b.locator('.person-requests .person-row').filter({ hasText: alice.username }).locator('.primary').click();
     await b.locator('#activeName').filter({ hasText: alice.username }).waitFor();
-    await b.waitForFunction(() => window.sseOpens > 0);
+    await Promise.all([a, b].map(page => page.waitForFunction(() => window.sseOpens > 0)));
     await a.locator('#messageInput').fill('first message');
     await a.locator('#sendBtn').click();
     await b.locator('#messages .bubble').filter({ hasText: 'first message' }).waitFor();

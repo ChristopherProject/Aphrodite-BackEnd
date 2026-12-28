@@ -251,7 +251,7 @@
         }).join('');
         const actions = `<div class="actions"><div class="react-picker">${emoji.map(reactionButton).join('')}</div>${buttons}</div>`;
         const parent = m.reply_to;
-        const quote = parent ? `<blockquote>${ico("reply")}${escapeHtml(parent.message)}</blockquote>` : '';
+        const quote = parent ? `<blockquote><svg class="icon" aria-hidden="true"><use href="#i-reply"/></svg>${escapeHtml(parent.message)}</blockquote>` : '';
         const sent = mine ? '<span class="receipt" role="img"><svg class="icon" aria-hidden="true"><use href="#i-check"/></svg><svg class="icon" aria-hidden="true"><use href="#i-check"/></svg></span>' : '';
         const time = escapeHtml(window.inbox?.time(m.timestamp) ?? m.timestamp ?? '');
         return `<div class="message-line"><div class="bubble ${mine ? 'me' : 'other'}">${fwd}${quote}${renderBody(m.message || '')}<span class="meta" title="${escapeHtml(m.timestamp || '')} UTC">${time}${sent}</span>${summary ? `<div class="reaction-bar">${summary}</div>` : ''}

@@ -93,6 +93,12 @@ window.AphroditePeople = (() => {
         container.append(submit, result, requests);
         const originalLabel = search.placeholder;
         let requestId = 0;
+        function labels() {
+            submit.textContent = t('ui.people.lookup');
+            search.placeholder = container.hidden ? originalLabel : t('ui.people.exact');
+            search.setAttribute('aria-label', search.placeholder);
+        }
+        document.addEventListener('i18n-ready', labels, { once: true });
 
         async function handle(row, btn, user, dismiss) {
             const controls = row.querySelectorAll('button');
@@ -125,9 +131,7 @@ window.AphroditePeople = (() => {
         return async function show(visible) {
             const version = ++requestId;
             container.hidden = !visible;
-            submit.textContent = t('ui.people.lookup');
-            search.placeholder = visible ? t('ui.people.exact') : originalLabel;
-            search.setAttribute('aria-label', search.placeholder);
+            labels();
             clear();
             requests.replaceChildren();
             if (!visible) return;
