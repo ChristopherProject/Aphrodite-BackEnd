@@ -52,6 +52,15 @@ try {
     await a.locator('#roomGrantsDialog [type=submit]').click();
     await a.locator('#roomGrantsDialog').waitFor({state:'hidden'});
     await a.locator('#memberClose').click();
+    const codes = await Promise.all([a, b].map(async page => {
+        await page.locator('#e2eeDetails').click();
+        await page.locator('#e2eeDialog').waitFor();
+        const code = await page.locator('#e2eeDialog output').textContent();
+        await page.locator('#e2eeDialog button').click();
+        return code;
+    }));
+    assert.match(codes[0], /^[A-F0-9]{8}( [A-F0-9]{8}){7}$/);
+    assert.equal(codes[1], codes[0]);
     await a.locator('#roomMention').click();
     await a.locator('#roomMentions button').filter({hasText:bob.username}).click();
     await a.locator('#roomMessage').pressSequentially('Meet at the station');
@@ -105,8 +114,13 @@ try {
     const doc = b.locator('.room-document');
     await doc.waitFor();
     assert.match(await doc.getAttribute('href'), /^blob:/);
-    const localFile = await doc.evaluate(async el => [...new Uint8Array(await (await fetch(el.href)).arrayBuffer())]);
-    assert.deepEqual(Buffer.from(localFile), bytes);
+    const saved = b.waitForEvent('download');
+    await doc.click();
+    const download = await saved;
+    assert.equal(download.suggestedFilename(), 'plan.pdf');
+    const chunks = [];
+    for await (const chunk of await download.createReadStream()) chunks.push(chunk);
+    assert.deepEqual(Buffer.concat(chunks), bytes);
     const base = bob.origin + '/web/groups/' + await b.locator('#roomCall').getAttribute('data-room-id');
     const history = await (await b.request.get(base + '/history')).json();
     assert.ok(history.items.length >= 6);

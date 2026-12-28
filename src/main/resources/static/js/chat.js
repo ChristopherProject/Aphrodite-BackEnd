@@ -98,7 +98,6 @@
     function updateChatHeader() {
         chatHeader.hidden = false;
         secretToggle.ariaPressed = String(secretMode);
-        document.getElementById('e2eeDetails').hidden = secretMode;
         document.getElementById('e2eeStatus').hidden = true;
         window.SecretUI?.select(secretMode ? activePeerId : null);
         // The separate secret chat has its own identity and comparison code.

@@ -65,10 +65,14 @@
                 row.continue();
             };
         });
-        await cleanStore('aphrodite_secret_keys', ['identity'], tx =>
-            tx.objectStore('identity').delete('box.' + owner));
+        await cleanStore('aphrodite_secret_keys', ['identity'], tx => {
+            const identities = tx.objectStore('identity');
+            identities.delete('box.' + owner);
+            identities.delete('box.chat-v1.' + owner);
+        });
         for (const key of Object.keys(localStorage)) {
-            if (key.startsWith('aphrodite.trust.' + owner + '.') || key === 'aphrodite.guard.' + owner)
+            if (key.startsWith('aphrodite.trust.' + owner + '.') || key.startsWith('aphrodite.chat-pins.' + owner + '.')
+                    || key === 'aphrodite.guard.' + owner)
                 localStorage.removeItem(key);
         }
         if (cleaned && !shared) {
@@ -84,6 +88,11 @@
             window.AphroditeLocal?.purge();
             window.AphroditeRequestAuth?.clearChain();
             sessionStorage.removeItem('aphrodite_refresh_token');
+            const owner = window.APHRODITE?.meId;
+            sessionStorage.removeItem('aphrodite.tab-chat.' + owner);
+            for (const key of Object.keys(sessionStorage)) {
+                if (key.startsWith('aphrodite.chat-pins.' + owner + '.')) sessionStorage.removeItem(key);
+            }
         } catch { /* Storage may be disabled. */ }
     }
     async function check() {

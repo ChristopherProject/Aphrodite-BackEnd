@@ -8,8 +8,10 @@ import it.adrian.code.repository.CollectionNames;
 import it.adrian.code.repository.DirectStateRepository;
 import it.adrian.code.repository.GroupRepository;
 import it.adrian.code.repository.MessageRepository;
+import it.adrian.code.repository.RefreshTokenRepository;
 import it.adrian.code.repository.UserRepository;
 import it.adrian.code.service.ChatService;
+import it.adrian.code.service.ChatEnvelopeService;
 import it.adrian.code.service.CryptoService;
 import it.adrian.code.service.DirectDeliveryService;
 import it.adrian.code.service.DirectDocumentService;
@@ -34,6 +36,7 @@ import org.springframework.mock.web.MockMultipartFile;
 
 import java.nio.charset.StandardCharsets;
 import java.util.Date;
+import java.util.Base64;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
@@ -57,6 +60,47 @@ class DirectExtrasIntegrationTest {
     private DirectStateRepository state;
     private DirectDocumentService files;
     private PersonalService personal;
+
+    @Test
+    void encryptionDevicesFollowLiveSessionsAndKeepDirectFilesOpaque() {
+        var sessions = new RefreshTokenRepository(db);
+        var directory = new ChatEnvelopeService(db, new GroupRepository(db),
+                new PrivacyService(new UserRepository(db), mock(SocialService.class)));
+        var firstKey = Base64.getEncoder().encodeToString("a".repeat(32).getBytes(StandardCharsets.UTF_8));
+        var secondKey = Base64.getEncoder().encodeToString("b".repeat(32).getBytes(StandardCharsets.UTF_8));
+        var tablet = Base64.getEncoder().encodeToString("t".repeat(32).getBytes(StandardCharsets.UTF_8));
+        sessions.issue("a", "desktop", 3600, "test");
+        String old = sessions.issue("b", "phone", 3600, "test");
+        sessions.issue("b", "tablet", 3600, "test");
+        directory.publish("a", "desktop", firstKey);
+        assertThrows(ApiException.class, () -> directory.directory("a", "direct", "b"));
+        directory.publish("b", "phone", secondKey);
+        directory.publish("b", "tablet", tablet);
+        assertTrue(sessions.rotate(old, 3600).isPresent());
+        var devices = directory.directory("a", "direct", "b");
+        assertEquals(3, devices.size());
+        var slots = devices.stream().map(device -> new Document("user", device.user()).append("key", device.key())
+                .append("nonce", Base64.getEncoder().encodeToString(new byte[24]))
+                .append("box", Base64.getEncoder().encodeToString(new byte[80]))).toList();
+        String wire = "e2e1:" + new Document("kind", "direct").append("from", "a").append("to", "b")
+                .append("sender", firstKey).append("slots", slots)
+                .append("iv", Base64.getEncoder().encodeToString(new byte[12]))
+                .append("ciphertext", Base64.getEncoder().encodeToString(new byte[64])).toJson();
+        directory.requireDirect("a", "b", wire);
+        assertThrows(ApiException.class, () -> directory.requireDirect("a", "b", "plain"));
+        var sent = first.submit("a", "b", clientId, wire, null, null, 0);
+        verify(events).notifyNewMessage("b", "a", sent.message_id(), null);
+        assertEquals(wire, messages.findDirectMessage("b", "a", sent.message_id()).orElseThrow().getString("message"));
+        byte[] data = new byte[300000];
+        String id = files.uploadSealed("a", "b", wire, data);
+        assertEquals("file.bin", files.download("b", id).name());
+        assertArrayEquals(data, files.download("b", id).bytes());
+        assertTrue(messages.delete(id));
+        assertEquals(0, db.getCollection("sealed_direct_files.chunks").countDocuments());
+        assertTrue(sessions.revokeFamily("b", "tablet"));
+        assertEquals(2, directory.directory("a", "direct", "b").size());
+        assertThrows(ApiException.class, () -> directory.requireDirect("a", "b", wire));
+    }
 
     @BeforeEach
     void connect() {

@@ -256,5 +256,5 @@ window.ChatE2EE = (() => {
             }
         };
     }
-    return {ready, seal, rows, sealFile, fileURL};
+    return {ready: async () => { await ready(); }, seal, rows, sealFile, fileURL};
 })();

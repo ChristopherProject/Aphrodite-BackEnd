@@ -33,10 +33,9 @@ import java.util.concurrent.TimeUnit;
 
 /**
  * MongoDB persistence for the {@code messages} collection: direct and group
- * messages and threaded replies attached to a parent message. Message bodies
- * are encrypted at rest by {@link MessageCryptoService} (server-side AES with
- * an {@code enc:} marker), decrypted transparently on read. Legacy plaintext
- * rows without the marker are returned as-is for backward compatibility.
+ * messages and threaded replies attached to a parent message. Client-encrypted
+ * {@code e2e1:} bodies pass through unchanged. {@link MessageCryptoService}
+ * handles server-side encryption for channels and older {@code enc:} rows.
  */
 @Slf4j
 @Repository

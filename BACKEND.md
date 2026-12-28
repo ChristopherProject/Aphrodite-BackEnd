@@ -178,7 +178,7 @@ The default database is `aphrodite`. Key collections are listed below.
   "from": "5288764",
   "to": "6741019",                        // peer user_id OR group_id
   "group_id": null,                       // null for direct messages, group ID for groups and channels
-  "message": "enc:<base64-aes>",          // ciphertext (legacy plaintext also works)
+  "message": "e2e1:<json>",               // new direct and group content, enc: or plaintext on older rows
   "timestamp": "2026-04-30 12:34:56",
   "forwarded_from": { "user_id": "...", "username": "...", "message_id": "..." },
   "reply_to": { "_id": "...", "from": "...", "message": "enc:..." },
@@ -407,7 +407,12 @@ on legacy accounts. Use the registered recovery email when available. The
 | GET | `/api/deleteMessage?message_id=` |
 | GET | `/api/getUpdate?chat_id=` |
 | GET | `/api/replyMessage?message_id=&content=` |
-| POST | `/api/forwardMessage?message_id=&chat_id=` |
+| POST | `/api/forwardMessage?message_id=&chat_id=` `{message}` |
+
+Send, edit, reply and forward values must contain a [fresh encrypted
+envelope](ops/chat-encryption.md) for the destination devices. For a
+forward, decrypt the original on the client and encrypt it again for
+the new peer. The web forward form takes `to` and encrypted `content`.
 
 New direct, group and forwarded messages use 24-character hexadecimal ObjectId
 strings. The MongoDB field remains a string. Existing decimal IDs are unchanged
@@ -424,12 +429,11 @@ with descending `timestamp` and `_id`. The leading fields are `(from, to, group_
 for direct messages, `group_id` for groups and `to` for older group messages.
 For large deployments provision them ahead of rollout.
 
-### Media (raw binary body)
-| Method | Path | Content-Type |
-|---|---|---|
-| POST | `/api/sendPhoto?chat_id=` | `image/jpg` `image/jpeg` `image/png` |
-| POST | `/api/sendVideo?chat_id=` | `video/mp4` |
-| POST | `/api/sendAudio?chat_id=` | `audio/mpeg` `audio/mp4` `audio/webm` `audio/ogg` |
+### Direct media
+
+POST JSON `{message,data}` to `/api/sendPhoto?chat_id=`, `/api/sendVideo?chat_id=`
+or `/api/sendAudio?chat_id=`. The envelope in `message` contains the encrypted
+file metadata and key. The `data` field holds the Base64-encoded encrypted bytes.
 
 ### Stories
 | Method | Path |
@@ -593,15 +597,16 @@ external backups follow their own retention policies.
 | `GET /web/chat/{peerId}/history` | Returns `{items, hasMore}` with up to 50 messages in chronological order. |
 | `GET /web/chat/{peerId}/revisions` | Same page format, only `_id`, `timestamp` and optional `revision` (default zero). |
 | `GET /web/chat/{peerId}/messages/{messageId}` | Returns one message or 404 when missing or outside this conversation. Omit the final ID for legacy full history. |
-| `GET /web/chat/{peerId}/search` | Nonblank `q` up to 200 characters. Literal, case-insensitive matches, newest first. |
-| `POST /web/chat/{peerId}/send` | `message` and optional `replyTo` from this conversation. Success returns `{ok, message_id}`. |
+| `GET /web/chat/{peerId}/search` | Legacy content only. Nonblank `q` up to 200 characters. For encrypted content, filter history locally. |
+| `POST /web/chat/{peerId}/send` | Encrypted `message` and optional `replyTo` from this conversation. Success returns `{ok, message_id}`. |
 | `POST /web/chat/{peerId}/typing` | Boolean `typing` sends a transient event to the peer. |
 | `POST /web/chat/{peerId}/messages/{messageId}/reaction` | Send a supported `emoji` to replace the caller's reaction, or an empty string to remove it. |
-| `POST /web/chat/{peerId}/attachment` | Multipart `file` for JPEG, PNG, MP4 video or MP3, M4A, WebM or Ogg audio. Returns `{ok, media_url, message_id}`. |
-| `POST /web/chat/{peerId}/voice` | Multipart `audio` returns `{ok, media_url}`. |
+| `POST /web/chat/{peerId}/attachment` | Multipart encrypted `file` (file.bin, application/octet-stream) and sealed `message`. Returns `{ok, message_id}`. |
+| `POST /web/chat/{peerId}/voice` | Alias of the encrypted attachment route, with the same fields. |
 
-Each inbox entry contains `unread`, the three flags and `last` (a `message` preview
-truncated after 120 code points with `_id`, `from`, `to` and `timestamp`). `incoming` points
+Each inbox entry contains `unread`, the three flags and `last` (with `_id`,
+`from`, `to` and `timestamp`). Encrypted messages have no readable server preview.
+`incoming` points
 to the newest received message. `myDelivered` and `myRead` describe the caller's
 progress. `delivered` and `read` describe the peer's progress. Missing previews
 and positions are null. The server resolves positions from incoming IDs.
@@ -612,12 +617,13 @@ For older history or revision pages pass the first item's `timestamp` and
 preserve the timestamp and set `edited_at`. An edit, threaded reply or reaction
 increments `revision`. A missing ID in the checked range signals removal.
 
-Search decrypts a bounded window in memory. A page scans up to 200 messages
+Legacy server search reads a bounded window in memory. A page scans up to 200 messages
 and returns up to 25 matches. While `hasMore` is true, use the response's
 `before` and `beforeId` for the next request, even when `items` is empty.
 
 Attachments require mutual contacts, message permission and both the message
-and media restriction checks. The server checks MIME type and file signatures.
+and media restriction checks. The server handles opaque bytes. Clients
+must treat decrypted files as untrusted input.
 
 ### Direct delivery and search
 
@@ -636,7 +642,8 @@ by a background worker. Copies already seen or saved by recipients cannot be rec
 | `GET /web/chat/{peerId}/scheduled` | List the caller's pending, in-flight and failed scheduled jobs. |
 | `DELETE /web/chat/{peerId}/scheduled/{clientId}` | Cancel a pending or failed job. |
 | `GET /web/chat/folders` and `PUT /web/chat/folders` | Revisioned list of up to 20 private folders, each with a name and contact IDs. |
-| `GET /web/chat/search` | Use `q` and the same page cursor as conversation search. Includes direct chats, groups and channels accessible to this account. Secret history stays on its device. |
+| `GET /web/chat/window` | Page through accessible direct chats, groups and channels with `before` and `beforeId`. Decrypt and search locally. The query stays on the client. |
+| `GET /web/chat/search` | Legacy server search with `q` and the same page cursor. Only server-readable content can match. |
 | `GET /web/chat/document/{messageId}` | Participant-only download, forced attachment. Upload a PDF, ZIP, TXT or CSV of up to 8 MiB through the direct attachment endpoint. |
 
 ### Personal space
@@ -950,7 +957,7 @@ mvn spring-boot:run
 - The `prod` profile and `APHRODITE_ENFORCE_PRODUCTION_SECURITY=true` each
   activate startup checks in `ProductionSecurityRules`. Set a random
   `APHRODITE_JWT_SECRET` of at least 32 characters. This key also protects
-  regular chat bodies. Keep the previous key configured during rotation until
+  older chat bodies and channel content. Keep the previous key configured during rotation until
   old tokens expire and stored messages have been migrated.
 - Passwords use bcrypt (cost 12). Successful password login upgrades legacy SHA-256 hashes.
 - Session and refresh cookies are HTTP-only, with `SameSite=Strict` by default.

@@ -147,7 +147,8 @@ device and are never forwarded automatically to a changed key.
 For optional personal backups, open the safety bar. Keep the generated recovery
 key separate from the server. Provide it to restore a snapshot on a new browser.
 Read the [device guide](ops/device-privacy.md) before upgrading older backups.
-Ordinary chats, groups and the feed remain server-readable.
+This backup covers secret chats only. It excludes the separate keys for
+ordinary conversations and groups. Channels and the feed remain server-readable.
 
 Settings includes a local screen lock with PIN or a registered passkey, shared
 computer mode and automatic deletion rules. See the [linked devices guide](ops/security-controls.md)

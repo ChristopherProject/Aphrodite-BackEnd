@@ -165,9 +165,9 @@ window.DevicePrivacy = (() => {
         element(details, 'p', notice);
         const action = button(details, 'sharedMode', shared ? t('Disattiva','Disable','Отключить') :
             t('Attiva e disconnetti','Enable and sign out','Включить и выйти'), async () => {
-            if (!shared && !confirm(t('Eliminare da questo browser bozze, chiavi e cronologia segreta di questo account? Salva prima un backup.',
-                'Erase drafts, private keys and secret history for this account in this browser? Back up first.',
-                'Удалить локальные черновики, ключи и секретную историю? Сначала сохраните копию.'))) return;
+            if (!shared && !confirm(t('Eliminare bozze, chiavi e cronologia segreta da questo browser? Potresti perdere la lettura delle vecchie chat e dei gruppi cifrati. Il backup della chat segreta non li include.',
+                'Erase drafts, keys and secret history from this browser? You may lose access to earlier encrypted chats and groups. Secret chat backups do not cover them.',
+                'Удалить локальные черновики, ключи и секретную историю? Старые зашифрованные чаты и группы могут стать недоступны. Копии секретного чата их не включают.'))) return;
             action.disabled = true;
             if (!shared) {
                 window.AphroditeLocal?.purge();
