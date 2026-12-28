@@ -185,3 +185,52 @@
     .room-pane .room-top { min-height: 50px; padding-block: 4px; }
     #roomComposer { margin-bottom: 6px; }
 }
+
+/* Membership actions and live updates. */
+.sidebar-nav .nav-link:has(#contactRequestBadge) { position: relative; }
+#contactRequestBadge {
+    position: absolute;
+    top: -2px;
+    right: -2px;
+    min-width: 20px;
+    text-align: center;
+    line-height: 18px;
+    padding-inline: 4px;
+    border-radius: 12px;
+    border: 2px solid var(--surface);
+    font-size: 11px;
+    font-weight: 700;
+    color: #fff;
+    background: #d0325f;
+}
+#requestShortcut {
+    width: 100%;
+    border: 0;
+    border-radius: 12px;
+    background: color-mix(in srgb, var(--accent) 12%, var(--surface));
+    color: var(--accent-hover);
+    font-size: 14px;
+    font-weight: 600;
+    padding: 11px;
+    margin-bottom: 12px;
+    cursor: pointer;
+}
+#requestShortcut:hover { text-decoration: underline; }
+.composing #requestShortcut { display: none; }
+#roomLeave { color: var(--danger); padding-block: 10px; }
+#leavePanel { padding-block: 12px; }
+#leaveConfirm { background-color: #b22a4d; }
+#roomCall:not([hidden]) { display: flex; align-items: center; gap: 7px; }
+.room-match { outline: 3px solid var(--accent); outline-offset: 3px; }
+.room-dot { width: 10px; height: 10px; background: var(--accent); border-radius: 50%; }
+#roomLatest.room-unread { background: var(--bubble-me); color: var(--bubble-me-fg); }
+@media (max-width: 940px) {
+    #roomCall span {
+        position: absolute;
+        width: 1px;
+        height: 1px;
+        clip-path: inset(50%);
+        overflow: hidden;
+    }
+    #roomCall:not([hidden]) { justify-content: center; min-width: 32px; }
+}

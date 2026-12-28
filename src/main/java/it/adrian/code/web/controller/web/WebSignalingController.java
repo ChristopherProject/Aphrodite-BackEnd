@@ -2,6 +2,7 @@ package it.adrian.code.web.controller.web;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import it.adrian.code.signaling.SignalingRelayService;
+import it.adrian.code.repository.RefreshTokenRepository;
 import it.adrian.code.signaling.SseSignalingHub;
 import it.adrian.code.web.security.AuthUser;
 import it.adrian.code.web.security.AuthenticatedUser;
@@ -28,6 +29,7 @@ import java.util.Map;
 public class WebSignalingController {
 
     private final SseSignalingHub sseHub;
+    private final RefreshTokenRepository sessions;
     private final SignalingRelayService relay;
 
     /***
@@ -37,7 +39,8 @@ public class WebSignalingController {
     @GetMapping(value = "/web/events", produces = MediaType.TEXT_EVENT_STREAM_VALUE)
     public SseEmitter events(@AuthUser AuthenticatedUser caller,
                              @RequestParam(defaultValue = "false") boolean callsOnly) {
-        return sseHub.connect(caller.userId(), callsOnly);
+        return sseHub.connect(caller.userId(), callsOnly,
+                () -> sessions.active(caller.userId(), caller.sessionId()));
     }
 
     /***

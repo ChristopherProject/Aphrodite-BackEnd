@@ -28,7 +28,7 @@ async function registrationCode(address) {
     throw new Error('Synthetic registration email did not arrive');
 }
 
-async function account(browser, origin) {
+export async function account(browser, origin) {
     const context = await browser.newContext({ locale: 'en-US' });
     // Do not wait on external fonts or images in the UI when CI is offline.
     await context.route('**/*', route => {

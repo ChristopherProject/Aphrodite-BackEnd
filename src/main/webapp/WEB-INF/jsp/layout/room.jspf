@@ -10,30 +10,15 @@
             </button>
         </header>
         <ul class="contact-list">
-            <c:if test="${empty groups}">
-                <li class="list-empty">
-                    <svg class="icon" aria-hidden="true"><use href="#i-${kind}s"/></svg>
-                    <spring:message code="${channel ? 'ui.channel.empty' : 'ui.group.empty'}"/>
-                </li>
-            </c:if>
+            <li class="list-empty" ${empty groups ? '' : 'hidden'}>
+                <svg class="icon" aria-hidden="true"><use href="#i-${kind}s"/></svg>
+                <spring:message code="${channel ? 'ui.channel.empty' : 'ui.group.empty'}"/>
+            </li>
             <c:forEach var="g" items="${groups}">
-                <li>
-                    <button class="room-open" type="button" aria-pressed="false"
-                            data-group-id="<c:out value='${g.group_id}'/>"
-                            data-room-owner="<c:out value='${g.owner_id}'/>"
-                            data-description="<c:out value='${g.description}'/>">
-                        <span class="avatar placeholder tone-${kind}">
-                            <svg class="icon" aria-hidden="true"><use href="#i-${kind}s"/></svg>
-                        </span>
-                        <span class="contact-meta">
-                            <span class="contact-name"><c:out value="${g.name}"/></span>
-                            <span class="muted contact-sub"><span class="room-count">${g.member_count}</span>
-                                <spring:message code="${channel ? 'ui.label.subscribers' : 'ui.label.members'}"/></span>
-                        </span>
-                    </button>
-                </li>
+                <%@ include file="room-row.jspf" %>
             </c:forEach>
         </ul>
+        <template id="roomTemplate"><%@ include file="room-row.jspf" %></template>
     </section>
     <div class="room-welcome"><span><spring:message code="ui.rooms.select"/></span></div>
     <section class="room-pane" id="roomPane" hidden>
@@ -45,6 +30,10 @@
                 <h2 class="contact-name" id="roomTitle"></h2>
                 <span class="muted contact-sub" id="roomCount"></span>
             </div>
+            <button type="button" class="link" id="roomCall" hidden title="<spring:message code='ui.call.video'/>">
+                <svg class="icon" aria-hidden="true"><use href="#i-video"/></svg>
+                <span><spring:message code="ui.call.video"/></span>
+            </button>
             <button type="button" class="link" id="roomMembers" aria-haspopup="dialog">
                 <svg class="icon" aria-hidden="true"><use href="#i-groups"/></svg>
                 <spring:message code="ui.rooms.members"/>
@@ -52,6 +41,7 @@
         </header>
         <button type="button" class="link room-chip" id="roomOlder" hidden><spring:message code="ui.chat.older"/></button>
         <div class="messages" id="roomMessages" role="log" aria-labelledby="roomTitle"></div>
+        <button type="button" class="link room-chip" id="roomLatest" hidden><spring:message code="ui.rooms.latest"/></button>
         <p id="roomStatus" role="status" class="room-chip" hidden></p>
         <button type="button" class="link room-chip" id="roomRetry" hidden><spring:message code="ui.rooms.retry"/></button>
         <p id="roomReadonly" class="room-chip" hidden><spring:message code="ui.rooms.readonly"/></p>
@@ -99,6 +89,16 @@
         <div id="memberMatch" class="person-result" role="status"></div>
     </div>
     <div id="memberStatus" class="person-error" role="alert"></div>
+    <button class="link" type="button" id="roomLeave" hidden>
+        <spring:message code="${channel ? 'ui.rooms.leaveChannel' : 'ui.rooms.leaveGroup'}"/>
+    </button>
+    <div id="leavePanel" hidden>
+        <p><spring:message code="ui.rooms.confirmLeave"/></p>
+        <div class="dialog-actions">
+            <button class="link" type="button" id="leaveCancel"><spring:message code="ui.action.cancel"/></button>
+            <button class="primary" type="button" id="leaveConfirm"><spring:message code="ui.rooms.leaveNow"/></button>
+        </div>
+    </div>
     <ul class="contact-list" id="roomRoster"></ul>
 </dialog>
 <script src="/js/people.js"></script>

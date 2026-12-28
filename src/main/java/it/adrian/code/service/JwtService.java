@@ -4,6 +4,7 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import it.adrian.code.config.AphroditeProperties;
 import it.adrian.code.repository.UserRepository;
+import it.adrian.code.repository.RefreshTokenRepository;
 import it.adrian.code.util.TimeUtil;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -19,7 +20,7 @@ import java.util.Optional;
  * the original {@code Querys#authJWTLogin} / {@code validateJWT}: a Base64
  * envelope wrapping {@code accessToken} (an AES-CBC-signed session blob) and a
  * {@code signature} (the AES-CBC-signed delivery header). Kept intentionally
- * compatible with already-issued tokens.
+ * compatible with the existing envelope. Each login now also carries its server-side family ID.
  */
 @Slf4j
 @Service
@@ -28,6 +29,7 @@ public class JwtService {
 
     private final CryptoService crypto;
     private final UserRepository users;
+    private final RefreshTokenRepository sessions;
     private final AphroditeProperties props;
     private final ObjectMapper mapper = new ObjectMapper();
 
@@ -41,18 +43,18 @@ public class JwtService {
      * @param role account role (user / staff)
      * @return the encoded auth token to be returned to the caller.
      */
-    public String issue(String username, String userId, String hashedPassword, String role) {
+    public String issue(String username, String userId, String hashedPassword, String role, String family) {
         long renewal = TimeUtil.nowSeconds();
         long expiration = renewal + props.getJwt().getExpirationSeconds();
         String header = "{\"certificate\":\"Aphrodite\",\"type\":\"JWT\", \"version\": \"1.0\""
                 + ",\"delivered\": " + renewal + "}";
-        String data = "{\"state\": \"success\", \"username\": \"" + username
-                + "\", \"hash_password\": \"" + hashedPassword
-                + "\", \"role\": \"" + role + "\"}";
+        String data = mapper.createObjectNode().put("state", "success").put("username", username)
+                .put("hash_password", hashedPassword).put("role", role).toString();
         String sessionInner = Base64.getEncoder().encodeToString(data.getBytes(StandardCharsets.UTF_8));
         String session = crypto.sign("{\"session\":\"" + sessionInner + "\","
                 + "\"renewal\": " + renewal + ","
                 + "\"serial\": " + userId + ","
+                + "\"sid\":\"" + family + "\","
                 + "\"expiration\": " + expiration + "}");
         String envelope = "{\"accessToken\": \""
                 + Base64.getEncoder().encodeToString(session.getBytes(StandardCharsets.UTF_8))
@@ -98,7 +100,13 @@ public class JwtService {
             String serial = session.path("serial").asText();
             if (serial.isEmpty()) return Optional.empty();
             Optional<Document> live = users.findById(serial);
-            if (live.isEmpty()) return Optional.empty();
+            if (live.isEmpty() || live.get().getBoolean("banned", false) || live.get().containsKey("deleting")) {
+                return Optional.empty();
+            }
+            String family = session.path("sid").asText(null);
+            if (!sessions.active(serial, family)) return Optional.empty();
+            if (!(payload instanceof com.fasterxml.jackson.databind.node.ObjectNode identity)) return Optional.empty();
+            identity.put("sid", family).put("user_id", serial);
             String embeddedHash = payload.path("hash_password").asText();
             String storedHash = live.get().getString("hash_password");
             if (storedHash == null || embeddedHash.isEmpty() || !storedHash.equals(embeddedHash)) {

@@ -58,7 +58,7 @@ class MessageRepositoryTest {
         assertFalse(history.get(0).containsKey("group_id"));
         Bson pair = Filters.or(Filters.and(Filters.eq("from", "a"), Filters.eq("to", "b")),
                 Filters.and(Filters.eq("from", "b"), Filters.eq("to", "a")));
-        verify(collection).find(Filters.and(pair, Filters.eq("group_id", null)));
+        verify(collection).find(Filters.and(pair, Filters.eq("group_id", null), MessageRepository.live()));
     }
 
     @Test
@@ -79,7 +79,7 @@ class MessageRepositoryTest {
         Bson unambiguous = Filters.and(direct, Filters.or(Filters.exists("group_id"), Filters.nin("to", List.of("b"))));
         Bson older = Filters.or(Filters.lt("timestamp", timestamp),
                 Filters.and(Filters.eq("timestamp", timestamp), Filters.lt("_id", "19")));
-        verify(collection).find(Filters.and(unambiguous, older));
+        verify(collection).find(Filters.and(Filters.and(unambiguous, older), MessageRepository.live()));
         var sort = ArgumentCaptor.forClass(Bson.class);
         verify(results).sort(sort.capture());
         assertEquals(BsonDocument.parse("{timestamp: -1, _id: -1}").toJson(), sort.getValue().toBsonDocument().toJson());
@@ -97,7 +97,8 @@ class MessageRepositoryTest {
         assertTrue(messages.findDirectMessage("a", "b", "m").isEmpty());
         Bson pair = Filters.or(Filters.and(Filters.eq("from", "a"), Filters.eq("to", "b")),
                 Filters.and(Filters.eq("from", "b"), Filters.eq("to", "a")));
-        verify(collection).find(Filters.and(Filters.and(Filters.eq("_id", "m"), pair), Filters.eq("group_id", null)));
+        verify(collection).find(Filters.and(Filters.and(Filters.eq("_id", "m"), pair),
+                Filters.eq("group_id", null), MessageRepository.live()));
     }
 
     @Test

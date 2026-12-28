@@ -1,7 +1,10 @@
 package it.adrian.code.web.controller.web;
 
 import com.fasterxml.jackson.databind.JsonNode;
+import it.adrian.code.repository.DirectStateRepository;
 import it.adrian.code.service.CallService;
+import it.adrian.code.service.DirectDeliveryService;
+import it.adrian.code.service.DirectDocumentService;
 import it.adrian.code.service.ChatHistoryService;
 import it.adrian.code.service.ChatService;
 import it.adrian.code.service.MediaService;
@@ -12,6 +15,11 @@ import it.adrian.code.web.security.AuthUser;
 import it.adrian.code.web.security.AuthenticatedUser;
 import lombok.RequiredArgsConstructor;
 import org.bson.Document;
+import org.springframework.http.CacheControl;
+import org.springframework.http.ContentDisposition;
+import org.springframework.http.HttpHeaders;
+import org.springframework.http.MediaType;
+import org.springframework.http.ResponseEntity;
 import org.springframework.stereotype.Controller;
 import org.springframework.ui.Model;
 import org.springframework.web.bind.annotation.DeleteMapping;
@@ -23,6 +31,7 @@ import org.springframework.web.bind.annotation.ResponseBody;
 import org.springframework.web.multipart.MultipartFile;
 
 import java.io.IOException;
+import java.nio.charset.StandardCharsets;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -42,6 +51,9 @@ public class WebChatController {
     private final SocialService social;
     private final UserService users;
     private final MediaService media;
+    private final DirectDocumentService documents;
+    private final DirectDeliveryService delivery;
+    private final DirectStateRepository states;
 
     /***
      *
@@ -80,6 +92,16 @@ public class WebChatController {
         return history.page(caller.userId(), peerId, before, beforeId);
     }
 
+    @GetMapping("/web/chat/search")
+    @ResponseBody
+    public ChatHistoryService.SearchPage searchAll(@AuthUser AuthenticatedUser caller,
+                                                   @RequestParam("q") String query,
+                                                   @RequestParam(required = false) String before,
+                                                   @RequestParam(required = false) String beforeId) {
+        return history.search(query, before, beforeId,
+                limit -> states.globalWindow(caller.userId(), before, beforeId, limit));
+    }
+
     @GetMapping("/web/chat/{peerId}/search")
     @ResponseBody
     public ChatHistoryService.SearchPage search(@AuthUser AuthenticatedUser caller,
@@ -111,10 +133,25 @@ public class WebChatController {
     public Map<String, Object> attachment(@AuthUser AuthenticatedUser caller, @PathVariable String peerId,
                                            @RequestParam("file") MultipartFile file) throws IOException {
         if (file.isEmpty()) throw ApiException.badRequest("missing file");
+        if (DirectDocumentService.supported(file.getOriginalFilename())) {
+            return Map.of("ok", true, "message_id", documents.upload(caller.userId(), peerId, file));
+        }
         try (var input = file.getInputStream()) {
             var result = media.sendAttachment(input, caller.userId(), peerId, file.getContentType());
             return Map.of("ok", true, "media_url", result.url(), "message_id", result.messageId());
         }
+    }
+
+    @GetMapping("/web/chat/document/{messageId}")
+    public ResponseEntity<byte[]> download(@AuthUser AuthenticatedUser caller, @PathVariable String messageId) {
+        var file = documents.download(caller.userId(), messageId);
+        return ResponseEntity.ok().cacheControl(CacheControl.noStore())
+                .contentType(MediaType.APPLICATION_OCTET_STREAM)
+                .header(HttpHeaders.CONTENT_DISPOSITION, ContentDisposition.attachment()
+                        .filename(file.name(), StandardCharsets.UTF_8).build().toString())
+                .header("X-Content-Type-Options", "nosniff")
+                .header("Content-Security-Policy", "default-src 'none'; sandbox")
+                .body(file.bytes());
     }
 
     @GetMapping("/web/chat/{peerId}/revisions")
@@ -143,10 +180,18 @@ public class WebChatController {
      */
     @PostMapping("/web/chat/{peerId}/send")
     @ResponseBody
-    public Map<String, Object> send(@AuthUser AuthenticatedUser caller,
+    public Object send(@AuthUser AuthenticatedUser caller,
                                     @PathVariable String peerId,
                                     @RequestParam("message") String message,
-                                    @RequestParam(required = false) String replyTo) {
+                                    @RequestParam(required = false) String replyTo,
+                                    @RequestParam(required = false) String clientId,
+                                    @RequestParam(required = false) String owner,
+                                    @RequestParam(required = false) Long sendAt,
+                                    @RequestParam(defaultValue = "0") int ttlSeconds) {
+        if (clientId != null || sendAt != null || ttlSeconds != 0 || owner != null) {
+            if (!caller.userId().equals(owner)) throw ApiException.forbidden("different account");
+            return delivery.submit(caller.userId(), peerId, clientId, message, replyTo, sendAt, ttlSeconds);
+        }
         Map<String, Object> response = new LinkedHashMap<>();
         chat.send(caller.userId(), peerId, message, replyTo).ifPresentOrElse(
                 id -> { response.put("ok", true); response.put("message_id", id); },
@@ -162,6 +207,20 @@ public class WebChatController {
      * @param content new content
      * @return success/error JSON.
      */
+    @GetMapping("/web/chat/{peerId}/scheduled")
+    @ResponseBody
+    public List<DirectDeliveryService.ScheduledText> scheduled(@AuthUser AuthenticatedUser caller,
+                                                               @PathVariable String peerId) {
+        return delivery.scheduled(caller.userId(), peerId);
+    }
+
+    @DeleteMapping("/web/chat/{peerId}/scheduled/{clientId}")
+    @ResponseBody
+    public Map<String, Boolean> cancel(@AuthUser AuthenticatedUser caller, @PathVariable String peerId,
+                                       @PathVariable String clientId) {
+        return Map.of("ok", delivery.cancel(caller.userId(), peerId, clientId));
+    }
+
     @PostMapping("/web/chat/message/{messageId}/edit")
     @ResponseBody
     public Map<String, Object> edit(@AuthUser AuthenticatedUser caller,

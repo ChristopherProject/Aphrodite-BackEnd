@@ -4,6 +4,10 @@
 <main class="layout-main">
     <section class="profile-pane">
         <header class="panel-header"><spring:message code="ui.admin.title"/></header>
+        <details id="reportQueue" class="profile-card">
+            <summary><spring:message code="ui.report.queue"/></summary>
+            <div role="status"></div><ol></ol>
+        </details>
         <table class="admin-table">
             <thead>
                 <tr>

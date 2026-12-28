@@ -293,3 +293,28 @@ test('quoted replies and reaction counts survive a full history render', async (
     assert.match(html, /<blockquote>.*A &lt;quiet&gt; day<\/blockquote>/);
     assert.match(html, /class="reaction-bar"[\s\S]*?aria-pressed="true">👍 2<\/button>/);
 });
+
+test('expired messages disappear locally and closing a chat cancels expiry timers', async () => {
+    const first = { ...row(1), expires_at: new Date(0).toISOString() };
+    const second = { ...row(2), expires_at: new Date(Date.now() + 2000).toISOString() };
+    const ui = client(() => Response.json({ items: [first, second], hasMore: false }));
+    await ui.select('bob');
+    await settle();
+    assert.equal(ui.messages.children.length, 1);
+    assert.match(ui.messages.children[0].html, /chat-expiry/);
+    assert.doesNotMatch(ui.messages.children[0].html, /data-action="(reply|forward)"/);
+    await ui.fire('backToList:click');
+    assert.equal(ui.timers.size, 0);
+    assert.equal(ui.messages.children.length, 0);
+});
+
+test('a document links only to an authenticated download and escapes its display name', async () => {
+    const item = { ...row(4), message: 'notes <b>.pdf', document_size: 4 };
+    const ui = client(() => Response.json({ items: [item], hasMore: false }));
+    await ui.select('bob');
+    await settle();
+    const html = ui.messages.children[0].html;
+    assert.match(html, /download href="\/web\/chat\/document\/4"/);
+    assert.match(html, /notes &lt;b&gt;.pdf/);
+    assert.doesNotMatch(html, /data-action="forward"/);
+});

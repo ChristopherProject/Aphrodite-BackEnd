@@ -1,24 +1,5 @@
-// auth.js — AJAX-driven login / register / logout flows.
-(function () {
-    document.querySelectorAll('form[data-ajax]').forEach(form => {
-        form.addEventListener('submit', async e => {
-            e.preventDefault();
-            const errBox = form.querySelector('[data-error]');
-            if (errBox) errBox.hidden = true;
-            const fd = new URLSearchParams();
-            new FormData(form).forEach((v, k) => fd.append(k, v));
-            const res = await fetch(form.action, { method: form.method || 'POST', body: fd });
-            let json;
-            try { json = await res.json(); } catch (e) { json = { ok: false, error: 'network error' }; }
-            if (json.ok && json.redirect) {
-                window.location.href = json.redirect;
-            } else if (errBox) {
-                errBox.textContent = json.error || 'error';
-                errBox.hidden = false;
-            }
-        });
-    });
-
+// Signed-in pages share account controls and session expiry handling.
+(() => {
     const menu = document.querySelector('.account');
     if (menu) {
         const lang = menu.querySelector('.lang-select');
@@ -39,13 +20,107 @@
         });
     }
 
+    // Open only databases that already exist. Delete just this account's rows.
+    function cleanStore(name, stores, operation) {
+        return new Promise(resolve => {
+            const request = indexedDB.open(name);
+            request.onupgradeneeded = () => request.transaction.abort();
+            request.onerror = request.onblocked = () => resolve(false);
+            request.onsuccess = () => {
+                const db = request.result;
+                if (!stores.every(store => db.objectStoreNames.contains(store))) {
+                    db.close();
+                    resolve(false);
+                    return;
+                }
+                const tx = db.transaction(stores, 'readwrite');
+                tx.oncomplete = () => { db.close(); resolve(true); };
+                tx.onabort = () => { db.close(); resolve(false); };
+                operation(tx);
+            };
+        });
+    }
+
+    async function cleanLocal(owner) {
+        for (const key of Object.keys(localStorage)) {
+            if (key.startsWith('aphrodite.secret-unread.' + owner + '.')) localStorage.removeItem(key);
+        }
+        await cleanStore('aphrodite-direct-outbox', ['texts'], tx => {
+            const cursor = tx.objectStore('texts').index('owner').openCursor(owner);
+            cursor.onsuccess = () => {
+                const row = cursor.result;
+                if (row) { row.delete(); row.continue(); }
+            };
+        });
+        let shared = false;
+        const cleaned = await cleanStore('aphrodite_secret_messages', ['messages', 'outbox'], tx => {
+            const cursor = tx.objectStore('messages').openCursor();
+            cursor.onsuccess = () => {
+                const row = cursor.result;
+                if (!row) return;
+                if (row.value.from === owner || row.value.to === owner) {
+                    tx.objectStore('outbox').delete(row.primaryKey);
+                    row.delete();
+                } else shared = true;
+                row.continue();
+            };
+        });
+        if (cleaned && !shared) {
+            localStorage.removeItem('aphrodite_secret_backup_version');
+            await cleanStore('aphrodite_secret_keys', ['identity'], tx => tx.objectStore('identity').clear());
+        }
+    }
+
+    let leaving = false, checking = false;
+    function clear() {
+        try {
+            window.AphroditeRequestAuth?.clearChain();
+            sessionStorage.removeItem('aphrodite_refresh_token');
+        } catch { /* Storage may be disabled. */ }
+    }
+    async function check() {
+        if (leaving || checking || document.hidden || !window.APHRODITE?.meId) return;
+        checking = true;
+        try {
+            const response = await fetch('/web/account/current', { cache: 'no-store' });
+            if (leaving) return;
+            if (response.status === 401) {
+                clear();
+                location.replace('/login');
+            } else if (response.ok && (await response.json()).userId !== window.APHRODITE.meId) {
+                clear();
+                location.replace('/chat');
+            }
+        } catch { /* Retry after the network recovers. */ }
+        finally { checking = false; }
+    }
+    window.addEventListener('pageshow', event => { if (event.persisted) check(); });
+    document.addEventListener('visibilitychange', check);
+    document.addEventListener('aphrodite-disconnected', check);
+    window.aphroditeSession = {
+        async deleted() {
+            leaving = true;
+            clear();
+            await Promise.race([
+                Promise.allSettled([window.aphroditePush?.disconnect(), cleanLocal(window.APHRODITE.meId)]),
+                new Promise(resolve => setTimeout(resolve, 4500))
+            ]);
+        }
+    };
     document.querySelectorAll('[data-logout]').forEach(btn => {
-        btn.addEventListener('click', async e => {
-            e.preventDefault();
-            await window.aphroditePush?.disconnect().catch(() => {});
-            const res = await fetch('/web/logout', { method: 'POST' });
-            const json = await res.json().catch(() => ({ redirect: '/login' }));
-            window.location.href = json.redirect || '/login';
+        btn.addEventListener('click', async () => {
+            if (leaving) return;
+            leaving = btn.disabled = true;
+            try {
+                await window.aphroditePush?.disconnect().catch(() => {});
+                const response = await fetch('/web/logout', { method: 'POST' });
+                if (!response.ok) throw new Error('Logout failed');
+                clear();
+                location.replace('/login');
+            } catch {
+                leaving = btn.disabled = false;
+                btn.textContent = window.t('ui.rooms.retry');
+            }
         });
     });
 })();

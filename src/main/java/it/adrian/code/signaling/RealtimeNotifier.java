@@ -49,14 +49,7 @@ public class RealtimeNotifier implements ApplicationEventPublisherAware {
                 incoming.put("preview", preview.length() > 80 ? preview.substring(0, 77) + "..." : preview);
             }
             deliver(to, incoming);
-            if (events != null) {
-                try {
-                    events.publishEvent(new WebPushService.DirectMessage(to, from));
-                } catch (RuntimeException error) {
-                    // Persistence succeeded. A notification failure must never prompt a duplicate send.
-                    log.warn("Failed to enqueue a direct message push notification", error);
-                }
-            }
+            enqueue(new WebPushService.DirectMessage(to, from));
         }
         // Synchronize the sender's other tabs without an incoming-message toast.
         deliver(from, event);
@@ -66,6 +59,28 @@ public class RealtimeNotifier implements ApplicationEventPublisherAware {
         ObjectNode event = chatEvent(from, to, messageId);
         deliver(from, event);
         if (!from.equals(to)) deliver(to, event);
+    }
+
+    public void notifyRoom(String roomId, boolean roster, String removed) {
+        var change = new RoomFanout.Change(roomId, roster, removed);
+        enqueue(change);
+        relay.ifPresent(bus -> bus.publishRoom(change));
+    }
+
+    /** A null sender only refreshes existing views (acceptance, dismissal or cancellation). */
+    public void notifyRequests(String owner, String sender) {
+        deliver(owner, JsonNodeFactory.instance.objectNode().put("type", "contact-requests"));
+        if (sender != null) enqueue(new WebPushService.ContactRequest(owner, sender));
+    }
+
+    private void enqueue(Object event) {
+        if (events == null) return;
+        try {
+            events.publishEvent(event);
+        } catch (RuntimeException error) {
+            // Persistence succeeded. A notification failure must never prompt a duplicate send.
+            log.warn("Failed to enqueue a notification", error);
+        }
     }
 
     public void notifyTyping(String from, String to, boolean typing) {

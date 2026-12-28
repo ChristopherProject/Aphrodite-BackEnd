@@ -2,6 +2,7 @@ package it.adrian.code.web.controller.web;
 
 import it.adrian.code.repository.UserRepository;
 import it.adrian.code.service.PrivacyService;
+import it.adrian.code.service.AccountSecurity;
 import it.adrian.code.service.TwoFactorService;
 import it.adrian.code.web.security.AuthUser;
 import it.adrian.code.web.security.AuthenticatedUser;
@@ -30,6 +31,7 @@ public class WebSettingsController {
     private final PrivacyService privacy;
     private final TwoFactorService twoFactor;
     private final UserRepository users;
+    private final AccountSecurity security;
 
     /***
      *
@@ -40,6 +42,9 @@ public class WebSettingsController {
     @GetMapping("/settings")
     public String settingsView(@AuthUser AuthenticatedUser caller, Model model) {
         model.addAttribute("privacy", privacy.currentPolicy(caller.userId()));
+        Document account = users.findById(caller.userId()).orElseThrow();
+        model.addAttribute("canEmail", !account.get("recovery_email", "").isBlank());
+        model.addAttribute("canSms", twoFactor.smsAvailable() && !account.get("number", "").isBlank());
         Document tfa = users.getTwoFactor(caller.userId());
         model.addAttribute("twoFactorEnabled", Boolean.TRUE.equals(tfa.getBoolean("enabled")));
         model.addAttribute("twoFactorChannel", tfa.getString("channel") == null ? "email" : tfa.getString("channel"));
@@ -68,19 +73,22 @@ public class WebSettingsController {
         return Map.of("ok", true);
     }
 
-    /***
-     *
-     * @param caller authenticated user
-     * @param enabled true to enable 2FA on login
-     * @param channel preferred OTP channel (email|sms)
-     * @return success flag JSON.
-     */
     @PostMapping("/web/settings/2fa")
     @ResponseBody
-    public Map<String, Object> updateTwoFactor(@AuthUser AuthenticatedUser caller,
-                                               @RequestParam("enabled") boolean enabled,
-                                               @RequestParam(value = "channel", required = false) String channel) {
-        twoFactor.configure(caller.userId(), enabled, channel == null ? "email" : channel);
-        return Map.of("ok", true);
+    public Map<String, Object> configure(@AuthUser AuthenticatedUser caller,
+                                         @RequestParam boolean enabled, @RequestParam String password,
+                                         @RequestParam(required = false) String channel) {
+        Document account = security.confirm(caller.userId(), password);
+        String challenge = twoFactor.startConfiguration(account, caller.sessionId(), enabled, channel);
+        return Map.of("ok", true, "challenge_id", challenge);
+    }
+
+    @PostMapping("/web/settings/2fa/confirm")
+    @ResponseBody
+    public Map<String, Object> confirm(@AuthUser AuthenticatedUser caller,
+                                      @RequestParam("challenge_id") String challenge,
+                                      @RequestParam("otp_code") String code) {
+        boolean enabled = twoFactor.finishConfiguration(caller.userId(), caller.sessionId(), challenge, code);
+        return Map.of("ok", true, "enabled", enabled);
     }
 }

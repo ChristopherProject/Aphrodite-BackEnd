@@ -21,6 +21,8 @@ import java.util.List;
 public class StoryService {
 
     private final StoryRepository stories;
+    private final StorageService storage;
+    private final RestrictionService restrictions;
     private final SocialService social;
     private final MediaService media;
     private final AphroditeProperties props;
@@ -35,6 +37,11 @@ public class StoryService {
      * @return the new story id.
      */
     public String create(InputStream input, String userId, String contentType, String caption) {
+        restrictions.assertAllowed(userId, RestrictionService.RESTRICT_STORY);
+        restrictions.assertAllowed(userId, RestrictionService.RESTRICT_MEDIA);
+        if (caption != null && caption.length() > 500) {
+            throw it.adrian.code.web.exception.ApiException.badRequest("caption too long");
+        }
         MediaService.StoryUpload uploaded = media.uploadStoryMedia(input, userId, contentType);
         return stories.create(userId, uploaded.mediaUrl(), uploaded.mediaType(), caption);
     }
@@ -69,5 +76,36 @@ public class StoryService {
             }
         }
         return out;
+    }
+    public record Slide(String id, String authorId, String username, String avatar, String url, String type,
+                        String caption, long created, long expires) {}
+
+    public List<Slide> shelf(String viewer) {
+        var authors = new java.util.HashMap<String, Document>();
+        stories.authors(viewer).forEach(row -> authors.put(row.getString("_id"), row));
+        long ttl = props.getStoryTtlSeconds();
+        return stories.activeFor(authors.keySet(), ttl).stream().map(row -> {
+            String id = row.getString("user_id");
+            Document user = authors.get(id);
+            long created = ((Number) row.get("created_at")).longValue();
+            return new Slide(row.getString("_id"), id, user.getString("username"), user.getString("profile_pic"),
+                    row.getString("media_url"), row.getString("media_type"), row.getString("caption"), created, created + ttl);
+        }).toList();
+    }
+
+    /** Reads enforce expiry even if storage cleanup is temporarily unavailable. */
+    @org.springframework.scheduling.annotation.Scheduled(fixedDelay = 30000, initialDelay = 15000)
+    public void cleanup() {
+        for (int i = 0; i < 50; i++) {
+            Document row = stories.claimExpired(props.getStoryTtlSeconds());
+            if (row == null) return;
+            try {
+                if (storage.deleteOwned(row.getString("user_id"), row.getString("media_url"))) {
+                    stories.finishRemoval(row.getString("_id"));
+                }
+            } catch (RuntimeException unavailable) {
+                org.slf4j.LoggerFactory.getLogger(StoryService.class).warn("Story removal will be retried");
+            }
+        }
     }
 }

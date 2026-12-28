@@ -6,7 +6,7 @@
         <header class="panel-header"><spring:message code="ui.menu.settings"/></header>
         <div class="profile-card">
             <h3><spring:message code="ui.privacy.title"/></h3>
-            <form id="privacyForm" class="profile-form">
+            <form id="privacyForm" method="post" class="profile-form">
                 <label><spring:message code="ui.privacy.last_seen"/>
                     <select name="last_seen">
                         <option value="everyone" ${privacy.last_seen == 'everyone' ? 'selected' : ''}><spring:message code="ui.privacy.everyone"/></option>
@@ -28,7 +28,8 @@
                         <option value="nobody" ${privacy.messages == 'nobody' ? 'selected' : ''}><spring:message code="ui.privacy.nobody"/></option>
                     </select>
                 </label>
-                <button type="submit" class="primary"><spring:message code="ui.action.publish"/></button>
+                <button type="submit" class="primary"><spring:message code="ui.account.save"/></button>
+                <output role="status"></output>
             </form>
         </div>
         <div class="profile-card" id="appearanceSettings">
@@ -59,6 +60,86 @@
             <button type="button" class="primary" id="installApp" hidden><spring:message code="ui.push.install"/></button>
             <p class="muted" id="installHint"><spring:message code="ui.push.hint"/></p>
         </div>
+        <section class="profile-card security-card" id="securitySettings">
+            <h3><spring:message code="ui.account.factor"/></h3>
+            <c:choose>
+                <c:when test="${twoFactorEnabled}">
+                    <p class="status-on"><spring:message code="ui.account.factorOn"/> ·
+                        <c:choose>
+                            <c:when test="${twoFactorChannel == 'sms'}"><spring:message code="ui.channel.sms"/></c:when>
+                            <c:otherwise><spring:message code="ui.channel.email"/></c:otherwise>
+                        </c:choose>
+                    </p>
+                </c:when>
+                <c:otherwise><p class="muted"><spring:message code="ui.account.factorOff"/></p></c:otherwise>
+            </c:choose>
+            <c:choose>
+                <c:when test="${canEmail or canSms or twoFactorEnabled}">
+                    <form id="twofactorForm" class="profile-form" method="post">
+                        <input type="hidden" name="enabled" value="${not twoFactorEnabled}">
+                        <c:if test="${not twoFactorEnabled}">
+                            <label><spring:message code="ui.register.channel"/>
+                                <select name="channel">
+                                    <c:if test="${canEmail}"><option value="email"><spring:message code="ui.channel.email"/></option></c:if>
+                                    <c:if test="${canSms}"><option value="sms"><spring:message code="ui.channel.sms"/></option></c:if>
+                                </select>
+                            </label>
+                        </c:if>
+                        <%@ include file="layout/account-password.jspf" %>
+                        <button type="submit" class="primary">
+                            <c:choose>
+                                <c:when test="${twoFactorEnabled}"><spring:message code="ui.account.disable"/></c:when>
+                                <c:otherwise><spring:message code="ui.account.enable"/></c:otherwise>
+                            </c:choose>
+                        </button>
+                        <output role="status"></output>
+                    </form>
+                    <form id="factorCode" class="profile-form" method="post" hidden>
+                        <p class="muted"><spring:message code="ui.account.confirmFactor"/></p>
+                        <input type="hidden" name="challenge_id">
+                        <%@ include file="layout/account-code.jspf" %>
+                        <div class="security-actions">
+                            <button type="button" class="link"><spring:message code="ui.action.cancel"/></button>
+                            <button type="submit" class="primary"><spring:message code="ui.register.confirm"/></button>
+                        </div>
+                        <output role="status"></output>
+                    </form>
+                </c:when>
+                <c:otherwise><p class="muted"><spring:message code="ui.account.unavailable"/></p></c:otherwise>
+            </c:choose>
+        </section>
+        <section class="profile-card security-card">
+            <div class="security-actions">
+                <h3><spring:message code="ui.account.sessions"/></h3>
+                <button type="button" class="link" id="refreshSessions"><spring:message code="ui.account.refresh"/></button>
+            </div>
+            <ul id="sessionList"></ul>
+            <output id="sessionStatus" role="status"></output>
+        </section>
+        <section class="profile-card security-card">
+            <h3><spring:message code="ui.account.data"/></h3>
+            <details>
+                <summary><spring:message code="ui.account.export"/></summary>
+                <form id="exportForm" method="post" class="profile-form">
+                    <p class="muted"><spring:message code="ui.account.exportHint"/></p>
+                    <%@ include file="layout/account-password.jspf" %>
+                    <button class="primary" type="submit"><spring:message code="ui.account.download"/></button>
+                    <output role="status"></output>
+                </form>
+            </details>
+            <details class="erase-account">
+                <summary><spring:message code="ui.account.delete"/></summary>
+                <form id="deleteForm" method="post" class="profile-form">
+                    <p><spring:message code="ui.account.warning"/></p>
+                    <label><span><spring:message code="ui.account.typeName"/> <strong><c:out value="${currentUser.username()}"/></strong></span>
+                        <input name="confirmation" required autocomplete="off" spellcheck="false">
+                    </label>
+                    <%@ include file="layout/account-password.jspf" %>
+                    <button type="submit" class="danger"><spring:message code="ui.account.permanent"/></button>
+                    <output role="status"></output>
+                </form>
+            </details>
+        </section>
     </section>
 </main>
 <script src="/js/settings.js"></script>

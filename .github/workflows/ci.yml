@@ -108,6 +108,14 @@ jobs:
         if: ${{ !cancelled() && matrix.topology == 'scaled' && steps.chromium.outcome == 'success' }}
         shell: bash
         run: node ops/browser-social.mjs | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: Account recovery, verification, device revocation, export and deletion
+        if: ${{ !cancelled() && matrix.topology == 'scaled' && steps.chromium.outcome == 'success' }}
+        shell: bash
+        run: node ops/browser-account.mjs | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: Stories, reports and a three-person group video call
+        if: ${{ !cancelled() && matrix.topology == 'scaled' && steps.chromium.outcome == 'success' }}
+        shell: bash
+        run: node ops/browser-community.mjs | tee -a "$GITHUB_STEP_SUMMARY"
       - name: Mixed application workload through Nginx
         if: ${{ !cancelled() && matrix.topology == 'scaled' && steps.chromium.outcome == 'success' }}
         shell: bash

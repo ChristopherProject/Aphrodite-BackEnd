@@ -18,6 +18,22 @@ class RealtimeNotifierTest {
     private final RealtimeNotifier notifier = new RealtimeNotifier(hub, Optional.of(relay), Optional.empty());
 
     @Test
+    void postsUseOneRoomEventAndOnlyIncomingRequestsEnqueueWebPush() {
+        var events = mock(ApplicationEventPublisher.class);
+        notifier.setApplicationEventPublisher(events);
+        notifier.notifyRoom("g", false, null);
+        var update = new RoomFanout.Change("g", false, null);
+        verify(events).publishEvent(update);
+        verify(relay).publishRoom(update);
+        notifier.notifyRequests("alice", "bob");
+        notifier.notifyRequests("alice", null);
+        verify(hub, times(2)).pushToAll(eq("alice"), argThat(frame -> frame.size() == 1
+                && "contact-requests".equals(frame.path("type").asText())));
+        verify(events).publishEvent(new WebPushService.ContactRequest("alice", "bob"));
+        verifyNoMoreInteractions(events, hub);
+    }
+
+    @Test
     void onlyNewIncomingMessagesEnqueuePushWithoutMessageBodies() {
         var events = mock(ApplicationEventPublisher.class);
         notifier.setApplicationEventPublisher(events);

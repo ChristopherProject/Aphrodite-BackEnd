@@ -5,6 +5,7 @@ import com.mongodb.client.MongoCollection;
 import com.mongodb.client.MongoDatabase;
 import com.mongodb.client.model.Filters;
 import com.mongodb.client.model.Indexes;
+import com.mongodb.client.model.Projections;
 import com.mongodb.client.model.Updates;
 import it.adrian.code.util.IdGenerator;
 import it.adrian.code.util.TimeUtil;
@@ -89,6 +90,21 @@ public class GroupRepository {
         return out;
     }
 
+    public List<String> memberIds(String groupId) {
+        Document row = groups.find(Filters.eq("_id", groupId)).projection(Projections.include("members")).first();
+        return row == null ? List.of() : row.getList("members", String.class, List.of());
+    }
+
+    /** Compact directory for the initial page and membership reconciliation. */
+    public List<Document> directory(String viewer, boolean channel) {
+        Bson kind = channel ? Filters.eq("is_channel", true) : Filters.ne("is_channel", true);
+        Document fields = new Document("_id", 0).append("group_id", "$_id")
+                .append("name", 1).append("description", 1).append("owner_id", 1)
+                .append("member_count", new Document("$size", "$members"));
+        return groups.find(Filters.and(Filters.eq("members", viewer), kind))
+                .projection(fields).into(new ArrayList<>());
+    }
+
     public record Access(boolean canWrite, int memberCount) {}
 
     /** Do not transfer whole membership and writer arrays on every history refresh. */
@@ -126,9 +142,11 @@ public class GroupRepository {
      * @param groupId group id
      * @param userId user to remove (also dropped from writers)
      */
-    public void removeMember(String groupId, String userId) {
-        groups.updateOne(Filters.eq("_id", groupId), Updates.combine(
-                Updates.pull("members", userId), Updates.pull("writers", userId)));
+    public boolean removeMember(String groupId, String userId) {
+        Bson member = Filters.and(Filters.eq("_id", groupId), Filters.eq("members", userId),
+                Filters.ne("owner_id", userId));
+        return groups.updateOne(member, Updates.combine(
+                Updates.pull("members", userId), Updates.pull("writers", userId))).getModifiedCount() > 0;
     }
 
     /***

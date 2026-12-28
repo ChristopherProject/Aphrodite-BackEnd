@@ -22,9 +22,11 @@ import java.util.Set;
 public class UserRepository {
 
     private final MongoCollection<Document> users;
+    private final MongoCollection<Document> retiredIds;
 
     public UserRepository(MongoDatabase database) {
         this.users = database.getCollection(CollectionNames.USERS);
+        this.retiredIds = database.getCollection("account_erasure");
     }
 
     /***
@@ -119,7 +121,8 @@ public class UserRepository {
         String userId;
         do {
             userId = IdGenerator.generateRandomId();
-        } while (users.find(Filters.eq("_id", userId)).first() != null);
+        } while (users.find(Filters.eq("_id", userId)).first() != null
+                || retiredIds.find(Filters.eq("_id", userId)).first() != null);
         Document doc = new Document()
                 .append("_id", userId)
                 .append("username", username)
@@ -149,7 +152,8 @@ public class UserRepository {
      * @param hashedPassword the new SHA-256 password hash to persist
      */
     public void updatePassword(String username, String hashedPassword) {
-        users.updateOne(Filters.eq("username", username), Updates.set("hash_password", hashedPassword));
+        users.updateOne(Filters.eq("username", username), Updates.combine(Updates.set("hash_password", hashedPassword),
+                Updates.unset("otp_code"), Updates.unset("otp_expires_at")));
     }
 
     /***
@@ -280,17 +284,20 @@ public class UserRepository {
      * @param username account username (unique on database)
      * @param hashedOtp SHA-256 hash of the one-time code emailed to the user
      */
-    public void saveOtp(String username, String hashedOtp) {
-        users.updateOne(Filters.eq("username", username), Updates.set("otp_code", hashedOtp));
+    public void saveOtp(String username, String hashedOtp, java.util.Date expiry) {
+        users.updateOne(Filters.eq("username", username), Updates.combine(
+                Updates.set("otp_code", hashedOtp), Updates.set("otp_expires_at", expiry)));
     }
 
-    /***
-     *
-     * @param username account username (unique on database).
-     * Removes the OTP field after it has been consumed for a password reset.
-     */
-    public void clearOtp(String username) {
-        users.updateOne(Filters.eq("username", username), Updates.unset("otp_code"));
+    public boolean resetPassword(String id, String expectedOtp, String passwordHash) {
+        return users.updateOne(Filters.and(Filters.eq("_id", id), Filters.eq("otp_code", expectedOtp),
+                        Filters.gt("otp_expires_at", new java.util.Date()), Filters.exists("deleting", false)),
+                Updates.combine(Updates.set("hash_password", passwordHash),
+                        Updates.unset("otp_code"), Updates.unset("otp_expires_at"))).getModifiedCount() == 1;
+    }
+
+    public void verifyContact(String id, String channel) {
+        users.updateOne(Filters.eq("_id", id), Updates.set("verified_" + channel, true));
     }
 
     /***
@@ -332,14 +339,22 @@ public class UserRepository {
     }
 
     /** A request never adds a contact on behalf of its recipient. */
-    public void requestContact(String from, String to) {
-        users.updateOne(Filters.and(Filters.eq("_id", to), Filters.ne("friends", from),
+    public boolean requestContact(String from, String to) {
+        return users.updateOne(Filters.and(Filters.eq("_id", to), Filters.ne("friends", from),
                         Filters.ne("enemies", from)),
-                Updates.addToSet("contact_requests", from));
+                Updates.addToSet("contact_requests", from)).getModifiedCount() > 0;
     }
 
-    public void dismissContact(String recipient, String requester) {
-        users.updateOne(Filters.eq("_id", recipient), Updates.pull("contact_requests", requester));
+    public boolean dismissContact(String recipient, String requester) {
+        return users.updateOne(Filters.eq("_id", recipient), Updates.pull("contact_requests", requester))
+                .getModifiedCount() > 0;
+    }
+
+    public int contactRequestCount(String recipient) {
+        Document pending = new Document("$ifNull", List.of("$contact_requests", List.of()));
+        Document row = users.find(Filters.eq("_id", recipient))
+                .projection(new Document("count", new Document("$size", pending))).first();
+        return row == null ? 0 : row.getInteger("count");
     }
 
     public List<Document> contactRequests(String recipient) {
@@ -359,9 +374,9 @@ public class UserRepository {
      * @param userId the user removing a friend
      * @param friendId the user to remove from the friends list
      */
-    public void removeFriend(String userId, String friendId) {
+    public boolean removeFriend(String userId, String friendId) {
         users.updateOne(Filters.eq("_id", userId), Updates.pull("friends", friendId));
-        dismissContact(friendId, userId);
+        return dismissContact(friendId, userId);
     }
 
     /***
@@ -369,11 +384,11 @@ public class UserRepository {
      * @param userId the user blocking someone
      * @param blockedId the user to mark as enemy (also removed from friends)
      */
-    public void addBlocked(String userId, String blockedId) {
+    public boolean addBlocked(String userId, String blockedId) {
         users.updateOne(Filters.eq("_id", userId), Updates.combine(
                 Updates.addToSet("enemies", blockedId), Updates.pull("friends", blockedId),
                 Updates.pull("contact_requests", blockedId)));
-        dismissContact(blockedId, userId);
+        return dismissContact(blockedId, userId);
     }
 
     /***

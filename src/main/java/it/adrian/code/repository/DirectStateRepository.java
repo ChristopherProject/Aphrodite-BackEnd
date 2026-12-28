@@ -2,14 +2,18 @@ package it.adrian.code.repository;
 
 import com.mongodb.client.MongoCollection;
 import com.mongodb.client.MongoDatabase;
+import com.mongodb.MongoException;
 import com.mongodb.client.model.BulkWriteOptions;
 import com.mongodb.client.model.Filters;
 import com.mongodb.client.model.Projections;
+import com.mongodb.client.model.Sorts;
 import com.mongodb.client.model.UpdateOneModel;
 import com.mongodb.client.model.UpdateOptions;
 import com.mongodb.client.model.Updates;
 import com.mongodb.client.model.WriteModel;
 import it.adrian.code.service.MessageCryptoService;
+import it.adrian.code.web.exception.ApiException;
+import org.springframework.http.HttpStatus;
 import org.bson.Document;
 import org.bson.conversions.Bson;
 import org.springframework.stereotype.Repository;
@@ -37,6 +41,7 @@ public class DirectStateRepository {
     private final MongoCollection<Document> messages;
     private final MongoCollection<Document> users;
     private final MongoCollection<Document> groups;
+    private final MongoCollection<Document> folders;
     private final MessageCryptoService crypto;
 
     public DirectStateRepository(MongoDatabase db, MessageCryptoService crypto) {
@@ -44,6 +49,7 @@ public class DirectStateRepository {
         this.messages = db.getCollection(CollectionNames.MESSAGES);
         this.users = db.getCollection(CollectionNames.USERS);
         this.groups = db.getCollection(CollectionNames.GROUPS);
+        this.folders = db.getCollection("direct_folders");
         this.crypto = crypto;
     }
 
@@ -74,6 +80,93 @@ public class DirectStateRepository {
                 .projection(Projections.include("_id")).first() != null;
     }
 
+    /** One bounded message window over visible contacts and current group/channel memberships. */
+    public List<Document> globalWindow(String user, String before, String beforeId, int limit) {
+        Map<String, Document> peers = new LinkedHashMap<>();
+        Map<String, Document> rooms = new LinkedHashMap<>();
+        users.find(visible(user, contacts(user, null))).projection(Projections.include("username"))
+                .forEach(row -> peers.put(row.getString("_id"), row));
+        groups.find(eq("members", user)).projection(Projections.include("name", "is_channel"))
+                .forEach(row -> rooms.put(row.getString("_id"), row));
+        if (peers.isEmpty() && rooms.isEmpty()) return List.of();
+
+        Set<String> endpoints = new HashSet<>(peers.keySet());
+        endpoints.add(user);
+        var ambiguous = groups.find(Filters.in("_id", endpoints)).projection(Projections.include("_id"))
+                .map(row -> row.getString("_id")).into(new ArrayList<>());
+        Set<String> legacyRooms = new HashSet<>(rooms.keySet());
+        users.find(Filters.in("_id", rooms.keySet())).projection(Projections.include("_id"))
+                .forEach(row -> legacyRooms.remove(row.getString("_id")));
+        Bson direct = Filters.and(eq("group_id", null),
+                Filters.or(Filters.exists("group_id"), Filters.nin("to", ambiguous)),
+                Filters.or(Filters.and(eq("from", user), Filters.in("to", peers.keySet())),
+                        Filters.and(eq("to", user), Filters.in("from", peers.keySet()))));
+        Bson eligible = Filters.or(direct, Filters.in("group_id", rooms.keySet()),
+                Filters.and(Filters.exists("group_id", false), Filters.in("to", legacyRooms)));
+        Bson query = Filters.and(eligible, MessageRepository.live());
+        if (before != null) {
+            query = Filters.and(query, Filters.or(Filters.lt("timestamp", before),
+                    Filters.and(eq("timestamp", before), Filters.lt("_id", beforeId))));
+        }
+        List<Document> rows = new ArrayList<>();
+        for (Document row : messages.find(query).sort(Sorts.descending("timestamp", "_id"))
+                .projection(Projections.include("from", "to", "group_id", "timestamp", "message", "expires_at"))
+                .limit(limit)) {
+            String to = row.getString("to");
+            String room = row.containsKey("group_id") ? row.getString("group_id") : legacyRooms.contains(to) ? to : null;
+            String peer = user.equals(to) ? row.getString("from") : to;
+            if (room != null) {
+                row.put("group_id", room);
+                row.put("title", rooms.get(room).getString("name"));
+                row.put("channel", rooms.get(room).getBoolean("is_channel", false));
+            } else {
+                row.put("peerId", peer);
+                row.put("title", peers.get(peer).getString("username"));
+            }
+            row.put("message", crypto.decrypt(row.getString("message")));
+            rows.add(row);
+        }
+        return rows;
+    }
+
+    public record Folder(String id, String name, List<String> peers) {}
+    public record FolderList(long revision, List<Folder> folders) {}
+
+    public FolderList folders(String owner) {
+        Document row = folders.find(eq("_id", owner)).first();
+        if (row == null) return new FolderList(0, List.of());
+        return new FolderList(row.getLong("revision"), row.getList("folders", Document.class).stream()
+                .map(d -> new Folder(d.getString("id"), d.getString("name"), d.getList("peers", String.class))).toList());
+    }
+
+    /** A stale tab cannot overwrite a newer set of folder assignments. */
+    public FolderList saveFolders(String owner, FolderList list) {
+        if (list == null || list.folders() == null || list.folders().size() > 20 || list.revision() < 0) {
+            throw ApiException.badRequest("invalid folders");
+        }
+        Set<String> ids = new HashSet<>();
+        Set<String> friends = contacts(owner, null);
+        List<Document> rows = new ArrayList<>();
+        for (Folder item : list.folders()) {
+            if (item == null || item.id() == null || !item.id().matches("[A-Za-z0-9_-]{1,64}") || !ids.add(item.id())
+                    || item.name() == null || item.name().isBlank() || item.name().length() > 40
+                    || item.peers() == null || item.peers().size() > 1000) {
+                throw ApiException.badRequest("invalid folder");
+            }
+            rows.add(new Document("id", item.id()).append("name", item.name().strip())
+                    .append("peers", item.peers().stream().filter(p -> p != null && friends.contains(p)).distinct().toList()));
+        }
+        try {
+            var result = folders.updateOne(Filters.and(eq("_id", owner), eq("revision", list.revision())),
+                    Updates.combine(Updates.set("folders", rows), Updates.inc("revision", 1L)),
+                    new UpdateOptions().upsert(list.revision() == 0));
+            if (result.getMatchedCount() == 1 || result.getUpsertedId() != null) return folders(owner);
+        } catch (MongoException conflict) {
+            if (conflict.getCode() != 11000) throw conflict;
+        }
+        throw new ApiException(HttpStatus.CONFLICT, "folders changed on another device");
+    }
+
     public boolean preferences(String user, String peer, Boolean pinned, Boolean archived, Boolean muted) {
         var peers = contacts(user, Set.of(peer));
         if (peers.isEmpty() || users.find(visible(user, peers)).projection(Projections.include("_id")).first() == null) {
@@ -100,7 +193,7 @@ public class DirectStateRepository {
                 .map(row -> row.getString("_id")).into(new HashSet<>());
         if (allowed.isEmpty()) return Set.of();
         Bson query = Filters.and(Filters.in("_id", batch.values()), Filters.in("from", allowed),
-                eq("to", user), eq("group_id", null));
+                eq("to", user), eq("group_id", null), MessageRepository.live());
         if (groups.find(eq("_id", user)).projection(Projections.include("_id")).first() != null) {
             query = Filters.and(query, Filters.exists("group_id"));
         }
@@ -172,6 +265,9 @@ public class DirectStateRepository {
         List<Document> conditions = new ArrayList<>();
         conditions.add(new Document("$eq", List.of(incoming ? "$from" : "$to", "$$peer")));
         Document filter = new Document(incoming ? "to" : "from", user).append("group_id", null);
+        conditions.add(new Document("$or", List.of(
+                new Document("$eq", List.of(new Document("$type", "$expires_at"), "missing")),
+                new Document("$gt", List.of("$expires_at", "$$NOW")))));
         if (!ambiguous.isEmpty()) {
             filter.append("$or", List.of(new Document("group_id", new Document("$exists", true)),
                     new Document("to", new Document("$nin", ambiguous))));
@@ -189,7 +285,7 @@ public class DirectStateRepository {
             pipeline.add(new Document("$sort", new Document("timestamp", -1).append("_id", -1)));
             pipeline.add(new Document("$limit", 1));
             pipeline.add(new Document("$project", new Document("_id", 1).append("from", 1)
-                    .append("to", 1).append("message", 1).append("timestamp", 1)));
+                    .append("to", 1).append("message", 1).append("timestamp", 1).append("expires_at", 1)));
         }
         String field = count ? "unread" : incoming ? "received" : "sent";
         return new Document("$lookup", new Document("from", CollectionNames.MESSAGES)

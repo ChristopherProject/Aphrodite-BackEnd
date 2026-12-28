@@ -57,6 +57,12 @@ public class GroupController {
         return ResponseEntity.ok(groups.myGroups(caller.userId()));
     }
 
+    @DeleteMapping("/{groupId}/membership")
+    public ResponseEntity<Map<String, Object>> leave(@AuthUser AuthenticatedUser caller, @PathVariable String groupId) {
+        groups.leave(caller.userId(), groupId);
+        return ResponseEntity.ok(Map.of("success", "membership ended"));
+    }
+
     /***
      *
      * @param caller authenticated user

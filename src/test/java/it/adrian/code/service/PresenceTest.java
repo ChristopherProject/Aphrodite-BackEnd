@@ -26,7 +26,7 @@ class PresenceTest {
         Map<String, Object> status = Map.of("is_online", false, "last_seen", "private");
         when(users.getStatus("peer", "me")).thenReturn(Optional.of(status));
         assertEquals(status, new WebPresenceController(users).status(caller, "peer"));
-        assertEquals(status, new UserController(users).getStatus(caller, "peer").getBody());
+        assertEquals(status, new UserController(users, null).getStatus(caller, "peer").getBody());
         verify(users, times(2)).getStatus("peer", "me");
     }
 

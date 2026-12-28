@@ -1,0 +1,4 @@
+<label><spring:message code="ui.account.code"/>
+    <input type="text" name="otp_code" autocomplete="one-time-code" inputmode="numeric"
+           maxlength="7" pattern="[0-9]{7}" required>
+</label>

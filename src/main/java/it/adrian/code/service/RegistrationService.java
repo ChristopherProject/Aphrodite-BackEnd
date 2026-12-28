@@ -59,7 +59,7 @@ public class RegistrationService {
         String otp = IdGenerator.generateOtpCode();
         String challengeId = pending.create(
                 username, passwords.hash(password), fullPhone,
-                email == null ? "" : email, passwords.hash(otp), props.getRegistration().getOtpTtlSeconds());
+                channel == OtpChannel.EMAIL ? email.strip() : "", passwords.hash(otp), props.getRegistration().getOtpTtlSeconds());
         try {
             if (channel == OtpChannel.SMS) {
                 sms.send(fullPhone, "Aphrodite registration code: " + otp);
@@ -109,6 +109,7 @@ public class RegistrationService {
         if (email != null && !email.isBlank()) {
             users.setRecoveryEmail(userId, email);
         }
+        users.verifyContact(userId, email == null || email.isBlank() ? "sms" : "email");
         pending.consume(challengeId);
         return refreshTokens.issueNew(username, userId, doc.getString("hash_password"), "user");
     }

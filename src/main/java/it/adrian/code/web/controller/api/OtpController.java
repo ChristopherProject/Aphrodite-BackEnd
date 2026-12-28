@@ -37,7 +37,7 @@ public class OtpController {
         OtpChannel channel = OtpChannel.from(body.channel());
         otp.requestOtp(body.username(), body.email(), channel);
         Map<String, Object> response = new LinkedHashMap<>();
-        response.put("success", "OTP code sent via " + channel.name().toLowerCase());
+        response.put("success", "A code will be sent if the account matches");
         response.put("channel", channel.name().toLowerCase());
         return ResponseEntity.ok(response);
     }

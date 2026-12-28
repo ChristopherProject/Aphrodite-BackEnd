@@ -19,6 +19,7 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentMap;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.LongAdder;
+import java.util.function.BooleanSupplier;
 
 /** Live SSE connections on this node, newest first for single-device signaling. */
 @Slf4j
@@ -27,6 +28,7 @@ public class SseSignalingHub implements MeterBinder {
 
     // Membership changes publish immutable snapshots. No registry lock is held during I/O.
     private final ConcurrentMap<String, List<SseEmitter>> emitters = new ConcurrentHashMap<>();
+    private final ConcurrentMap<SseEmitter, BooleanSupplier> guards = new ConcurrentHashMap<>();
     private boolean closed;
     private final ObjectMapper mapper;
     private final long timeoutMs;
@@ -59,6 +61,7 @@ public class SseSignalingHub implements MeterBinder {
     }
 
     private synchronized void detach(String userId, SseEmitter emitter) {
+        guards.remove(emitter);
         List<SseEmitter> current = emitters.get(userId);
         if (current == null || !current.contains(emitter)) return;
         active.decrementAndGet();
@@ -77,6 +80,7 @@ public class SseSignalingHub implements MeterBinder {
             closed = true;
             pending = List.copyOf(emitters.values());
             emitters.clear();
+            guards.clear();
             active.set(0);
         }
         pending.forEach(streams -> streams.forEach(SseSignalingHub::complete));
@@ -100,12 +104,18 @@ public class SseSignalingHub implements MeterBinder {
     }
 
     public SseEmitter connect(String userId, boolean callsOnly) {
+        return connect(userId, callsOnly, () -> true);
+    }
+
+    public SseEmitter connect(String userId, boolean callsOnly, BooleanSupplier authorized) {
         SseEmitter emitter = callsOnly ? new CallStream(timeoutMs) : new SseEmitter(timeoutMs);
+        guards.put(emitter, authorized);
         Runnable detach = () -> detach(userId, emitter);
         emitter.onCompletion(detach);
         emitter.onTimeout(detach);
         emitter.onError(e -> detach.run());
         if (!register(userId, emitter)) {
+            guards.remove(emitter);
             complete(emitter);
             return emitter;
         }
@@ -127,22 +137,34 @@ public class SseSignalingHub implements MeterBinder {
         return false;
     }
 
-    /** Deliver normal chat updates to every open tab and report any successful write. */
+    /** Non-chat views receive room/contact invalidations but never direct conversation bodies. */
     public boolean pushToAll(String userId, ObjectNode event) {
         boolean delivered = false;
         for (SseEmitter emitter : emitters.getOrDefault(userId, List.of())) {
-            if (emitter instanceof CallStream) continue;
+            if (emitter instanceof CallStream && !isSharedUpdate(event)) continue;
             if (push(userId, emitter, event)) delivered = true;
         }
         return delivered;
     }
 
+    private boolean isSharedUpdate(ObjectNode event) {
+        String type = event.path("type").asText();
+        return "room-changed".equals(type) || "contact-requests".equals(type);
+    }
+
     private boolean push(String userId, SseEmitter emitter, ObjectNode event) {
         try {
+            // The request may outlive a session revoked on a different node.
+            BooleanSupplier guard = guards.get(emitter);
+            if (guard == null || !guard.getAsBoolean()) {
+                detach(userId, emitter);
+                complete(emitter);
+                return false;
+            }
             sendRaw(emitter, event);
             delivered.increment();
             return true;
-        } catch (IOException | IllegalStateException e) {
+        } catch (IOException | RuntimeException e) {
             failed.increment();
             log.debug("signaling SSE push failed for {}", userId, e);
             detach(userId, emitter);

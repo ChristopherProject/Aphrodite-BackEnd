@@ -162,7 +162,7 @@ public class MediaService {
         }
     }
 
-    private void guardMessageGate(String fromId, String toId) {
+    void guardMessageGate(String fromId, String toId) {
         restrictions.assertAllowed(fromId, RestrictionService.RESTRICT_MEDIA);
         restrictions.assertAllowed(fromId, RestrictionService.RESTRICT_MESSAGE);
         // Attachments, like forwarded messages, require a mutual relationship and message permission.

@@ -65,14 +65,23 @@ public class ChatService {
         String content = enforceLimit(body, "message");
         String messageId;
         if (replyTo != null && !replyTo.isBlank()) {
-            Document parent = messages.findDirectMessage(fromId, toId, replyTo)
-                    .orElseThrow(() -> ApiException.notFound("quoted message not found"));
+            Document parent = parent(fromId, toId, replyTo);
             messageId = messages.insertQuoted(fromId, toId, content, TimeUtil.nowFormatted(), parent);
         } else {
             messageId = messages.insertMessage(fromId, toId, content, TimeUtil.nowFormatted());
         }
         notifier.notifyNewMessage(toId, fromId, messageId, content);
         return Optional.of(messageId);
+    }
+
+    Document parent(String from, String peer, String id) {
+        return messages.findDirectMessage(from, peer, id)
+                .filter(row -> !row.containsKey("expires_at"))
+                .orElseThrow(() -> ApiException.notFound("quoted message unavailable"));
+    }
+
+    void requireDelivery(String from, String peer) {
+        if (!canSend(from, peer, false)) throw ApiException.forbidden("cannot send message");
     }
 
     public void react(String actor, String peer, String messageId, String emoji) {
@@ -183,7 +192,9 @@ public class ChatService {
      */
     public Optional<String> forward(String messageId, String callerUserId, String targetUserId) {
         Optional<Document> orig = messages.findDirectForParticipant(messageId, callerUserId);
-        if (orig.isEmpty()) return Optional.empty();
+        if (orig.isEmpty() || orig.get().containsKey("expires_at") || orig.get().containsKey("document_size")) {
+            return Optional.empty();
+        }
         Document doc = orig.get();
         String origFrom = doc.getString("from");
         if (!canSend(callerUserId, targetUserId, true)) {

@@ -15,6 +15,9 @@
                 <button class="danger" data-action="add-enemy" data-user-id="${user.user_id}">
                     <spring:message code="ui.action.block"/>
                 </button>
+                <button type="button" class="link" data-report-kind="user" data-report-id="<c:out value='${user.user_id}'/>">
+                    <spring:message code="ui.action.report"/>
+                </button>
             </div>
         </div>
     </section>

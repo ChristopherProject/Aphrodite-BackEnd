@@ -23,5 +23,8 @@
     if (window.AphroditeRequestAuth && !AphroditeRequestAuth.hasChain()) {
         AphroditeRequestAuth.ensureChain().catch(() => {});
     }
-    setInterval(rotate, REFRESH_INTERVAL_MS);
+    setInterval(() => {
+        if (navigator.locks) navigator.locks.request("aphrodite-refresh", rotate);
+        else rotate();
+    }, REFRESH_INTERVAL_MS);
 })();

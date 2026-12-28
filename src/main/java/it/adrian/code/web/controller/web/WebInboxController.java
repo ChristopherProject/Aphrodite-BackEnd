@@ -13,6 +13,8 @@ import org.bson.Document;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.PutMapping;
+import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
@@ -30,6 +32,19 @@ public class WebInboxController {
     private final DirectStateRepository states;
     private final RealtimeNotifier notifier;
     private final ObjectMapper mapper;
+
+    @GetMapping("/folders")
+    public DirectStateRepository.FolderList folders(@AuthUser AuthenticatedUser caller) {
+        return states.folders(caller.userId());
+    }
+
+    @PutMapping("/folders")
+    public DirectStateRepository.FolderList folders(@AuthUser AuthenticatedUser caller,
+                                                    @RequestBody DirectStateRepository.FolderList list) {
+        var saved = states.saveFolders(caller.userId(), list);
+        notifier.notifyChatState(caller.userId(), caller.userId(), false);
+        return saved;
+    }
 
     @GetMapping("/inbox")
     public Map<String, Document> inbox(@AuthUser AuthenticatedUser caller,

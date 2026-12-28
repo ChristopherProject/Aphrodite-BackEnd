@@ -1,0 +1,16 @@
+<li>
+    <button class="room-open" type="button" aria-pressed="false"
+            data-group-id="<c:out value='${g.group_id}'/>"
+            data-room-owner="<c:out value='${g.owner_id}'/>"
+            data-description="<c:out value='${g.description}'/>">
+        <span class="avatar placeholder tone-${kind}">
+            <svg class="icon" aria-hidden="true"><use href="#i-${kind}s"/></svg>
+        </span>
+        <span class="contact-meta">
+            <span class="contact-name"><c:out value="${g.name}"/></span>
+            <span class="muted contact-sub"><span class="room-count">${g.member_count}</span>
+                <spring:message code="${channel ? 'ui.label.subscribers' : 'ui.label.members'}"/></span>
+        </span>
+        <span class="room-dot" role="img" aria-label="<spring:message code='ui.rooms.newPost'/>" hidden></span>
+    </button>
+</li>

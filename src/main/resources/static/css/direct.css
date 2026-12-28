@@ -93,3 +93,59 @@
     #messageSearch { max-height: 35%; }
     .chat-pane:has(#messageSearch:not([hidden])) .composer { display: none; }
 }
+
+.inbox-title h1 { margin-right: auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.inbox-title .icon-btn { width: 38px; height: 38px; }
+#folderTabs { margin-top: 6px; flex-wrap: nowrap; overflow-x: auto; scrollbar-width: thin; }
+#folderTabs button { flex: none; max-width: 90%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.contact.has-queue .contact-name::after {
+    content: '…'; margin-left: 6px; padding: 0 5px 3px; border-radius: 12px;
+    background: var(--surface-2); color: var(--accent);
+}
+.chat-dialog {
+    width: min(440px, 92vw); min-width: 0; border-radius: 22px; background: var(--surface);
+    color: var(--text); border: 1px solid var(--border); padding: 22px;
+    max-height: 90dvh; overflow-y: auto; box-shadow: 0 14px 80px #18173832;
+}
+.chat-dialog::backdrop { background: #19163570; backdrop-filter: blur(4px); }
+.chat-dialog h2 { font-size: 20px; letter-spacing: -.025em; margin: 0 0 10px; }
+.chat-dialog label { display: grid; gap: 7px; color: var(--text); font-weight: 550; font-size: 14px; }
+.chat-dialog :is(input:not([type=checkbox]), select) {
+    background: var(--surface-2); width: 100%; color: var(--text);
+    min-width: 0; border: 1px solid var(--border); border-radius: 12px; font-size: 16px; padding: 10px;
+}
+.chat-dialog small { color: var(--text-secondary); font-size: 13px; }
+.chat-dialog .dialog-actions { margin-top: 5px; gap: 14px; flex-wrap: wrap; }
+#deleteFolder { color: var(--danger); margin-right: auto; }
+#folderMembers, #globalMatches { max-height: 40dvh; overflow-y: auto; }
+#folderMembers label, #globalMatches button {
+    display: flex; padding: 10px; align-items: center; cursor: pointer; border-radius: 12px;
+}
+#folderMembers label:hover, #globalMatches button:hover { background: var(--surface-2); }
+#folderMembers input { width: 17px; height: 17px; accent-color: var(--accent); }
+#globalMatches:not(:empty) { margin-top: 10px; color: var(--text-secondary); font-size: 14px; }
+#globalMatches button { flex-direction: column; align-items: start; width: 100%; gap: 3px; text-align: left; }
+#globalMatches :is(span,strong) { max-width: 100%; white-space: nowrap; text-overflow: ellipsis; overflow: hidden; }
+#globalMatches span { color: var(--text); }
+#globalMore:not([hidden]) { display: block; margin: 12px auto 0; }
+#pendingTexts, #sendPlan {
+    margin: 0 var(--gutter) 7px; padding: 6px 12px; color: var(--text);
+    border-radius: 14px; font-size: 13px; background: var(--surface); box-shadow: 0 3px 10px #35366914;
+}
+#pendingTexts { max-height: 19dvh; overflow-y: auto; }
+#pendingTexts > div { display: flex; align-items: center; gap: 10px; padding: 4px; }
+#pendingTexts span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: 1; }
+#pendingTexts .delivery-error span { color: var(--danger); }
+#pendingTexts button { font-size: 13px; }
+#sendPlan { align-self: flex-end; color: var(--accent); }
+#planBtn[aria-pressed=true] { color: var(--accent); background: var(--surface-2); }
+.bubble .chat-document, .bubble .chat-expiry {
+    display: flex; align-items: center; gap: 6px; color: inherit; margin: 3px 0;
+}
+.chat-document { text-decoration: underline; font-weight: 600; }
+.chat-expiry { opacity: .8; font-size: 12px; }
+.chat-expiry .icon { width: 15px; height: 15px; }
+@media (max-width: 420px) {
+    .composer .icon-btn:not(#sendBtn) { width: 32px; }
+    .chat-dialog { padding: 16px; }
+}

@@ -1,6 +1,7 @@
 package it.adrian.code.service;
 
 import it.adrian.code.repository.UserRepository;
+import it.adrian.code.signaling.RealtimeNotifier;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 
@@ -18,6 +19,7 @@ public class SocialService {
 
     private final UserRepository users;
     private final UserService userService;
+    private final RealtimeNotifier notifier;
 
     /***
      *
@@ -29,11 +31,16 @@ public class SocialService {
         if (userId.equals(friendId) || users.messageRelationship(userId, friendId)
                 .filter(pair -> !pair.blocked()).isEmpty()) return false;
         if (!users.addFriend(userId, friendId)) return false;
-        users.requestContact(userId, friendId);
+        if (users.requestContact(userId, friendId)) notifier.notifyRequests(friendId, userId);
+        else notifier.notifyRequests(userId, null);
         return true;
     }
 
     public record ContactRequest(String user_id, String username, String profile_pic) {}
+
+    public int contactRequestCount(String recipient) {
+        return users.contactRequestCount(recipient);
+    }
 
     public List<ContactRequest> contactRequests(String recipient) {
         return users.contactRequests(recipient).stream().map(user -> new ContactRequest(
@@ -41,7 +48,7 @@ public class SocialService {
     }
 
     public void dismissContact(String recipient, String requester) {
-        users.dismissContact(recipient, requester);
+        if (users.dismissContact(recipient, requester)) notifier.notifyRequests(recipient, null);
     }
 
     /***
@@ -51,7 +58,7 @@ public class SocialService {
      * @return always true (idempotent removal).
      */
     public boolean removeFriend(String userId, String friendId) {
-        users.removeFriend(userId, friendId);
+        if (users.removeFriend(userId, friendId)) notifier.notifyRequests(friendId, null);
         return true;
     }
 
@@ -63,7 +70,8 @@ public class SocialService {
      */
     public boolean block(String userId, String blockedId) {
         if (users.findById(userId).isEmpty()) return false;
-        users.addBlocked(userId, blockedId);
+        if (users.addBlocked(userId, blockedId)) notifier.notifyRequests(blockedId, null);
+        notifier.notifyRequests(userId, null);
         return true;
     }
 

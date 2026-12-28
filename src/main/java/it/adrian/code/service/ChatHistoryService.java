@@ -10,6 +10,7 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
 import java.util.Locale;
+import java.util.function.IntFunction;
 
 /** Bounded history and individual updates for the browser's active direct chat. */
 @Service
@@ -30,12 +31,16 @@ public class ChatHistoryService {
      * The cursor advances even when this particular window contains zero matches.
      */
     public SearchPage search(String userId, String peerId, String query, String before, String beforeId) {
+        return search(query, before, beforeId, limit -> messages.searchWindow(userId, peerId, before, beforeId, limit));
+    }
+
+    public SearchPage search(String query, String before, String beforeId, IntFunction<List<Document>> window) {
         validateCursor(before, beforeId);
         if (query == null || query.isBlank() || query.length() > 200) {
             throw ApiException.badRequest("expected 1–200 characters");
         }
         String needle = query.strip().toLowerCase(Locale.ROOT);
-        var rows = messages.searchWindow(userId, peerId, before, beforeId, SEARCH_SCAN + 1);
+        var rows = window.apply(SEARCH_SCAN + 1);
         var hits = new ArrayList<Document>();
         int scanned = 0;
         while (scanned < Math.min(rows.size(), SEARCH_SCAN) && hits.size() < SEARCH_HITS) {
