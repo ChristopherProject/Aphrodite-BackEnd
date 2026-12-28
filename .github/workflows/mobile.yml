@@ -43,7 +43,8 @@ jobs:
           unzip -p app/build/outputs/apk/debug/app-debug.apk assets/garden.js | cmp - ../shared/garden.js
 
   ios:
-    runs-on: macos-15
+    # Keep simulator builds available when the hosted ARM pool cannot schedule jobs.
+    runs-on: macos-15-intel
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
