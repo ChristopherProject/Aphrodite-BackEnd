@@ -9,4 +9,10 @@
     <meta name="theme-color" content="#ffffff">
     <title><spring:message code="ui.title.app"/></title>
     <link rel="stylesheet" href="/css/telegram.css">
+    <link rel="stylesheet" href="/css/shell.css">
+    <link rel="stylesheet" href="/css/pages.css">
+    <c:if test="${chatPage}">
+        <link rel="stylesheet" href="/css/chat.css">
+        <link rel="stylesheet" href="/css/calls.css">
+    </c:if>
 </head>

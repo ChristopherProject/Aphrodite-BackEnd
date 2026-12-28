@@ -1,0 +1,209 @@
+/* Native modal handles focus, inert background and Escape. */
+dialog.call-overlay {
+    width: min(25rem, 94vw);
+    max-width: none;
+    max-height: 94dvh;
+    padding: 0;
+    border: 0;
+    border-radius: 30px;
+    background: #232047;
+    color: #fff;
+    box-shadow: 0 32px 88px #100f344f, 0 8px 26px #100f341a;
+    overscroll-behavior: contain;
+}
+.call-overlay::backdrop {
+    background: rgb(18 17 42 / 55%);
+    backdrop-filter: blur(10px);
+}
+.call-overlay [hidden], .call-overlay:not([open]) { display: none; }
+.call-card {
+    padding: clamp(24px, 5dvh, 38px) clamp(12px, 4vw, 28px) 28px;
+    border-radius: inherit;
+    background:
+        linear-gradient(180deg, #211e50f5, #433780ad 42%, #241d50cf 68%, #15132cf5),
+        url('../images/aegean.svg') 85% bottom / cover no-repeat;
+    box-shadow: inset 0 0 0 1px #ffffff20;
+    text-align: center;
+    overflow-wrap: anywhere;
+}
+.call-card:focus { outline: none; }
+.call-kind {
+    color: #ded8ff;
+    font-size: .875rem;
+    font-weight: 600;
+    letter-spacing: .02em;
+}
+.call-portrait {
+    position: relative;
+    display: grid;
+    place-items: center;
+    width: clamp(82px, 15dvh, 112px);
+    aspect-ratio: 1;
+    margin: clamp(36px, 7dvh, 58px) auto 38px;
+    border-radius: 50%;
+    background: linear-gradient(145deg, #a397ff, #6959e9);
+    box-shadow: 0 0 0 2px #ffffffbf, 0 0 0 12px #ffffff19, 0 0 0 24px #ffffff0d;
+    font-size: 2.5rem;
+    font-weight: 600;
+}
+.call-portrait img {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+    border-radius: inherit;
+}
+@media (prefers-reduced-motion: no-preference) {
+    .call-overlay:is([data-state="incoming"], [data-state="outgoing"]) .call-portrait::after {
+        content: "";
+        position: absolute;
+        inset: -10px;
+        border: 1px solid #ffffff94;
+        border-radius: inherit;
+        animation: call-ring 2.4s ease-out infinite;
+    }
+    @keyframes call-ring {
+        to { transform: scale(1.38); opacity: 0; }
+    }
+}
+.call-title { font-size: 1.625rem; line-height: 1.2; font-weight: 650; letter-spacing: -.025em; }
+.call-info {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: center;
+    align-items: center;
+    gap: 6px 12px;
+    margin-top: 10px;
+    font-size: .9375rem;
+    color: #ebe8ff;
+}
+.call-overlay[data-state="in-call"] .call-state::before {
+    content: "";
+    display: inline-block;
+    width: 7px;
+    height: 7px;
+    margin-right: 7px;
+    border-radius: 50%;
+    vertical-align: .1em;
+    background: #6cf2c3;
+    box-shadow: 0 0 0 4px #6cf2c316;
+}
+.call-duration:empty { display: none; }
+.call-duration {
+    color: #fff;
+    font-variant-numeric: tabular-nums;
+    font-weight: 600;
+    border-left: 1px solid #ffffff48;
+    padding-left: 12px;
+}
+
+.call-actions {
+    display: flex;
+    justify-content: center;
+    align-items: flex-start;
+    gap: 8px;
+    margin-top: clamp(28px, 6dvh, 52px);
+}
+.call-actions button {
+    display: flex;
+    flex: 0 1 9rem;
+    flex-direction: column;
+    align-items: center;
+    gap: 10px;
+    min-width: 0;
+    border: none;
+    border-radius: 16px;
+    padding: 4px 0;
+    background: none;
+    color: white;
+    cursor: pointer;
+    font: inherit;
+    font-size: .8125rem;
+    font-weight: 500;
+    line-height: 1.25;
+}
+.call-actions button:focus-visible { outline: 2px solid white; outline-offset: 3px; }
+.call-icon {
+    display: grid;
+    place-items: center;
+    width: 56px;
+    height: 56px;
+    border-radius: 50%;
+    background: #ffffff24;
+    box-shadow: inset 0 0 0 1px #ffffff25, 0 4px 12px #1411301f;
+}
+.call-icon svg {
+    width: 24px;
+    height: 24px;
+    fill: none;
+    stroke: currentColor;
+    stroke-width: 1.9;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+}
+#acceptBtn .call-icon { background: #088860; }
+:is(#rejectBtn, #hangupBtn) .call-icon { background: #ec3f58; }
+:is(#rejectBtn, #hangupBtn) svg { transform: rotate(135deg); }
+#muteBtn[aria-pressed="true"] .call-icon { color: #20223b; background: white; }
+#muteBtn[aria-pressed="true"] .mic-on,
+#muteBtn[aria-pressed="false"] .mic-off { display: none; }
+.call-actions button:hover .call-icon { filter: brightness(1.14); }
+.call-actions button:active .call-icon { transform: scale(.95); }
+
+/* Show the caller's portrait until the video request has been accepted. */
+.call-overlay:is([data-mode="audio"], [data-state="incoming"], [data-state="preparing"]) .video-grid,
+.call-overlay[data-mode="video"]:not([data-state="incoming"], [data-state="preparing"]) .call-portrait {
+    display: none;
+}
+dialog.call-overlay[data-mode="video"]:not([data-state="incoming"], [data-state="preparing"]) {
+    width: min(48rem, 94vw);
+}
+.call-overlay[data-mode="video"] .call-kind { margin-bottom: 8px; }
+.video-grid {
+    position: relative;
+    background: #100e20;
+    margin: 20px auto 0;
+    border-radius: 18px;
+    overflow: hidden;
+    aspect-ratio: 16 / 9;
+    max-height: 50dvh;
+}
+.video-grid video { display: block; width: 100%; height: 100%; object-fit: contain; }
+.video-grid #localVideo {
+    position: absolute;
+    bottom: 12px;
+    right: 12px;
+    width: 26%;
+    height: auto;
+    max-height: 45%;
+    object-fit: cover;
+    border: 1px solid #ffffffa6;
+    border-radius: 12px;
+}
+.call-overlay[data-mode="video"] .call-actions { margin-top: 22px; }
+.call-notice {
+    position: fixed;
+    bottom: max(24px, env(safe-area-inset-bottom));
+    left: 50%;
+    transform: translateX(-50%);
+    width: max-content;
+    max-width: 90vw;
+    padding: 14px 18px;
+    border-radius: 16px;
+    background: #20223b;
+    box-shadow: 0 8px 28px #20223b24;
+    color: #fff;
+    z-index: 10000;
+}
+@media (max-width: 560px) and (orientation: portrait) {
+    .video-grid { aspect-ratio: 3 / 4; }
+}
+@media (max-height: 520px) {
+    .call-card { padding-block: 16px; }
+    .call-portrait { width: 64px; margin-block: 28px; font-size: 1.75rem; }
+    .call-title { font-size: 1.25rem; }
+    .call-overlay .call-actions { margin-top: 12px; }
+    .call-icon { width: 44px; height: 44px; }
+    .video-grid { max-height: 40dvh; margin-top: 8px; }
+}

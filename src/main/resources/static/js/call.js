@@ -41,6 +41,8 @@
 
     const overlay = buildOverlay();
     document.body.appendChild(overlay);
+    const portrait = overlay.querySelector('.call-portrait img');
+    portrait.addEventListener('error', () => { portrait.hidden = true; });
     const localVideo = overlay.querySelector('#localVideo');
     const remoteVideo = overlay.querySelector('#remoteVideo');
     const remoteAudio = overlay.querySelector('#remoteAudio');
@@ -490,17 +492,17 @@
         if (active !== call) return;
         const seconds = Math.max(0, Math.floor((Date.now() - call.started) / 1000));
         overlay.querySelector('.call-duration').textContent =
-            Math.floor(seconds / 60) + ':' + String(seconds % 60).padStart(2, '0');
+            String(Math.floor(seconds / 60)).padStart(2, '0') + ':' + String(seconds % 60).padStart(2, '0');
     }
 
     function renderLabels(call) {
         overlay.querySelector('.call-kind').textContent = label(call.mode);
         overlay.querySelector('.call-state').textContent = label(call.state);
-        acceptBtn.textContent = label('accept');
-        rejectBtn.textContent = label('reject');
-        hangupBtn.textContent = label('end');
-        resumeBtn.textContent = label('play');
-        muteBtn.textContent = label(call.muted ? 'unmute' : 'mute');
+        acceptBtn.querySelector('.call-caption').textContent = label('accept');
+        rejectBtn.querySelector('.call-caption').textContent = label('reject');
+        hangupBtn.querySelector('.call-caption').textContent = label('end');
+        resumeBtn.querySelector('.call-caption').textContent = label('play');
+        muteBtn.querySelector('.call-caption').textContent = label(call.muted ? 'unmute' : 'mute');
         muteBtn.setAttribute('aria-pressed', String(call.muted));
     }
 
@@ -512,11 +514,17 @@
         overlay.dataset.mode = call.mode;
         overlay.dataset.state = state;
         overlay.classList.add('open');
-        const contact = [...document.querySelectorAll('#chatList .contact')]
-            .find(item => item.dataset.userId === call.peerId);
-        const name = contact?.dataset.username || call.peerId;
-        overlay.querySelector('.call-title').textContent = name;
-        overlay.querySelector('.call-monogram').textContent = Array.from(name)[0].toUpperCase();
+        if (first) {
+            const contact = [...document.querySelectorAll('#chatList .contact')]
+                .find(item => item.dataset.userId === call.peerId);
+            const name = contact?.dataset.username || call.peerId;
+            overlay.querySelector('.call-title').textContent = name;
+            overlay.querySelector('.call-monogram').textContent = Array.from(name)[0].toUpperCase();
+            const image = contact?.querySelector('img.avatar, .avatar img');
+            const src = image?.currentSrc || image?.getAttribute('src');
+            portrait.hidden = !src || src.endsWith('/default-avatar.svg');
+            if (!portrait.hidden) portrait.src = src;
+        }
         renderLabels(call);
         acceptBtn.hidden = rejectBtn.hidden = state !== 'incoming';
         hangupBtn.hidden = state === 'incoming';
@@ -529,26 +537,39 @@
     function buildOverlay() {
         const el = document.createElement('dialog');
         el.className = 'call-overlay';
-        el.setAttribute('aria-labelledby', 'callName');
+        el.setAttribute('aria-labelledby', 'callType callName');
         el.setAttribute('aria-describedby', 'callStatus');
+        const receiver = '<path d="M5 3h2.5a1 1 0 0 1 1 .8l1 4.1-2.1 2.1a15 15 0 0 0 6.6 6.6l2.1-2.1 4.1 1a1 1 0 0 1 .8 1V19a2 2 0 0 1-2 2C10.2 21 3 13.8 3 5a2 2 0 0 1 2-2Z"/>';
+        const mic = '<path class="mic-on" d="M9 5a3 3 0 0 1 6 0v7a3 3 0 0 1-6 0ZM5 11v1a7 7 0 0 0 14 0v-1"/><path class="mic-off" d="M3 3l18 18M9 9v3a3 3 0 0 0 5 2M9 5a3 3 0 0 1 6 0v5M5 11v1a7 7 0 0 0 11.6 5.3M19 11v1l-.25 1.8"/><path d="M12 19v3M9 22h6"/>';
+        const speaker = '<path d="M3 9h4l5-4v14l-5-4H3ZM16 8a6 6 0 0 1 0 8M19 5a10 10 0 0 1 0 14"/>';
+        const control = (id, icon) => `
+            <button type="button" id="${id}" hidden>
+                <span class="call-icon" aria-hidden="true"><svg viewBox="0 0 24 24">${icon}</svg></span>
+                <span class="call-caption"></span>
+            </button>`;
         el.innerHTML = `
             <section class="call-card" tabindex="-1" autofocus>
-                <div class="call-kind"></div>
-                <div class="call-monogram" aria-hidden="true"></div>
+                <div class="call-kind" id="callType"></div>
+                <div class="call-portrait" aria-hidden="true">
+                    <span class="call-monogram"></span>
+                    <img alt="" hidden>
+                </div>
                 <div class="call-title" id="callName"></div>
-                <div class="call-state" id="callStatus" role="status"></div>
-                <div class="call-duration" role="timer"></div>
+                <div class="call-info">
+                    <span class="call-state" id="callStatus" role="status"></span>
+                    <span class="call-duration" role="timer"></span>
+                </div>
                 <audio id="remoteAudio" autoplay></audio>
                 <div class="video-grid">
                     <video id="remoteVideo" autoplay playsinline></video>
                     <video id="localVideo" autoplay playsinline muted></video>
                 </div>
                 <div class="call-actions">
-                    <button type="button" id="resumeAudioBtn" class="primary" hidden></button>
-                    <button type="button" id="acceptBtn" class="primary"></button>
-                    <button type="button" id="rejectBtn" class="danger"></button>
-                    <button type="button" id="muteBtn" aria-pressed="false"></button>
-                    <button type="button" id="hangupBtn" class="danger"></button>
+                    ${control('resumeAudioBtn', speaker)}
+                    ${control('acceptBtn', receiver)}
+                    ${control('rejectBtn', receiver)}
+                    ${control('muteBtn', mic)}
+                    ${control('hangupBtn', receiver)}
                 </div>
             </section>
         `;

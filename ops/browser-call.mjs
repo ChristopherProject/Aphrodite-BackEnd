@@ -63,6 +63,7 @@ try {
     assert.notEqual(new URL(alice.page.url()).origin, new URL(bob.page.url()).origin);
     const pages = [alice.page, bob.page];
     await Promise.all(pages.map(prepare));
+    await alice.page.locator(`#chatList .contact[data-user-id="${bob.id}"]`).hover();
     await alice.page.locator(`#chatList button[data-call-user="${bob.id}"][data-call-mode="video"]`).click();
     await bob.page.locator('.call-overlay[data-state="incoming"] #acceptBtn').click();
     const [caller, receiver] = await Promise.all(pages.map(receivedMedia));

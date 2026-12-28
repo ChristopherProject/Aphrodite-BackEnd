@@ -1,4 +1,4 @@
-// chat.js — Telegram-style chat with paginated history, send, edit, delete, forward.
+// Direct and secret conversations, media, drafts and notifications.
 (function () {
     const chatList = document.getElementById('chatList');
     const chatHeader = document.getElementById('chatHeader');
@@ -8,7 +8,8 @@
     const sendBtn = document.getElementById('sendBtn');
 
     let activePeerId = null;
-    let activePeerName = null;
+    const secretToggle = document.getElementById('secretToggle');
+    const attach = document.getElementById('secretAttachBtn');
     const chatStatus = document.getElementById('chatStatus');
     const older = document.getElementById('olderMessages');
     const drafts = new Map();
@@ -47,7 +48,7 @@
         li.classList.add('active');
         saveDraft();
         activePeerId = li.dataset.userId;
-        activePeerName = li.dataset.username;
+        window.inbox?.select(li);
         secretMode = false;
         updateChatHeader();
         composer.hidden = false;
@@ -55,35 +56,32 @@
         refreshActiveStatus();
     });
 
-    function updateChatHeader() {
-        if (!activePeerId) return;
-        chatHeader.innerHTML = `
-            <span>${escapeHtml(activePeerName)}</span>
-            <span class="contact-status" id="activeStatus"></span>
-            <button type="button" id="secretToggle" class="link">${secretMode ? 'Segreta' : 'Normale'}</button>`;
-        document.getElementById('secretToggle').addEventListener('click', toggleSecretMode);
-        updateComposerForSecretMode();
-    }
+    document.getElementById('backToList').addEventListener('click', () => {
+        saveDraft();
+        direct?.close();
+        direct = null;
+        restartRecovery();
+        secretRead++;
+        activePeerId = null;
+        secretMode = false;
+        if (recorder?.state === 'recording') recorder.stop();
+        messages.replaceChildren();
+        messageInput.value = '';
+        chatHeader.hidden = composer.hidden = chatStatus.hidden = true;
+        const selected = chatList.querySelector('.active');
+        selected?.classList.remove('active');
+        selected?.querySelector('.contact-open').focus();
+    });
 
-    function updateComposerForSecretMode() {
-        let attach = document.getElementById('secretAttachBtn');
-        if (secretMode) {
-            if (!attach) {
-                attach = document.createElement('button');
-                attach.id = 'secretAttachBtn';
-                attach.type = 'button';
-                attach.className = 'link';
-                attach.textContent = '📎';
-                attach.title = 'Allegato';
-                composer.insertBefore(attach, messageInput);
-                attach.addEventListener('click', () => secretFileInput.click());
-            }
-            attach.hidden = false;
-            if (stickerBtn) stickerBtn.hidden = true;
-        } else {
-            if (attach) attach.hidden = true;
-            if (stickerBtn) stickerBtn.hidden = false;
-        }
+    secretToggle.addEventListener('click', toggleSecretMode);
+    attach.addEventListener('click', () => secretFileInput.click());
+
+    function updateChatHeader() {
+        chatHeader.hidden = false;
+        secretToggle.ariaPressed = String(secretMode);
+        attach.hidden = !secretMode;
+        stickerBtn.hidden = secretMode;
+        setPicker(false);
     }
 
     async function toggleSecretMode() {
@@ -125,10 +123,11 @@
         messageInput.value = drafts.get(key()) || '';
         sendBtn.disabled = pending.has(key());
         if (!secretMode) {
-            direct = new window.DirectHistory(activePeerId, messages, older, renderBubble, () => {
+            const peer = activePeerId;
+            direct = new window.DirectHistory(peer, messages, older, renderBubble, () => {
                 showError();
                 scheduleRecovery();
-            });
+            }, entries => window.inbox?.history(peer, entries));
         }
         loadMessages();
         restartRecovery();
@@ -169,7 +168,8 @@
     document.addEventListener('aphrodite-message-changed', e => {
         const msg = e.detail;
         const peer = msg.from === window.APHRODITE.meId ? msg.to : msg.from;
-        if (peer === activePeerId && msg.message_id) direct?.update(msg.message_id);
+        if (peer === activePeerId && direct && msg.message_id) direct.update(msg.message_id);
+        else window.inbox?.invalidate(peer, msg.message_id);
     });
 
     async function loadMessages() {
@@ -237,7 +237,14 @@
             <div class="actions">
                 <button data-action="forward" data-id="${escapeHtml(m._id)}">${window.t('ui.action.forward')}</button>
             </div>`;
-        return `<div class="bubble ${mine ? 'me' : 'other'}">${fwd}${renderBody(m.message || '')}<div class="meta">${escapeHtml(m.timestamp || '')}</div>${actions}</div>`;
+        const sent = mine ? '<svg class="icon" aria-hidden="true"><use href="#i-check"/></svg>' : '';
+        const time = escapeHtml(window.inbox?.time(m.timestamp) ?? m.timestamp ?? '');
+        return `<div class="message-line"><div class="bubble ${mine ? 'me' : 'other'}">${fwd}${renderBody(m.message || '')}<span class="meta" title="${escapeHtml(m.timestamp || '')} UTC">${time}${sent}</span>
+            <details class="message-menu">
+                <summary class="icon-btn" aria-label="${window.t('ui.chat.actions')}"><svg class="icon" aria-hidden="true"><use href="#i-more"/></svg></summary>
+                ${actions}
+            </details>
+        </div></div>`;
     }
 
     async function submit(url, options) {
@@ -251,6 +258,7 @@
     messages.addEventListener('click', async e => {
         const btn = e.target.closest('button[data-action]');
         if (!btn || !direct) return;
+        btn.closest('details').open = false;
         const history = direct;
         const id = btn.dataset.id;
         const url = '/web/chat/message/' + encodeURIComponent(id);
@@ -333,6 +341,7 @@
                 statuses = new Map(Object.entries(data));
                 contacts.forEach(el => renderStatus(el, el.dataset.statusFor));
                 refreshActiveStatus();
+                window.inbox?.apply();
             } catch {
                 // Leave the last successful snapshot in place until the next refresh.
             } finally {
@@ -365,31 +374,55 @@
 
     // ---- Stickers / custom emoji ----
 
-    let stickerCatalog = [];
-    fetch('/web/stickers').then(r => r.json()).then(list => {
-        stickerCatalog = Array.isArray(list) ? list : [];
-        const picker = document.getElementById('stickerPicker');
-        if (picker) {
-            picker.innerHTML = stickerCatalog.map(s => {
-                const src = safeUrl(s.image_url);
-                if (!src) return '';
-                return `<img src="${src}" alt="${escapeHtml(s.shortcode)}" data-shortcode="${escapeHtml(s.shortcode)}" title="${escapeHtml(s.shortcode)}">`;
-            }).join('');
-        }
-    });
-
     const stickerBtn = document.getElementById('stickerBtn');
     const stickerPicker = document.getElementById('stickerPicker');
-    if (stickerBtn && stickerPicker) {
-        stickerBtn.addEventListener('click', () => stickerPicker.classList.toggle('open'));
-        stickerPicker.addEventListener('click', e => {
-            const img = e.target.closest('img[data-shortcode]');
-            if (!img) return;
-            messageInput.value = (messageInput.value + ' ' + img.dataset.shortcode).trim();
-            stickerPicker.classList.remove('open');
-            messageInput.focus();
+    let stickerCatalog = [];
+    const emoji = ['😊', '😂', '😍', '🥰', '🥹', '😎', '🙌', '👍', '👏', '🙏', '🤝', '💜', '❤️', '✨', '🔥', '🌊', '☀️', '🚀'];
+    stickerPicker.innerHTML = emoji.map(s => `<button type="button" data-emoji="${s}">${s}</button>`).join('');
+    fetch('/web/stickers').then(r => r.json()).then(list => {
+        stickerCatalog = Array.isArray(list) ? list : [];
+        if (!stickerCatalog.length) return;
+        stickerPicker.insertAdjacentHTML('beforeend', stickerCatalog.map(s => {
+            const src = safeUrl(s.image_url);
+            if (!src) return '';
+            const code = escapeHtml(s.shortcode);
+            return `<button type="button" data-shortcode="${code}"><img src="${escapeHtml(src)}" alt="${code}"></button>`;
+        }).join(''));
+    }).catch(() => { /* Keep the built-in emoji available offline. */ });
+
+    function setPicker(open) {
+        stickerBtn.ariaExpanded = String(open);
+        if (open) stickerPicker.classList.add('open');
+        else stickerPicker.classList.remove?.('open');
+    }
+
+    stickerBtn.addEventListener('click', () => setPicker(stickerBtn.ariaExpanded !== 'true'));
+    stickerPicker.addEventListener('click', e => {
+        const button = e.target.closest('button');
+        if (!button) return;
+        const value = button.dataset.emoji || ' ' + button.dataset.shortcode + ' ';
+        messageInput.setRangeText(value, messageInput.selectionStart, messageInput.selectionEnd, 'end');
+        setPicker(false);
+        messageInput.focus();
+    });
+
+    function dismissMenus(target) {
+        if (!target || (!stickerBtn.contains(target) && !stickerPicker.contains(target))) setPicker(false);
+        document.querySelectorAll('.message-menu[open]').forEach(menu => {
+            if (!target || !menu.contains(target)) menu.open = false;
         });
     }
+
+    document.addEventListener('click', e => dismissMenus(e.target));
+    document.addEventListener('keydown', e => {
+        if (e.key === 'Escape') dismissMenus();
+    });
+    messages.addEventListener('toggle', e => {
+        const menu = e.target;
+        if (menu.open && menu.matches('.message-menu')) {
+            menu.querySelector('.actions').scrollIntoView({ block: 'nearest', inline: 'nearest' });
+        }
+    }, true);
 
     function renderBody(raw) {
         // 1) URL to media uploaded by us → inline player / preview
@@ -553,6 +586,7 @@
             direct?.update(msg.message_id);
             return;
         }
+        window.inbox?.preview(fromId, { _id: msg.message_id, message: msg.preview, timestamp: msg.timestamp });
         bumpUnread(fromId);
         showToast(fromId, msg.preview || '');
         beep();
@@ -602,15 +636,18 @@
             li.querySelector('.contact-meta').appendChild(badge);
         }
         badge.textContent = next;
+        window.inbox?.apply();
     }
 
     chatList.addEventListener('click', e => {
         const li = e.target.closest('.contact');
         if (!li) return;
+        if (e.target.closest('button[data-call-user]')?.dataset.callUser) return;
         const uid = li.dataset.userId;
         unreadByPeer.delete(uid);
         const badge = li.querySelector('.unread-badge');
         if (badge) badge.remove();
+        window.inbox?.apply();
     });
 
     function showToast(fromId, preview) {

@@ -1,0 +1,199 @@
+/* Account access. The card can grow beyond a short viewport during registration. */
+.auth-page {
+    height: auto;
+    min-height: 100dvh;
+    justify-content: flex-start;
+    padding: clamp(24px, 5vh, 60px) clamp(24px, 10vw, 200px);
+    background: #e5e6fb url("../images/aegean.svg") center right / max(100%, 110vh) 100% no-repeat;
+}
+
+.auth-card {
+    width: min(420px, 100%);
+    padding: clamp(24px, 4vw, 40px);
+    background: rgb(255 255 255 / 96%);
+    border: 1px solid white;
+    border-radius: 28px;
+    box-shadow: 0 24px 80px rgb(46 42 100 / 14%), 0 4px 16px rgb(46 42 100 / 5%);
+}
+
+.auth-card .auth-mark {
+    display: block;
+    margin: 0 auto 16px;
+    width: 52px;
+    height: 52px;
+    color: var(--accent);
+}
+
+.auth-card h1 {
+    text-align: center;
+    font-size: clamp(23px, 3vw, 27px);
+    font-weight: 700;
+    letter-spacing: -.035em;
+    margin-bottom: 24px;
+}
+
+.auth-card form { gap: 16px; }
+.auth-card form .error, .auth-card form .muted { margin: 0; }
+.auth-card .muted { margin-top: 20px; font-size: 14px; line-height: 1.55; }
+.auth-card .muted a { font-weight: 600; color: var(--accent-hover); }
+.auth-card .primary { margin-top: 4px; min-height: 46px; font-size: 15px; }
+.auth-card input[name="otp_code"] { text-align: center; letter-spacing: .3em; font-variant-numeric: tabular-nums; }
+.auth-phone { display: grid; grid-template-columns: 1fr 2fr; gap: 12px; align-items: end; }
+
+.auth-qr {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 10px;
+    min-height: 46px;
+    margin-top: 12px;
+    padding: 8px;
+    border-radius: var(--r-md);
+    border: 1px solid var(--border);
+    font-size: 15px;
+    font-weight: 600;
+    color: var(--text);
+}
+.auth-qr:hover { background: var(--bg); text-decoration: none; }
+.auth-qr .icon { width: 19px; height: 19px; }
+.qr-box canvas { max-width: 100%; height: auto; }
+
+/* Shared fields, including file pickers and editor dialogs. */
+:is(.auth-card, .profile-form, #newGroupForm) label {
+    display: flex;
+    flex-direction: column;
+    gap: 7px;
+    min-width: 0;
+    font-size: 14px;
+    font-weight: 550;
+    color: var(--text);
+}
+:is(.auth-card, .profile-form, #newGroupForm, #composeForm, .post-comments) :is(input, select, textarea) {
+    width: 100%;
+    min-width: 0;
+    min-height: 44px;
+    padding: 10px 13px;
+    border: 1px solid #dfe1ee;
+    border-radius: var(--r-md);
+    background: var(--surface);
+    font-weight: 400;
+    font-size: 16px;
+    color: var(--text);
+}
+:is(.auth-card, .profile-form, #newGroupForm, #composeForm, .post-comments) :is(input, select, textarea):focus {
+    border-color: var(--accent);
+    outline: 3px solid rgb(105 89 233 / 15%);
+}
+:is(.profile-form, #composeForm) textarea { resize: vertical; line-height: 1.5; }
+:is(.profile-form, #composeForm) input[type="file"] { padding: 6px; font-size: 14px; }
+:is(.profile-form, #composeForm) input::file-selector-button {
+    cursor: pointer;
+    background: #efedff;
+    border: none;
+    border-radius: 8px;
+    padding: 8px 10px;
+    margin-right: 10px;
+    color: var(--accent-hover);
+    font: inherit;
+    font-weight: 600;
+}
+
+:is(#newGroupDialog, #composeDialog) {
+    padding: 24px;
+    color: var(--text);
+    border-radius: 22px;
+    box-shadow: 0 20px 70px rgb(22 26 58 / 20%);
+}
+:is(#newGroupDialog, #composeDialog)::backdrop { background: rgb(26 26 55 / 42%); backdrop-filter: blur(5px); }
+:is(#newGroupDialog, #composeDialog) h2 { margin: 0 0 20px; font-size: 21px; letter-spacing: -.025em; }
+:is(#newGroupDialog, #composeDialog) .dialog-actions { gap: 16px; flex-wrap: wrap; margin-top: 6px; }
+
+/* The same reading width keeps the header and the content aligned. */
+.feed-pane, .profile-pane { --page-width: 620px; min-width: 0; }
+:is(.feed-pane, .profile-pane) > .panel-header {
+    max-width: none;
+    width: 100%;
+    min-height: 80px;
+    margin: 0;
+    padding: 16px max(16px, (100% - var(--page-width)) / 2);
+    border: none;
+    border-bottom: 1px solid var(--border);
+    border-radius: 0;
+    font-size: clamp(21px, 3vw, 25px);
+    letter-spacing: -.03em;
+    font-weight: 700;
+    flex-wrap: wrap;
+    overflow-wrap: anywhere;
+}
+:is(.feed-pane, .profile-pane) > .panel-header button { letter-spacing: normal; }
+.feed { gap: 18px; padding: 24px 16px; }
+.profile-pane > :is(.profile-card, .list-pane), .feed .post-card {
+    border-radius: 20px;
+    box-shadow: 0 3px 14px rgb(38 42 75 / 4%);
+    overflow-wrap: anywhere;
+}
+.feed .post-card { max-width: var(--page-width); padding: 20px; }
+.post-card .post-head { gap: 12px; margin-bottom: 16px; }
+.post-card .post-head .avatar { width: 42px; height: 42px; flex-basis: 42px; }
+.post-card .post-head strong { font-size: 15px; }
+.post-card .post-head .muted { margin-top: 3px; }
+.post-card .post-content { line-height: 1.55; font-size: 16px; }
+.post-card .post-actions { flex-wrap: wrap; align-items: center; gap: 12px; }
+.post-card .post-actions button { min-width: 40px; min-height: 40px; font-size: 15px; }
+.post-actions button[aria-expanded="true"] { background: #efedff; color: var(--accent-hover); }
+.post-comments li { padding: 12px 14px; border-radius: 14px; background: var(--bg); }
+.post-comments time { font-size: 12px; }
+
+.profile-pane > :is(.profile-card, .list-pane) {
+    margin: 24px auto;
+    width: calc(100% - 32px);
+    max-width: var(--page-width);
+}
+.profile-pane > .profile-card { padding: 28px; }
+.profile-pane > .profile-card--wide { max-width: 760px; }
+.profile-card > h3:first-child { margin-top: 0; font-size: 19px; }
+.profile-form { gap: 16px; }
+.profile-form + .profile-form { margin-top: 22px; padding-top: 22px; border-top: 1px solid var(--border); }
+.profile-form button { align-self: flex-end; min-width: 100px; }
+.profile-pane > .profile-identity { position: relative; overflow: hidden; padding-top: 65px; }
+.profile-identity::before {
+    content: "";
+    position: absolute;
+    inset: 0 0 auto;
+    height: 112px;
+    background: #e5e6fb url("../images/aegean.svg") center 72% / cover no-repeat;
+}
+.profile-identity .avatar-lg {
+    position: relative;
+    width: 94px;
+    height: 94px;
+    background: var(--surface);
+    border: 4px solid var(--surface);
+}
+.profile-identity > p { line-height: 1.55; white-space: pre-wrap; }
+
+.list-pane .contact { padding: 16px 20px; gap: 14px; cursor: default; }
+.list-pane .contact:last-child { border-bottom: none; }
+.list-pane .contact-name { font-size: 15px; }
+.list-pane .contact-sub { font-size: 13px; }
+.list-pane .tone-group.avatar { color: var(--accent); background: #efedff; }
+.list-pane .tone-channel.avatar { color: #b0476d; background: #ffebf2; }
+.list-empty {
+    display: grid;
+    justify-items: center;
+    gap: 12px;
+    padding: 40px 18px;
+    color: var(--text-secondary);
+}
+.list-empty .icon { color: var(--accent); width: 32px; height: 32px; }
+
+@media (max-width: 720px) {
+    .auth-page { justify-content: center; padding: 24px 14px; background-position: 76% bottom; }
+    .auth-card { border-radius: 22px; }
+    .auth-card .auth-mark { width: 44px; height: 44px; }
+    :is(.feed-pane, .profile-pane) > .panel-header { padding-block: 12px; min-height: 66px; }
+    .profile-pane > :is(.profile-card, .list-pane) { margin: 16px auto; }
+    .profile-pane > .profile-card, .feed .post-card { padding-inline: 16px; }
+    .feed { padding-block: 16px; gap: 14px; }
+    .list-pane .contact { padding: 14px 12px; }
+}

@@ -19,6 +19,26 @@
         });
     });
 
+    const menu = document.querySelector('.account');
+    if (menu) {
+        const lang = menu.querySelector('.lang-select');
+        lang.value = document.documentElement.lang.slice(0, 2);
+        lang.addEventListener('change', () => {
+            const url = new URL(location.href);
+            url.searchParams.set('lang', lang.value);
+            location.assign(url);
+        });
+        document.addEventListener('click', event => {
+            if (!menu.contains(event.target)) menu.open = false;
+        });
+        document.addEventListener('keydown', event => {
+            if (event.key === 'Escape' && menu.open) {
+                menu.open = false;
+                menu.querySelector('summary').focus();
+            }
+        });
+    }
+
     document.querySelectorAll('[data-logout]').forEach(btn => {
         btn.addEventListener('click', async e => {
             e.preventDefault();

@@ -1,12 +1,13 @@
 // One ordered stream of reads per open conversation. A late response cannot
 // overwrite a newer edit or render into another conversation.
 window.DirectHistory = class DirectHistory {
-    constructor(peerId, container, older, renderBubble, onError) {
+    constructor(peerId, container, older, renderBubble, onError, onRender) {
         this.base = '/web/chat/' + encodeURIComponent(peerId);
         this.container = container;
         this.older = older;
         this.renderBubble = renderBubble;
         this.onError = onError;
+        this.onRender = onRender;
         this.abort = new AbortController();
         this.entries = new Map();
         this.queue = Promise.resolve();
@@ -140,6 +141,7 @@ window.DirectHistory = class DirectHistory {
             if (!row) {
                 this.entries.get(id)?.node.remove();
                 this.entries.delete(id);
+                this.apply([]);
                 return;
             }
             // An edit to a message outside the loaded window must not create
@@ -189,6 +191,7 @@ window.DirectHistory = class DirectHistory {
             if (node.parentNode !== box || node.nextSibling !== next) box.insertBefore(node, next);
             next = node;
         }
+        this.onRender?.(sorted);
         if (anchor) box.scrollTop += anchor.getBoundingClientRect().top - offset;
         else if (follow) box.scrollTop = box.scrollHeight;
     }

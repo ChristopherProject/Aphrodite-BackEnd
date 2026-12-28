@@ -27,12 +27,14 @@
     </section>
 </template>
 
-<dialog id="composeDialog">
+<dialog id="composeDialog" aria-labelledby="composeTitle">
+    <h2 id="composeTitle"><spring:message code="ui.action.compose"/></h2>
     <form id="composeForm" enctype="multipart/form-data">
-        <textarea name="content" rows="4" placeholder="<spring:message code='ui.label.feed_compose_placeholder'/>"></textarea>
-        <input type="file" name="media" accept="image/*,video/mp4">
+        <textarea name="content" rows="4" aria-label="<spring:message code='ui.label.feed_compose_placeholder'/>"
+                  placeholder="<spring:message code='ui.label.feed_compose_placeholder'/>"></textarea>
+        <input type="file" name="media" aria-label="<spring:message code='ui.action.upload'/>" accept="image/*,video/mp4">
         <div class="dialog-actions">
-            <button type="button" id="composeCancel"><spring:message code="ui.action.cancel"/></button>
+            <button type="button" class="link" id="composeCancel"><spring:message code="ui.action.cancel"/></button>
             <button type="submit" class="primary"><spring:message code="ui.action.publish"/></button>
         </div>
     </form>

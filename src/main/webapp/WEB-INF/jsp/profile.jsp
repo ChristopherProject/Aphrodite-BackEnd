@@ -4,9 +4,9 @@
 <main class="layout-main">
     <section class="profile-pane">
         <header class="panel-header"><spring:message code="ui.menu.profile"/></header>
-        <div class="profile-card">
+        <div class="profile-card profile-identity">
             <img class="avatar-lg" src="${empty me.profile_pic ? '/images/default-avatar.svg' : me.profile_pic}" alt="">
-            <h2>${me.username}</h2>
+            <h2><c:out value="${me.username}"/></h2>
             <p class="muted"><c:out value="${me.biography}"/></p>
             <form id="bioForm" class="profile-form">
                 <label><spring:message code="ui.label.biography"/>
