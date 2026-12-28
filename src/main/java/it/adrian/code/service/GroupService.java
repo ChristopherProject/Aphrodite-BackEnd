@@ -163,6 +163,7 @@ public class GroupService {
             throw ApiException.badRequest("user unavailable");
         }
         if (groups.addMember(doc, userId)) notifier.notifyRoom(groupId, true, null);
+        else requireOwner(callerId, groupId);
     }
 
     /***
@@ -174,14 +175,26 @@ public class GroupService {
     public void removeMember(String callerId, String groupId, String userId) {
         requireOwner(callerId, groupId);
         if (callerId.equals(userId)) throw ApiException.badRequest("owner cannot remove themselves");
-        if (groups.removeMember(groupId, userId)) notifier.notifyRoom(groupId, true, userId);
+        if (groups.removeMember(groupId, userId, callerId)) notifier.notifyRoom(groupId, true, userId);
+        else requireOwner(callerId, groupId);
     }
 
-    /** A participant may only leave their own membership, never relinquish ownership here. */
     public void leave(String callerId, String groupId) {
-        Document doc = requireMember(callerId, groupId);
-        if (callerId.equals(doc.getString("owner_id"))) throw ApiException.badRequest("owner cannot leave");
-        if (groups.removeMember(groupId, callerId)) notifier.notifyRoom(groupId, true, callerId);
+        leave(callerId, groupId, null);
+    }
+
+    /** An explicit handover must succeed as a whole; never fall back to a normal exit. */
+    public void leave(String callerId, String groupId, String successor) {
+        if (successor != null) {
+            if (!groups.transferAndLeave(groupId, callerId, successor)) {
+                requireOwner(callerId, groupId);
+                throw ApiException.badRequest("choose another member as successor");
+            }
+        } else if (!groups.removeMember(groupId, callerId)) {
+            requireMember(callerId, groupId);
+            throw ApiException.badRequest("owner must choose a successor");
+        }
+        notifier.notifyRoom(groupId, true, callerId);
     }
 
     /***
@@ -194,7 +207,10 @@ public class GroupService {
     public void setWriter(String callerId, String groupId, String userId, boolean allowed) {
         requireOwner(callerId, groupId);
         if (callerId.equals(userId) && !allowed) throw ApiException.badRequest("cannot mute the owner");
-        if (!groups.setWriter(groupId, userId, allowed)) throw ApiException.badRequest("not a member");
+        if (!groups.setWriter(groupId, userId, allowed, callerId)) {
+            requireOwner(callerId, groupId);
+            throw ApiException.badRequest("not a member");
+        }
         notifier.notifyRoom(groupId, true, null);
     }
 

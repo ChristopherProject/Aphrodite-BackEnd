@@ -18,6 +18,9 @@
     const latest = get('roomLatest');
     const roomCall = get('roomCall');
     const leave = get('roomLeave');
+    const transfer = get('roomTransfer');
+    const successor = get('roomSuccessor');
+    const confirmLeave = get('leaveConfirm');
     const leavePanel = get('leavePanel');
     const retry = get('roomRetry');
     const status = get('roomStatus');
@@ -126,7 +129,14 @@
             opener.querySelector('.contact-name').textContent = row.name;
             opener.querySelector('.room-count').textContent = row.member_count;
             if (active?.id === id) {
-                active.owner = row.owner_id === me;
+                const owner = row.owner_id === me;
+                if (active.owner !== owner) {
+                    active.owner = owner;
+                    if (members.open && !active.saving) {
+                        leavePanel.hidden = true;
+                        showMembers(active);
+                    }
+                }
                 get('roomTitle').textContent = row.name;
                 get('roomDescription').textContent = row.description || '';
                 get('roomCount').textContent = opener.querySelector('.contact-sub').textContent;
@@ -401,6 +411,7 @@
             room.saving = false;
             controls.forEach(btn => btn.disabled = false);
             get('memberFind').disabled = !memberName.value.trim();
+            if (room === active && members.open) updateLeave(room);
         }
     }
 
@@ -409,14 +420,17 @@
         if (!refresh) {
             roster.replaceChildren();
             memberStatus.textContent = '';
-            get('memberSearch').hidden = true;
+            get('memberSearch').hidden = leave.hidden = transfer.hidden = get('roomNeedMember').hidden = true;
         }
         try {
             const people = await request(room.base + '/members', { signal: room.controller.signal });
             if (room !== active || version !== room.memberVersion || !members.open) return;
+            // The roster can arrive before the directory event promoting this member.
+            const owner = people.some(person => person.userId === me && person.owner);
+            if (room.owner !== owner) leavePanel.hidden = true;
+            room.owner = owner;
             room.members = people;
-            get('memberSearch').hidden = !room.owner;
-            leave.hidden = room.owner || !leavePanel.hidden;
+            updateLeave(room);
             const rows = people.map(person => {
                 const row = element('li', 'roster-row');
                 row.dataset.writer = String(person.writer);
@@ -440,30 +454,75 @@
         }
     }
 
-    leave.addEventListener('click', () => {
-        leave.hidden = true;
+    function eligible(person) {
+        return person.userId !== me && !person.owner && person.username;
+    }
+
+    function updateLeave(room) {
+        const choices = room.owner ? room.members.filter(eligible) : [];
+        if (room.owner && !choices.length) leavePanel.hidden = true;
+        leave.hidden = room.owner || !leavePanel.hidden;
+        transfer.hidden = !room.owner || !leavePanel.hidden;
+        transfer.disabled = !choices.length || !!room.saving;
+        get('roomNeedMember').hidden = !room.owner || !!choices.length;
+        get('memberSearch').hidden = !room.owner || !leavePanel.hidden;
+        roster.hidden = !leavePanel.hidden;
+        get('transferPanel').hidden = get('transferLabel').hidden = !room.owner;
+        get('leaveLabel').hidden = room.owner;
+        if (room.owner && !leavePanel.hidden) {
+            const previous = successor.value;
+            const empty = element('option', '', t('ui.rooms.chooseMember'));
+            empty.value = '';
+            successor.replaceChildren(empty, ...choices.map(person => {
+                const option = element('option', '', person.username);
+                option.value = person.userId;
+                return option;
+            }));
+            successor.value = choices.some(person => person.userId === previous) ? previous : '';
+        } else successor.replaceChildren();
+        confirmLeave.disabled = !!room.saving || (room.owner && !successor.value);
+    }
+
+    function beginLeave() {
+        if (!active || active.saving) return;
+        memberStatus.textContent = '';
+        successor.value = '';
         leavePanel.hidden = false;
-        get('leaveCancel').focus();
+        updateLeave(active);
+        (active.owner ? successor : get('leaveCancel')).focus();
+    }
+    leave.addEventListener('click', beginLeave);
+    transfer.addEventListener('click', beginLeave);
+    successor.addEventListener('change', () => {
+        confirmLeave.disabled = !successor.value || !!active?.saving;
     });
     get('leaveCancel').addEventListener('click', () => {
         leavePanel.hidden = true;
-        leave.hidden = false;
-        leave.focus();
+        updateLeave(active);
+        (active.owner ? transfer : leave).focus();
     });
-    get('leaveConfirm').addEventListener('click', async () => {
+    confirmLeave.addEventListener('click', async () => {
         const room = active;
-        if (!room || room.owner || room.saving) return;
+        if (!room || room.saving || leavePanel.hidden) return;
+        const next = successor.value;
+        if (room.owner && !room.members.some(person => eligible(person) && person.userId === next)) return;
+        const query = room.owner ? '?successor=' + encodeURIComponent(next) : '';
         room.saving = true;
-        get('leaveConfirm').disabled = true;
+        confirmLeave.disabled = successor.disabled = get('leaveCancel').disabled = true;
         try {
-            await request(room.base + '/membership', { method: 'DELETE' });
+            await request(room.base + '/membership' + query, { method: 'DELETE' });
             removeFromList(room.id);
             scheduleDirectory();
         } catch {
-            if (room === active) memberStatus.textContent = t('ui.error.generic');
+            if (room === active && members.open) {
+                memberStatus.textContent = t('ui.error.generic');
+                await showMembers(room, true);
+            }
+            scheduleDirectory();
         } finally {
             room.saving = false;
-            get('leaveConfirm').disabled = false;
+            successor.disabled = get('leaveCancel').disabled = false;
+            if (room === active && members.open) updateLeave(room);
         }
     });
     get('roomMembers').addEventListener('click', () => {

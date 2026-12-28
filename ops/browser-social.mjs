@@ -123,7 +123,28 @@ try {
     await b.locator('.room-open').filter({ hasText: 'Shared test channel' }).click({ timeout: 5000 });
     await leaveRoom(b);
     await a.locator('#roomCount').filter({ hasText: '1' }).waitFor({ timeout: 5000 });
-    console.log('SOCIAL_OK contact_sse mutual_contact forward group_sse room_search channel_roles mobile leave');
+    // The owner must actively choose a replacement. A former reader inherits posting
+    // rights and management controls without reloading the other replica.
+    await invite(a, bob, 'channels');
+    await b.locator('.room-open').filter({ hasText: 'Shared test channel' }).click({ timeout: 5000 });
+    await b.locator('#roomReadonly').waitFor();
+    await b.locator('#roomMembers').click();
+    await b.locator('#roomLeave').waitFor();
+    await a.locator('#roomMembers').click();
+    await a.locator('#roomTransfer').click();
+    assert.equal(await a.locator('#leaveConfirm').isDisabled(), true);
+    await a.locator('#roomSuccessor').selectOption({ label: bob.username });
+    await a.locator('#leaveCancel').click();
+    await a.locator('#roomTransfer').click();
+    assert.equal(await a.locator('#leaveConfirm').isDisabled(), true);
+    await a.locator('#roomSuccessor').selectOption({ label: bob.username });
+    await a.locator('#leaveConfirm').click();
+    await a.locator('#roomIndex .list-empty').waitFor({ timeout: 5000 });
+    await b.locator('#memberSearch').waitFor({ timeout: 5000 });
+    assert.equal(await b.locator('#roomLeave').isVisible(), false);
+    await b.locator('#memberClose').click();
+    await post(b, 'new owner announcement');
+    console.log('SOCIAL_OK contact_sse mutual_contact forward group_sse room_search channel_roles mobile leave ownership_transfer');
 } finally {
     await browser.close();
 }

@@ -58,7 +58,8 @@ folders, search all available conversations and download shared documents
 (PDF, ZIP, TXT and CSV up to 8 MiB). Regular text goes through a persistent
 browser outbox. The clock button supports scheduling and expiration.
 Group and channel owners manage members and posting rights. Participants
-can leave, and room changes and contact requests arrive over SSE.
+can leave. Owners choose a replacement from the current members before leaving.
+Room changes and contact requests arrive over SSE.
 
 Share a 24-hour photo or video story with mutual contacts in **Feed**.
 Report accounts, messages, comments, posts and stories for review under

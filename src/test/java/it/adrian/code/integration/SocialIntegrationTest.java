@@ -125,6 +125,56 @@ class SocialIntegrationTest {
     }
 
     @Test
+    void ownerCanLeaveByExplicitlyPromotingAReaderWithoutResettingOtherPermissions() {
+        for (boolean channel : List.of(false, true)) {
+            String room = groups.create("a", "Travel", "", channel);
+            groups.addMember("a", room, "b");
+            groups.addMember("a", room, "c");
+            groups.setWriter("a", room, "b", false);
+            groups.setWriter("a", room, "c", channel);
+            var repository = new GroupRepository(db);
+            var before = repository.findById(room).orElseThrow();
+            groups.leave("a", room, "b");
+            verify(notifier).notifyRoom(room, true, "a");
+            var after = repository.findById(room).orElseThrow();
+            assertEquals("b", after.getString("owner_id"));
+            assertEquals(Set.of("b", "c"), Set.copyOf(after.getList("members", String.class)));
+            assertEquals(channel ? Set.of("b", "c") : Set.of("b"), Set.copyOf(after.getList("writers", String.class)));
+            assertTrue(groups.send("b", room, "new owner").isPresent());
+            assertTrue(groups.send("a", room, "former owner").isEmpty());
+            assertThrows(ApiException.class, () -> groups.view("a", room));
+            // Simulate old-owner writes that passed their service checks before the handover.
+            assertFalse(repository.addMember(before, "extra"));
+            assertFalse(repository.removeMember(room, "c", "a"));
+            assertFalse(repository.setWriter(room, "b", false, "a"));
+            assertFalse(repository.transferAndLeave(room, "a", "c"));
+            assertEquals(after, repository.findById(room).orElseThrow());
+            groups.setWriter("b", room, "c", !channel);
+            assertEquals(!channel, groups.page("c", room, null, null, true).canWrite());
+        }
+    }
+
+    @Test
+    void failedHandoverNeverRemovesAnyoneOrBroadcastsAChange() {
+        String room = groups.create("a", "Travel", "", false);
+        groups.addMember("a", room, "b");
+        var original = groups.view("a", room);
+        clearInvocations(notifier);
+        assertThrows(ApiException.class, () -> groups.leave("a", room));
+        for (String invalid : List.of("", " ", "a", "c", "unknown")) {
+            assertThrows(ApiException.class, () -> groups.leave("a", room, invalid));
+        }
+        assertThrows(ApiException.class, () -> groups.leave("b", room, "a"));
+        assertThrows(ApiException.class, () -> groups.leave("c", room, "b"));
+        assertEquals(original, groups.view("a", room));
+        verifyNoInteractions(notifier);
+        groups.leave("b", room);
+        assertThrows(ApiException.class, () -> groups.leave("a", room, "b"));
+        assertEquals("a", groups.view("a", room).get("owner_id"));
+        verify(notifier, never()).notifyRoom(room, true, "a");
+    }
+
+    @Test
     void channelReadsAndWriterActionsAreCheckedOnEveryRequest() {
         String room = groups.create("a", "News", null, true);
         assertThrows(ApiException.class, () -> groups.view("b", room));

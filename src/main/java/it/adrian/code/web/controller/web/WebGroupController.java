@@ -64,8 +64,9 @@ public class WebGroupController {
 
     @DeleteMapping("/web/groups/{groupId}/membership")
     @ResponseBody
-    public Map<String, Object> leave(@AuthUser AuthenticatedUser caller, @PathVariable String groupId) {
-        groups.leave(caller.userId(), groupId);
+    public Map<String, Object> leave(@AuthUser AuthenticatedUser caller, @PathVariable String groupId,
+                                     @RequestParam(required = false) String successor) {
+        groups.leave(caller.userId(), groupId, successor);
         return Map.of("ok", true);
     }
 

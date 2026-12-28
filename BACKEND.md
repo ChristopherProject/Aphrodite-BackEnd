@@ -651,7 +651,10 @@ by a background worker. Copies already seen or saved by recipients cannot be rec
 
 - `GET /web/friends/requests/count` refreshes the badge after a `contact-requests` event.
 - `GET /web/groups?channel=true|false` refreshes the directory after roster changes.
-  `DELETE /web/groups/{groupId}/membership` removes the caller unless they are the owner.
+  `DELETE /web/groups/{groupId}/membership` removes the caller. An owner must specify
+  `?successor=<memberId>` to transfer ownership to another member. The database checks
+  both roles, grants posting rights to the successor and removes the outgoing owner
+  in one update. A sole owner must add another member before leaving.
 - A `room-changed` event carries the group ID and a roster flag. Each replica resolves current
   members and pushes an invalidation to its open streams. Clients re-read authorized history.
   Reconnect and periodic checks recover missed events. The optional Redis relay carries metadata.

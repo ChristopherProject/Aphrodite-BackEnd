@@ -133,6 +133,11 @@ channel members start as readers. Members other than the owner can select
 **Leave group** or **Leave channel** under **Participants** and confirm.
 They need the owner to add them again to rejoin.
 
+To leave as the owner, open **Participants** and choose **Transfer ownership
+and leave**. Select another current member as the new owner, then confirm.
+No one is preselected. If you are the only member, add someone first. The
+new owner gains management controls as the participants list updates.
+
 New messages and membership changes update the open conversation through SSE.
 A dot marks new activity elsewhere in the list. Losing posting rights hides
 the composer. Losing access clears the conversation on the next access check.

@@ -121,6 +121,26 @@ public class GroupRepository {
         return new Document("$ifNull", List.of("$writers", defaults));
     }
 
+    /** Re-check ownership at write time, including for actions begun before a handover. */
+    private Bson owned(String groupId, String owner) {
+        return Filters.and(Filters.eq("_id", groupId), Filters.eq("owner_id", owner), Filters.eq("members", owner));
+    }
+
+    /** Both users must still belong to the room. No intermediate ownerless state is visible. */
+    public boolean transferAndLeave(String groupId, String owner, String successor) {
+        if (successor == null || successor.isBlank() || owner.equals(successor)) return false;
+        Bson eligible = Filters.and(Filters.eq("_id", groupId), Filters.eq("owner_id", owner),
+                Filters.all("members", owner, successor));
+        Document members = new Document("$filter", new Document("input", "$members")
+                .append("cond", new Document("$ne", List.of("$$this", "$owner_id"))));
+        Document departing = new Document("$literal", List.of(owner));
+        Document writers = new Document("$setDifference", List.of(writerIds(), departing));
+        Document changes = new Document("owner_id", new Document("$literal", successor))
+                .append("members", members)
+                .append("writers", new Document("$setUnion", List.of(writers, new Document("$literal", List.of(successor)))));
+        return groups.updateOne(eligible, List.of(new Document("$set", changes))).getModifiedCount() == 1;
+    }
+
     /***
      *
      * @param group group loaded for the ownership check
@@ -133,8 +153,10 @@ public class GroupRepository {
             update = Updates.combine(update, Updates.addToSet("writers", userId));
         }
         // A duplicate invitation must never restore a muted member's write permission.
-        return groups.updateOne(Filters.and(Filters.eq("_id", group.getString("_id")),
-                Filters.ne("members", userId)), update).getModifiedCount() > 0;
+        String id = group.getString("_id");
+        String owner = group.getString("owner_id");
+        Bson target = owner == null ? Filters.eq("_id", id) : owned(id, owner);
+        return groups.updateOne(Filters.and(target, Filters.ne("members", userId)), update).getModifiedCount() > 0;
     }
 
     /***
@@ -143,8 +165,12 @@ public class GroupRepository {
      * @param userId user to remove (also dropped from writers)
      */
     public boolean removeMember(String groupId, String userId) {
-        Bson member = Filters.and(Filters.eq("_id", groupId), Filters.eq("members", userId),
-                Filters.ne("owner_id", userId));
+        return removeMember(groupId, userId, userId);
+    }
+
+    public boolean removeMember(String groupId, String userId, String callerId) {
+        Bson target = callerId.equals(userId) ? Filters.eq("_id", groupId) : owned(groupId, callerId);
+        Bson member = Filters.and(target, Filters.eq("members", userId), Filters.ne("owner_id", userId));
         return groups.updateOne(member, Updates.combine(
                 Updates.pull("members", userId), Updates.pull("writers", userId))).getModifiedCount() > 0;
     }
@@ -154,10 +180,12 @@ public class GroupRepository {
      * @param groupId group id
      * @param userId user whose write permission to set
      * @param allowed true to grant write access, false to revoke
+     * @param callerId owner who authorized this change
      * @return true when the target is still a member
      */
-    public boolean setWriter(String groupId, String userId, boolean allowed) {
-        Bson member = Filters.and(Filters.eq("_id", groupId), Filters.eq("members", userId));
+    public boolean setWriter(String groupId, String userId, boolean allowed, String callerId) {
+        if (!allowed && callerId.equals(userId)) return false;
+        Bson member = Filters.and(owned(groupId, callerId), Filters.eq("members", userId));
         // Legacy groups have no writers array. Materialize the correct default
         // and change just one member in the same write, preserving concurrent edits.
         Document change = new Document(allowed ? "$setUnion" : "$setDifference",

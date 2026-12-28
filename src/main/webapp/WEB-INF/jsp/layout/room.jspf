@@ -92,11 +92,23 @@
     <button class="link" type="button" id="roomLeave" hidden>
         <spring:message code="${channel ? 'ui.rooms.leaveChannel' : 'ui.rooms.leaveGroup'}"/>
     </button>
+    <button class="link" type="button" id="roomTransfer" hidden aria-controls="leavePanel">
+        <spring:message code="ui.rooms.transfer"/>
+    </button>
+    <p class="muted" id="roomNeedMember" hidden><spring:message code="ui.rooms.needMember"/></p>
     <div id="leavePanel" hidden>
+        <div id="transferPanel" hidden>
+            <label for="roomSuccessor"><spring:message code="ui.rooms.successor"/></label>
+            <select id="roomSuccessor" aria-describedby="transferWarning"></select>
+            <p id="transferWarning"><spring:message code="ui.rooms.transferWarning"/></p>
+        </div>
         <p><spring:message code="ui.rooms.confirmLeave"/></p>
         <div class="dialog-actions">
             <button class="link" type="button" id="leaveCancel"><spring:message code="ui.action.cancel"/></button>
-            <button class="primary" type="button" id="leaveConfirm"><spring:message code="ui.rooms.leaveNow"/></button>
+            <button class="primary" type="button" id="leaveConfirm">
+                <span id="leaveLabel"><spring:message code="ui.rooms.leaveNow"/></span>
+                <span id="transferLabel" hidden><spring:message code="ui.rooms.transfer"/></span>
+            </button>
         </div>
     </div>
     <ul class="contact-list" id="roomRoster"></ul>

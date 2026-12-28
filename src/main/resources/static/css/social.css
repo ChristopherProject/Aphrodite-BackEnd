@@ -217,8 +217,11 @@
 }
 #requestShortcut:hover { text-decoration: underline; }
 .composing #requestShortcut { display: none; }
-#roomLeave { color: var(--danger); padding-block: 10px; }
+#roomLeave, #roomTransfer { color: var(--danger); padding-block: 10px; }
 #leavePanel { padding-block: 12px; }
+#leavePanel .dialog-actions { flex-wrap: wrap; }
+#roomSuccessor { display: block; width: 100%; margin: 8px 0 12px; background: var(--surface-2); font-size: 16px; }
+#roomTransfer:disabled, #leaveConfirm:disabled { opacity: .55; cursor: not-allowed; }
 #leaveConfirm { background-color: #b22a4d; }
 #roomCall:not([hidden]) { display: flex; align-items: center; gap: 7px; }
 .room-match { outline: 3px solid var(--accent); outline-offset: 3px; }

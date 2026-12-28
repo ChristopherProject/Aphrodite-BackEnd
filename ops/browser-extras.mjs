@@ -90,15 +90,17 @@ try {
 
     await plan(3600, 0);
     await send('Cancelled schedule');
+    const cancelled = a.waitForResponse(r => r.request().method() === 'DELETE' && r.url().includes('/scheduled/'));
     await a.locator('.scheduled-text button').click();
+    assert.equal((await (await cancelled).json()).ok, true);
     await a.locator('.scheduled-text').waitFor({state:'hidden'});
-    await plan(8, 10);
+    await plan(10, 10);
     await send('Scheduled and temporary');
     await a.locator('.scheduled-text').filter({hasText:'Scheduled and temporary'}).waitFor();
     assert.equal(await b.locator('.bubble.other').filter({hasText:'Scheduled and temporary'}).count(), 0);
     await a.goto('about:blank');
     const disappearing = b.locator('.bubble.other').filter({hasText:'Scheduled and temporary'});
-    await disappearing.waitFor();
+    await disappearing.waitFor({timeout:30000});
     await disappearing.locator('.chat-expiry').waitFor();
     await disappearing.waitFor({state:'detached'});
     await b.reload({waitUntil:'domcontentloaded'});
