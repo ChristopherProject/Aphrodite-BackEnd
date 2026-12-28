@@ -1,5 +1,5 @@
 // Per-record recovery for ordinary messages. No device private key or backup code goes over HTTP.
-window.ChatArchive = (owner, t, recover) => {
+window.ChatArchive = (owner, t, recover, replaceDevice) => {
     'use strict';
     if (window.DevicePrivacy?.shared) return;
     const C = window.SecretChatCrypto;
@@ -79,6 +79,10 @@ window.ChatArchive = (owner, t, recover) => {
     async function merge(body, code, signal) {
         if (!validKey(code)) throw Error();
         const incoming = await unpack(body, await C.importRawKey(code));
+        return mergeKeys(incoming,signal);
+    }
+
+    async function mergeKeys(incoming,signal) {
         const old = await record();
         const merged = old ? await unpack(old, old.key) : new Map();
         for (const [id, value] of incoming) {
@@ -167,11 +171,13 @@ window.ChatArchive = (owner, t, recover) => {
         status.dataset.error = 'false';
         status.textContent = working;
         save.disabled = restore.disabled = true;
+        if (rotate) rotate.disabled = true;
         active = new AbortController();
         return active.signal;
     };
     const finish = () => {
         save.disabled = restore.disabled = false;
+        if (rotate) rotate.disabled = false;
         active = null;
     };
     const showError = text => {
@@ -179,30 +185,121 @@ window.ChatArchive = (owner, t, recover) => {
         status.textContent = text;
     };
 
+    // Keep the previous device key until publication, scan and local archive commit
+    // have all succeeded. A retry resumes exactly that transition, even after reload.
+    function deviceTransition(action, expected) {
+        const current = 'box.chat-v1.' + owner, previous = 'retiring.chat-v1.' + owner;
+        return new Promise((resolve,reject) => {
+            const req = indexedDB.open('aphrodite_secret_keys',1);
+            req.onupgradeneeded = () => req.result.createObjectStore('identity');
+            req.onerror = req.onblocked = () => reject(Error());
+            req.onsuccess = () => {
+                const db = req.result;
+                const tx = db.transaction('identity',action === 'check' ? 'readonly' : 'readwrite');
+                const store = tx.objectStore('identity');
+                const key = store.get(current), old = store.get(previous);
+                let result;
+                old.onsuccess = () => {
+                    if (action === 'check') { result = !!old.result; return; }
+                    if (!key.result) return tx.abort();
+                    if (action === 'finish') {
+                        if (!old.result || !nacl.verify(key.result,expected)) return tx.abort();
+                        store.delete(previous);
+                        return;
+                    }
+                    const device = old.result ? nacl.box.keyPair.fromSecretKey(key.result) : nacl.box.keyPair();
+                    const retired = nacl.box.keyPair.fromSecretKey(old.result || key.result);
+                    if (!old.result) {
+                        store.add(key.result,previous);
+                        store.put(device.secretKey,current);
+                    }
+                    result = {device, retired};
+                };
+                tx.oncomplete = () => { db.close(); resolve(result); };
+                tx.onabort = () => { db.close(); reject(Error()); };
+            };
+        });
+    }
+
+    const notice = t(
+        'Rinnova la chiave di questo browser per chat e gruppi. Gli altri vedranno un nuovo codice di sicurezza. Lo storico accessibile resta su questo dispositivo. La rotazione manuale non fornisce forward secrecy per singolo messaggio.',
+        'Replace this browser’s chat and group key. Others will see a new safety code. Accessible history stays on this device. Manual replacement does not provide per-message forward secrecy.',
+        'Замените ключ чатов и групп в этом браузере. Другие увидят новый код. Доступная история останется на устройстве. Ручная смена ключа не обеспечивает прямую секретность для каждого сообщения.');
+    const warning = t(
+        'Esporta prima le chiavi. I messaggi a scadenza, programmati, in transito o non accessibili potrebbero diventare illeggibili qui. Vuoi sostituire la chiave e ritirare quella precedente?',
+        'Export keys first. Expiring, scheduled, in-flight or inaccessible messages may become unreadable here. Replace the key and retire the previous one?',
+        'Сначала экспортируйте ключи. Исчезающие, отложенные, находящиеся в пути и недоступные сообщения могут стать нечитаемыми. Заменить ключ и удалить предыдущий?');
+    const interrupted = t(
+        'Rinnovo incompleto. Riprova qui per finire il trasferimento dello storico prima di rimuovere la vecchia chiave.',
+        'Replacement incomplete. Retry here to finish moving history before removing the old key.',
+        'Смена ключа не завершена. Повторите перенос истории до удаления старого ключа.');
+    const complete = t(
+        'Chiave rinnovata. Riapri le chat e verifica i nuovi codici. Chiavi dei messaggi conservate',
+        'Key replaced. Reopen chats and verify the new codes. Message keys kept',
+        'Ключ заменён. Откройте чаты заново и проверьте коды. Ключей сообщений сохранено');
+    let rotate;
+    if (replaceDevice) {
+        add(box,'p',notice,{className:'muted'});
+        rotate = add(box,'button',t('Rinnova chiave chat','Replace chat key','Сменить ключ чата'),
+            {id:'chatRotate',type:'button',className:'link'});
+        deviceTransition('check').then(pending => {
+            if (pending && !active) showError(interrupted);
+        }).catch(() => { rotate.disabled = true; });
+        rotate.onclick = async () => {
+            if (active || !window.confirm(warning)) return;
+            wipe();
+            const signal = begin();
+            try {
+                await replaceDevice(async publish => {
+                    signal.throwIfAborted();
+                    const {device, retired} = await deviceTransition('start');
+                    try {
+                        await publish(device);
+                        const {keys, unavailable} = await scan(signal,retired);
+                        if (unavailable) throw Error();
+                        if (keys.size) await mergeKeys(keys,signal);
+                        signal.throwIfAborted();
+                        await deviceTransition('finish',device.secretKey);
+                        status.textContent = complete + ' · ' + keys.size;
+                    } finally {
+                        retired.secretKey.fill(0);
+                        device.secretKey.fill(0);
+                    }
+                });
+            } catch { if (!signal.aborted) showError(interrupted); }
+            finally { finish(); }
+        };
+    }
+
+    async function scan(signal,retired) {
+        const keys = new Map();
+        let cursor = '', unavailable = 0;
+        do {
+            const response = await fetch('/web/chat/window' + cursor, {cache:'no-store', signal});
+            if (!response.ok) throw Error();
+            const page = await response.json();
+            if (!Array.isArray(page.items)) throw Error();
+            const results = await Promise.allSettled(page.items.map(row => recover(row,retired)));
+            for (const result of results) {
+                if (result.status === 'rejected') unavailable++;
+                else if (result.value) keys.set(...result.value);
+            }
+            signal.throwIfAborted();
+            if (keys.size > limit) throw Error(tooMany);
+            status.textContent = working + ' ' + keys.size;
+            if (!page.hasMore) break;
+            const next = '?' + new URLSearchParams({before:page.before, beforeId:page.beforeId});
+            if (!page.before || !page.beforeId || next === cursor) throw Error();
+            cursor = next;
+        } while (!signal.aborted);
+        return {keys,unavailable};
+    }
+
     save.onclick = async () => {
         wipe();
         const signal = begin();
         try {
-            const keys = new Map();
-            let cursor = '', unavailable = 0;
-            do {
-                const response = await fetch('/web/chat/window' + cursor, {cache:'no-store', signal});
-                if (!response.ok) throw Error();
-                const page = await response.json();
-                if (!Array.isArray(page.items)) throw Error();
-                const results = await Promise.allSettled(page.items.map(recover));
-                for (const result of results) {
-                    if (result.status === 'rejected') unavailable++;
-                    else if (result.value) keys.set(...result.value);
-                }
-                if (signal.aborted) return;
-                if (keys.size > limit) return showError(tooMany);
-                status.textContent = working + ' ' + keys.size;
-                if (!page.hasMore) break;
-                const next = '?' + new URLSearchParams({before:page.before, beforeId:page.beforeId});
-                if (!page.before || !page.beforeId || next === cursor) throw Error();
-                cursor = next;
-            } while (!signal.aborted);
+            const {keys,unavailable} = await scan(signal);
             if (!keys.size) return showError(empty);
             const key = await C.generateAesKey();
             const body = await pack(keys, key);
@@ -216,7 +313,7 @@ window.ChatArchive = (owner, t, recover) => {
             codeLabel.hidden = false;
             status.textContent = exported + ' · ' + keys.size + (unavailable ? ' · ' + skipped + ' ' + unavailable : '');
             download.click();
-        } catch { if (!signal.aborted) showError(errorText); }
+        } catch (error) { if (!signal.aborted) showError(error.message === tooMany ? tooMany : errorText); }
         finally { finish(); }
     };
     restore.onclick = async () => {

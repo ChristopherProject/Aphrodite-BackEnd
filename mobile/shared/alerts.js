@@ -55,7 +55,8 @@
             // An invalidated provider token can be replaced while the user
             // remains opted in. Explicit opt-out also revokes local consent.
             if (action === 'unsubscribe') localStorage.removeItem(key);
-            return (await request('/unsubscribe', {provider})).ok === true ? 'done' : 'error';
+            const device = action === 'invalidate' ? {provider,token:value} : {provider};
+            return (await request('/unsubscribe', device)).ok === true ? 'done' : 'error';
         }
         if (action === 'prepare') {
             if (!allowed()) return 'web';

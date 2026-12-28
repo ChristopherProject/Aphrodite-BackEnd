@@ -120,9 +120,8 @@ final class PhoneAlerts: NSObject, UIApplicationDelegate, UNUserNotificationCent
     }
 
     func pushRegistry(_ registry: PKPushRegistry, didInvalidatePushTokenFor type: PKPushType) {
-        guard type == .voIP else { return }
-        tokens["voip"] = nil
-        Task { _ = await session.send("invalidate", provider: "voip") }
+        guard type == .voIP, let token = tokens.removeValue(forKey: "voip") else { return }
+        Task { _ = await session.send("invalidate", provider: "voip", value: token) }
     }
 
     func userNotificationCenter(_ center: UNUserNotificationCenter,
@@ -249,6 +248,7 @@ final class PhoneAlerts: NSObject, UIApplicationDelegate, UNUserNotificationCent
         ring.answering = true
         session.showWeb()
         try? AVAudioSession.sharedInstance().setCategory(.playAndRecord, mode: .voiceChat, options: [.allowBluetooth])
+        if ring.connected { action.fulfill(); return }
         Task {
             if UIApplication.shared.applicationState != .active {
                 let content = UNMutableNotificationContent()
@@ -260,9 +260,12 @@ final class PhoneAlerts: NSObject, UIApplicationDelegate, UNUserNotificationCent
             }
             // Only a matching signed offer on an unlocked, visible page can
             // request media. CallKit may hand control back before SSE resumes.
+            var preparing = false
             while current === ring && ring.valid && !action.isComplete {
-                let state = await command("answer", ring)
+                let state = await command(preparing ? "state" : "answer", ring)
                 guard current === ring && !action.isComplete else { break }
+                if state == "preparing" { preparing = true }
+                if preparing && state == "waiting" { break }
                 if ["connecting", "in-call", "reconnecting"].contains(state) {
                     ring.connected = true
                     action.fulfill()
@@ -272,7 +275,7 @@ final class PhoneAlerts: NSObject, UIApplicationDelegate, UNUserNotificationCent
                 try? await Task.sleep(nanoseconds: 350_000_000)
             }
             if !action.isComplete { action.fail() }
-            if current === ring && !ring.connected { _ = await command("end", ring) }
+            if preparing && current === ring && !ring.connected { _ = await command("end", ring) }
             finish(ring, .failed)
         }
     }

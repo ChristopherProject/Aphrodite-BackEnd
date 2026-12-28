@@ -352,3 +352,22 @@ test('phone controls only answer the matching unlocked offer and preserve mute a
     assert.equal(control('end','1'), 'done');
     assert.equal(user.mic.stopped, true);
 });
+
+test('a cold-start ring cannot cover the unlock dialog and only a live call reappears', () => {
+    for (const cancelled of [false, true]) {
+        const window = Object.assign(new EventTarget(), {
+            APHRODITE:{meId:'alice'}, DevicePrivacy:{locked:true}, RTCPeerConnection:true
+        });
+        const user = loadCall({window});
+        const dialog = user.find('.call-overlay');
+        user.signal(offer);
+        assert.ok(!dialog.open);
+        user.find('#acceptBtn').click();
+        assert.equal(user.constraints.length, 0);
+        if (cancelled) user.signal({type:'hangup', callId:'1', from:'bob'});
+        window.DevicePrivacy.locked = false;
+        user.find('#screenGuard').dispatchEvent(new Event('close'));
+        assert.equal(!!dialog.open, !cancelled);
+        assert.equal(user.constraints.length, 0);
+    }
+});

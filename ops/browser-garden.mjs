@@ -1,5 +1,6 @@
 // Three registered people with no previous contact, on separate disposable replicas.
 import assert from 'node:assert/strict';
+import {setTimeout as delay} from 'node:timers/promises';
 import {chromium} from 'playwright';
 import {account} from './test-pair.mjs';
 
@@ -108,12 +109,21 @@ try {
     b.once('dialog',dialog=>dialog.accept());
     await action(b,'leave').click();
     await b.locator('#gardenDetail').waitFor({state:'hidden'});
-    await c.waitForFunction(async id => {
-        const res = await fetch('/web/personal/activity',{cache:'no-store'});
-        return res.ok && (await res.json()).some(e => e.kind === 'gardenAvailable' && e.room === id);
-    },next,{polling:1000,timeout:40000});
+    // Wait for the scheduled scan, not just for a Promise returned from a page predicate.
+    let alerts = [];
+    for (let attempt=0; attempt<40; attempt++) {
+        const res = await c.request.get(third.origin+'/web/personal/activity');
+        assert.equal(res.status(),200);
+        alerts = (await res.json()).filter(e => e.kind === 'gardenAvailable' && e.room === next);
+        if (alerts.length) break;
+        await delay(1000);
+    }
+    assert.equal(alerts.length,1,'One availability alert for the waiting account');
     const match = (await read(third)).events.find(e=>e.id===next);
-    assert.ok(match.opportunity && !match.joined && !match.watching && match.onlySolo);
+    assert.equal(match.opportunity,true,'Explore should highlight the alerted date');
+    assert.equal(match.joined,false,'No automatic booking');
+    assert.equal(match.watching,false,'The one-shot subscription has been used');
+    assert.equal(match.onlySolo,true,'The booking kept its solo quota');
     console.log('GARDEN_DISCOVERY_OK opt_in icebreakers encounters waitlist solo_alert no_auto_booking');
     console.log('GARDEN_OK signup discovery area solo_booking reminder weekly_rebooking check_in group_chat opt_in_report reciprocal_contact calendar deep_link');
 } finally { await browser.close(); }

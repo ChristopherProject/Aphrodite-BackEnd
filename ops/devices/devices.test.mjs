@@ -162,7 +162,7 @@ test('release check joins revision, single-host measurements, phone results and 
         'STAGING_REVISION ' + revision,
         'VPS_RECOVERY_OK garden gridfs keyring login elapsed_ms=54000',
         'VPS_OK prod tls keyring mongo_authenticated gridfs turn_listener no_redis no_s3 offline_import backup restore',
-        'GARDEN_SINGLE_OK users=2 jvms=1 journey_ms=6112',
+        'GARDEN_SINGLE_OK users=3 jvms=1 journey_ms=6112',
         'STACK_LOAD users=12 lanes=24 replicas=1 count=720 p50_ms=112.2 p95_ms=300.0 p99_ms=400.0 writes=120 rps=80.0',
         'GARDEN_BOOKINGS users=12 accepted=5 solo=2 conflicts=6 released=5 count=11 p50_ms=20.0 p95_ms=25.0 p99_ms=25.0',
         'STAGING_COMPLETE'

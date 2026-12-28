@@ -100,6 +100,32 @@ class NativePushIntegrationTest {
     }
 
     @Test
+    void loginSkipsTheNewDeviceAndAnExpiredFamilyStopsDeliveryBeforeTtlCleanup() throws Exception {
+        service.subscribe("bob", "phone", new NativePushService.Device("apns", token, "en"));
+        service.subscribe("bob", "tablet", new NativePushService.Device("fcm", token, "it"));
+        service.login(new WebPushService.SignIn("bob", "tablet"));
+        verify(gateway, timeout(4000)).send("apns", token, "en", Map.of("kind", "login"));
+        var queued = devices.find(eq("provider", "apns")).first();
+        db.getCollection(CollectionNames.REFRESH_TOKENS).updateOne(eq("family_id", "phone"),
+                new Document("$set", new Document("idle_until", 0L)));
+        service.deliver(queued, "message", null);
+        assertEquals(1, devices.countDocuments());
+        assertEquals("tablet", devices.find().first().getString("family_id"));
+        verify(gateway, times(1)).send(anyString(), anyString(), anyString(), anyMap());
+    }
+
+    @Test
+    void aMutedConversationIsSilentAndAnUnmutedSenderIsNotNamedInThePayload() throws Exception {
+        service.subscribe("bob", "phone", new NativePushService.Device("fcm", token, "it"));
+        when(preferences.isMuted("bob", "muted")).thenReturn(true);
+        service.message(new WebPushService.DirectMessage("bob", "muted"));
+        verify(preferences, timeout(4000)).isMuted("bob", "muted");
+        service.message(new WebPushService.DirectMessage("bob", "alice"));
+        verify(gateway, timeout(4000)).send("fcm", token, "it", Map.of("kind", "message"));
+        verify(gateway, times(1)).send(anyString(), anyString(), anyString(), anyMap());
+    }
+
+    @Test
     void alertsAndCallsUseSeparateAppleRegistrationsAndRespectTheServerDeadline() throws Exception {
         var events = new RealtimeNotifier(mock(SseSignalingHub.class), Optional.empty(), Optional.empty());
         events.setApplicationEventPublisher(event -> {

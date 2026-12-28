@@ -67,6 +67,13 @@
     connectSignaling();
     wireContactButtons();
 
+    // Keep the lock modal interactive when a suspended phone receives an
+    // offer. A remote hangup or timeout during unlock leaves nothing to show.
+    document.querySelector('#screenGuard')?.addEventListener('close', () => {
+        if (!active || overlay.open || window.DevicePrivacy?.locked) return;
+        overlay.showModal();
+        if (active.state === 'incoming') overlay.querySelector('.call-card').focus();
+    });
     acceptBtn.addEventListener('click', acceptIncomingCall);
     rejectBtn.addEventListener('click', rejectIncomingCall);
     hangupBtn.addEventListener('click', hangup);
@@ -279,7 +286,7 @@
         call.previousFocus = document.activeElement;
         document.dispatchEvent(new Event('aphrodite-call-start'));
         // Avoid accepting an incoming call with a keystroke meant for the chat.
-        overlay.showModal();
+        if (!window.DevicePrivacy?.locked) overlay.showModal();
         show(call, offer ? 'incoming' : 'preparing');
         armDeadline(call, offer ? RING_SECONDS * 1000 : 60000);
         return call;
@@ -376,7 +383,7 @@
 
     async function acceptIncomingCall() {
         const call = active;
-        if (call?.state !== 'incoming') return;
+        if (call?.state !== 'incoming' || window.DevicePrivacy?.locked) return;
         show(call, 'preparing');
         try {
             if (!await acquire(call)) return;

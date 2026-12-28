@@ -68,11 +68,12 @@
             && e.start + e.duration*60000 > now - 30*86400000) : [];
         const series = new Set(previous.map(e => e.series).filter(Boolean));
         const topics = new Set(previous.map(e => e.interest));
-        const reason = e => !canBook(e) ? '' : series.has(e.series) ? 'Di nuovo nello stesso gruppo'
+        const reason = e => !canBook(e) ? '' : e.opportunity ? 'Posto segnalato' : series.has(e.series) ? 'Di nuovo nello stesso gruppo'
             : topics.has(e.interest) ? 'Simile a un incontro a cui hai partecipato'
             : interests.includes(e.interest) ? 'Tra i tuoi interessi' : '';
         const rank = e => {
             if (!e.remaining && !e.joined) return e.watching ? 9 : 10;
+            if (e.opportunity) return -1;
             if (e.start <= now + 900000) return 0;
             return (new Date(e.start).toDateString() === today ? 1 : 5) +
                 (canBook(e) && series.has(e.series) ? 0 : canBook(e) && topics.has(e.interest) ? 1 :

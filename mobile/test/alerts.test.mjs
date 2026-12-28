@@ -90,7 +90,8 @@ test('expired or mismatched calls never reach media, early decline only rejects 
 test('PushKit invalidation does not silently withdraw ordinary APNs consent', async () => {
     const {run,requests} = page();
     await run('prepare','apns');
-    assert.equal(await run('invalidate','voip'), 'done');
+    assert.equal(await run('invalidate','voip','old'), 'done');
     assert.equal(requests[1].path, '/web/push/native/unsubscribe');
+    assert.deepEqual(JSON.parse(requests[1].body), {provider:'voip',token:'old'});
     assert.equal(await run('subscribe','apns','next'), 'done');
 });

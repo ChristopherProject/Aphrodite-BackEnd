@@ -334,6 +334,29 @@ class GardenIntegrationTest {
         assertEquals(0,db.getCollection("activity").countDocuments(eq("owner","d")));
     }
 
+    @Test void failedNotificationCanResumeAndRewatchingALaterReleaseWorks() {
+        var watches = new GardenWatches(db);
+        var id = create(2,1);
+        garden.join("b",id);
+        garden.waitlist("c",id,true,false);
+        garden.leave("b",id);
+        assertThrows(IllegalStateException.class, () -> watches.dispatch(now,(room,user) -> {
+            throw new IllegalStateException("interrupted");
+        }));
+        watches.dispatch(now+500,(room,user) -> fail("overlapping lease"));
+        var received = new ArrayList<String>();
+        watches.dispatch(now+61_000,(room,user) -> received.add(user));
+        assertEquals(List.of("c"),received);
+        for (int i=0; i<2; i++) {
+            garden.join("b",id);
+            garden.waitlist("c",id,true,false);
+            assertFalse(garden.overview("c").events().get(0).opportunity());
+            garden.leave("b",id);
+            garden.opportunities();
+            assertTrue(garden.overview("c").events().get(0).opportunity());
+        }
+    }
+
     @Test void expiredRemovedBlockedAndWithdrawnWatchesDoNotNotify() {
         String id = create(2,1);
         garden.join("b",id);

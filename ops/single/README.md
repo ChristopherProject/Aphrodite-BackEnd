@@ -184,7 +184,7 @@ images. Leave loopback ports 8080, 8081 and 8025 free.
 The script starts a fresh development Compose project with one application
 JVM, MongoDB/GridFS and a temporary Mailpit test inbox. Two loopback listeners
 reach the same JVM so [the existing browser journey](../browser-garden.mjs)
-can use two isolated browser profiles. The exercise uses synthetic signups
+can use three isolated browser profiles. The exercise uses synthetic signups
 and disposable data. It requires no application secrets, public traffic,
 Redis, external mail delivery or extra production services. The project
 and its volumes are removed on exit.

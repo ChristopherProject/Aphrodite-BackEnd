@@ -34,7 +34,7 @@ public class AccountArchive {
     static Document profile(Document user) {
         Document result = new Document();
         for (String key : List.of("_id", "username", "number", "recovery_email", "biography", "profile_pic",
-                "last_seen", "friends", "enemies", "contact_requests", "garden_interests", "garden_intent")) {
+                "last_seen", "friends", "enemies", "contact_requests", "garden_interests", "garden_intent", "garden_suggestions")) {
             if (user.containsKey(key)) result.put(key, user.get(key));
         }
         Document privacy = user.get("privacy", new Document());
@@ -78,6 +78,8 @@ public class AccountArchive {
                     "from", "to", "mode", "created_at", "answered_at", "updated_at", "status");
             rows(out, "groups", GROUPS, eq("members", id), null, "name", "description", "is_channel", "owner_id",
                     "garden.start", "garden.interest", "garden.duration", "garden.cancelled", "garden.area");
+            rows(out, "gardenWatches", GardenWatches.COLLECTION, and(eq("owner",id),gt("expires",new Date())),
+                    row -> row.remove("_id"), "room","topic","area","solo","expires");
             rows(out, "gardenSurvey", GardenSurvey.STUDY, eq("_id",id), null,
                     "since","answered7","answered30","wave7","wave30");
             rows(out, "posts", PostRepository.COLLECTION, eq("author_id", id), null,

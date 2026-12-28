@@ -23,7 +23,7 @@ function assess(summary, reviews, phones) {
         gaps.push('staging/stack');
     if (!elapsed || !positive(reviews.maxRehearsalMs) || Number(elapsed) > reviews.maxRehearsalMs)
         gaps.push('staging/recovery');
-    if (!/^GARDEN_SINGLE_OK users=2 jvms=1 journey_ms=[1-9]\d*$/.test(journey)) gaps.push('staging/journey');
+    if (!/^GARDEN_SINGLE_OK users=3 jvms=1 journey_ms=[1-9]\d*$/.test(journey)) gaps.push('staging/journey');
     if (!p95 || !positive(reviews.maxP95Ms) || Number(p95) <= 0 || Number(p95) > reviews.maxP95Ms)
         gaps.push('staging/load');
     if (!/^GARDEN_BOOKINGS users=12 accepted=5 solo=2 conflicts=6 released=5 count=11 p50_ms=\d+\.\d p95_ms=\d+\.\d p99_ms=\d+\.\d$/.test(bookings))

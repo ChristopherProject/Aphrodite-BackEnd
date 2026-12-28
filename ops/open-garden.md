@@ -66,6 +66,46 @@ with this same HTTPS host. Start with a verified off-host backup.
    the group's existing chat remain available. Dismissing a case or marking
    it resolved on its own does not cancel anything.
 
+## Tonight, waitlists and meeting people
+
+* **Tonight** uses the selected topic and area, or any if blank. The first
+  eligible live or upcoming date before the viewer's next local midnight
+  generates one private alert. The server computes that deadline from the
+  browser's IANA time zone, including clock changes. No public presence
+  flag, automatic direct message, location permission or booking is involved.
+  Change filters by turning off the active alert and starting a new one.
+* **Waitlist** appears on sold-out dates and when all open seats are held
+  for solo guests. Choose whether a solo place counts. Each person gets one
+  notice when eligible. Order confers no priority. Recheck availability
+  and confirm a normal booking to claim a seat. Cancel a watch from Calendar.
+  Multiple eligible watchers may get an alert about the same place.
+* **Icebreakers** are local, editable suggestions while the event room is
+  open to writers. Cycle three questions for its topic, insert one into an
+  empty draft and choose whether to send it through normal group encryption.
+* **People** lists checked-in people from your own non-cancelled dates,
+  most recent shared meeting first. Both people must have checked in.
+  Leaving, blocking and changes in visibility affect the list. Reopening
+  a date sends no request. A private conversation still needs mutual consent.
+* **Host attendance** counts finished dates with at least one guest on
+  the roster in the last 90 days. A confirmed meeting requires both host
+  and guest check-in. Cancellations count only in the denominator. The app
+  excludes handovers recorded since this release and shows aggregate counts
+  once three dates qualify. The count can change after departures. It
+  measures recorded check-ins, without verifying presence or personal safety.
+* **Suggestions** are computed on the device from attended, completed dates
+  in the past 30 days. Within today and later dates, returning series
+  take precedence over a past topic, then explicit interests. Live dates
+  and active seat alerts take priority. Disable suggestions in preferences.
+  Ranking and People never read surveys, chats, call records or GPS.
+
+Watches expire at midnight or the event end. MongoDB TTL handles cleanup.
+The JVM checks every 15 seconds, including seats released from outside
+Garden. The in-app activity link opens the date. Optional browser push and
+[native alerts](native-push.md) use generic text. Delivery timing depends on
+the device and provider. Expired and blocked opportunities are filtered
+before opening the event. Watch settings are server-side metadata, included
+in the owner's account export and removed on deletion.
+
 ## Follow-up and interpretation
 
 In invitation mode new verified registrations enter the pilot. Existing
@@ -101,7 +141,9 @@ These records and event metadata live outside message encryption.
 |---|---|
 | GET /web/garden | Personal calendar, interests, discovery, optional question |
 | GET /web/garden/profile/{id} | Public intent and own interests |
-| POST /web/garden/profile | Save interests and optional intent |
+| POST /web/garden/profile | Save interests, optional intent and optional boolean `suggestions` |
+| POST /web/garden/tonight | `{"enabled":true,"topic":"gaming","area":"bergamo","solo":true,"zone":"Europe/Rome"}` or `{"enabled":false}` |
+| POST /web/garden/events/{id}/waitlist | `{"enabled":true,"solo":false}` or `{"enabled":false}` |
 | POST /web/garden/events | Create 1–8 weekly dates, 2–12 seats including host, 15–240 minutes. Send start in epoch milliseconds and the host time zone. Optional `area` is `online` (default), `milano` or `bergamo`. Optional `soloSeats` is 0 through capacity minus 1. |
 | POST /web/garden/events/{id}/join or /leave | Reserve or release a seat. Send `{"solo":true}` on join to take a reserved seat. No body selects an ordinary seat. Check `remaining`, `soloRemaining` and `onlySolo` before offering the action. |
 | POST /web/garden/events/{id}/attend or /cancel | Check in or cancel as host |
@@ -112,7 +154,7 @@ These records and event metadata live outside message encryption.
 | GET or POST /web/admin/garden/invitations | List slots or issue a code, admin only |
 | POST /web/admin/garden/invitations/{ref}/revoke | Withdraw one unused code, admin only |
 
-Web links `/garden?view=create`, `/garden?view=preferences` and
+`/garden?view=met` opens People. Web links `/garden?view=create`, `/garden?view=preferences` and
 `/garden?view=survey` open the corresponding dialog when available.
 
 Booking compares the full roster and solo allocations in the same group document.

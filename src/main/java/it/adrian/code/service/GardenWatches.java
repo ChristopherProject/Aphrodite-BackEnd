@@ -16,6 +16,7 @@ import java.util.function.BiConsumer;
 
 import static com.mongodb.client.model.Filters.*;
 import static com.mongodb.client.model.Projections.include;
+import static com.mongodb.client.model.Updates.set;
 import static it.adrian.code.repository.CollectionNames.*;
 import static it.adrian.code.service.GardenService.*;
 
@@ -99,7 +100,8 @@ final class GardenWatches {
     // One batch of event and account reads per tick, including seats released by moderation,
     // group departures and account deletion outside the Garden booking controller.
     void dispatch(long now, BiConsumer<Document,String> notify) {
-        var pending = watches.find(gt("expires",new Date(now))).into(new ArrayList<>());
+        var ready = or(exists("processingUntil",false),lte("processingUntil",now));
+        var pending = watches.find(and(gt("expires",new Date(now)),ready)).into(new ArrayList<>());
         if (pending.isEmpty()) return;
         var ids = new HashSet<String>();
         var members = new HashSet<String>();
@@ -130,8 +132,12 @@ final class GardenWatches {
             }
             if (room == null || !matches(watch,room,people,now)) continue;
             // A cancellation or a changed preference wins over a stale scan.
-            if (watches.deleteOne(current).getDeletedCount() == 1
-                    && sent.add(key(me,room.getString("_id")))) notify.accept(room,me);
+            // A lease allows the next scan to retry a failed write after a restart.
+            // The activity upsert also deduplicates an interrupted delivery.
+            if (watches.updateOne(and(current,ready),set("processingUntil",now+60_000L)).getMatchedCount() == 1) {
+                if (sent.add(key(me,room.getString("_id")))) notify.accept(room,me);
+                watches.deleteOne(current);
+            }
         }
     }
 
@@ -145,17 +151,19 @@ final class GardenWatches {
     // Availability is the only non-member alert. Recheck visibility at read time, even
     // when the user has since blocked someone other than the organizer.
     static Set<String> visibleAlerts(MongoDatabase db, String me, List<Document> alerts) {
-        var wanted = new HashSet<String>();
-        for (var alert : alerts) if (KIND.equals(alert.getString("kind"))) wanted.add(alert.getString("room"));
+        var wanted = new HashMap<String,String>();
+        for (var alert : alerts) if (KIND.equals(alert.getString("kind")))
+            wanted.put(alert.getString("room"),alert.getString("actor"));
         if (wanted.isEmpty()) return Set.of();
-        var rows = db.getCollection(GROUPS).find(in("_id",wanted))
+        var rows = db.getCollection(GROUPS).find(in("_id",wanted.keySet()))
                 .projection(include("members","garden","owner_id")).into(new ArrayList<>());
         var members = new HashSet<String>();
         members.add(me);
         for (var room : rows) members.addAll(ids(room,"members"));
         var people = profiles(db.getCollection(USERS),members);
         var result = new HashSet<String>();
-        for (var room : rows) if (visible(room,me,people,System.currentTimeMillis()))
+        for (var room : rows) if (Objects.equals(wanted.get(room.getString("_id")),room.getString("owner_id"))
+                && visible(room,me,people,System.currentTimeMillis()))
             result.add(room.getString("_id"));
         return result;
     }

@@ -74,7 +74,8 @@ public class GardenService {
     public record Event(String id, String title, String task, String interest, long start, int duration, int capacity,
                         int remaining, boolean micOptional, String series, String hostId, String host, boolean joined,
                         boolean attended, boolean remind, boolean cancelled, List<Person> people,
-                        String area, int soloRemaining, boolean onlySolo, boolean watching, boolean watchSolo, boolean opportunity, Reliability reliability) {}
+                        String area, int soloRemaining, boolean onlySolo, boolean watching, boolean watchSolo,
+                        boolean opportunity, Reliability reliability) {}
     public record Tonight(boolean enabled, String topic, String area, boolean solo, String zone) {}
     public record Availability(String topic, String area, boolean solo, long expires) {}
     public record Reliability(int confirmed, int dates) {}
@@ -121,20 +122,21 @@ public class GardenService {
 
     public void preferences(String me, Profile profile) {
         if (profile.intent() == null || !INTENTS.contains(profile.intent())) throw ApiException.badRequest("invalid intent");
-        users.updateOne(eq("_id", me), combine(set("garden_intent", profile.intent()),
-                set("garden_interests", topics(profile.interests())),
-                set("garden_suggestions", !Boolean.FALSE.equals(profile.suggestions()))));
+        var changes = new ArrayList<Bson>(List.of(set("garden_intent",profile.intent()),
+                set("garden_interests",topics(profile.interests()))));
+        if (profile.suggestions() != null) changes.add(set("garden_suggestions",profile.suggestions()));
+        users.updateOne(eq("_id",me),combine(changes));
     }
 
     public Overview overview(String me) {
         long now = System.currentTimeMillis();
         var subscriptions = watches.mine(me,now);
-        var all = subscriptions.remove("");
+        var availability = subscriptions.remove("");
         var alerts = new HashSet<String>();
         for (var item : activity.find(and(eq("owner",me),eq("kind",GardenWatches.KIND))).projection(include("room")))
             alerts.add(item.getString("room"));
-        var tonight = all == null ? null : new Availability(all.getString("topic"),all.getString("area"),
-                all.getBoolean("solo"),all.getDate("expires").getTime());
+        var tonight = availability == null ? null : new Availability(availability.getString("topic"),
+                availability.getString("area"),availability.getBoolean("solo"),availability.getDate("expires").getTime());
         var rows = new LinkedHashMap<String,Document>();
         for (var room : rooms.find(and(eq("members",me), gt("garden.end", now - 30 * DAY)))
                 .sort(Indexes.ascending("garden.start")).limit(500)) rows.put(room.getString("_id"), room);
@@ -185,7 +187,8 @@ public class GardenService {
                     !joined && remaining > 0 && alerts.contains(row.getString("_id")), reliability.get(owner)));
         }
         cards.sort(Comparator.comparingLong(Event::start));
-        return new Overview(ids(self,"garden_interests"), intent(self), cards, surveys.question(me, now), tonight,self.getBoolean("garden_suggestions",true));
+        return new Overview(ids(self,"garden_interests"), intent(self), cards, surveys.question(me, now),
+                tonight,self.getBoolean("garden_suggestions",true));
     }
 
     // Only completed dates with a guest count. A host needs a second check-in for
@@ -230,6 +233,8 @@ public class GardenService {
         members.add(me);
         if (!GardenWatches.visible(row,me,profiles(members),System.currentTimeMillis())) throw missing();
         if (GardenWatches.available(row,solo)) throw conflict();
+        // A newly full date can be watched again after the first alert.
+        activity.deleteOne(and(eq("owner",me),eq("room",id),eq("kind",GardenWatches.KIND)));
         watches.save(me,id,solo,"","",new Date(row.get("garden",Document.class).getLong("end")));
     }
 
