@@ -9,7 +9,7 @@ const source = readFileSync(join(__dirname, '../../main/resources/static/js/call
 const settle = () => new Promise(resolve => setImmediate(resolve));
 const offer = { type: 'incoming-offer', from: 'bob', callId: '1', sdp: { type: 'offer', sdp: 'm=audio 9 RTP/SAVPF 111' } };
 
-function loadCall({ capture, deliver, ...extra } = {}) {
+function loadCall({ capture, deliver, ringSeconds, ...extra } = {}) {
     const nodes = {};
     function element() {
         return Object.assign(new EventTarget(), {
@@ -42,7 +42,8 @@ function loadCall({ capture, deliver, ...extra } = {}) {
     vm.runInNewContext(source, {
         window: Object.assign(new EventTarget(), { APHRODITE: { meId: 'alice' }, RTCPeerConnection: Peer }),
         document: Object.assign(new EventTarget(), {
-            body, createElement: element, querySelector: find, querySelectorAll: () => []
+            body, createElement: element, querySelector: find, querySelectorAll: () => [],
+            currentScript: { dataset: { ringSeconds } }
         }),
         navigator: { mediaDevices: { getUserMedia(opts) {
             constraints.push(opts);
@@ -168,6 +169,18 @@ test('rejecting an offer and declining a second caller while busy never open the
     await settle();
     assert.deepEqual(requests, ['/web/call/2/answer?accept=false', '/web/call/1/answer?accept=false']);
     assert.deepEqual(constraints, []);
+});
+
+test('an unanswered offer uses the server ringing deadline and leaves the microphone closed', async () => {
+    const timers = [];
+    const user = loadCall({ ringSeconds: '95', setTimeout: (callback, delay) => timers.push({ callback, delay }) });
+    user.signal(offer);
+    assert.equal(timers[0].delay, 95000);
+    timers[0].callback();
+    await settle();
+    assert.equal(user.find('.call-overlay').open, false);
+    assert.deepEqual(user.requests, ['/web/call/1/end']);
+    assert.deepEqual(user.constraints, []);
 });
 
 test('dismissing the incoming dialog declines without accessing the microphone', async () => {

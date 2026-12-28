@@ -2,6 +2,7 @@
 (function () {
     if (!window.APHRODITE || !window.APHRODITE.meId) return;
 
+    const RING_SECONDS = Number(document.currentScript?.dataset.ringSeconds) || 60;
     const INITIAL_RETRY_MS = 2000;
     const MAX_RETRY_MS = 20000;
 
@@ -181,7 +182,7 @@
         // Avoid accepting an incoming call with a keystroke meant for the chat.
         overlay.showModal();
         show(call, offer ? 'incoming' : 'preparing');
-        armDeadline(call, 60000);
+        armDeadline(call, offer ? RING_SECONDS * 1000 : 60000);
         return call;
     }
 
@@ -245,7 +246,7 @@
             if (!data.ok || !data.call_id) return fail(call, 'unavailable');
             call.id = data.call_id;
             if (active !== call) return endRemote(call);
-            armDeadline(call, (data.ring_seconds || 60) * 1000);
+            armDeadline(call, (data.ring_seconds || RING_SECONDS) * 1000);
             show(call, 'outgoing');
             await connectMedia(call);
         } catch (_) {

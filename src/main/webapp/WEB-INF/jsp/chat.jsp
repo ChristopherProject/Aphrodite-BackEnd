@@ -50,6 +50,6 @@
 <script src="/js/i18n.js"></script>
 <script src="/js/chat-history.js"></script>
 <script src="/js/chat.js"></script>
-<script src="/js/call.js"></script>
+<script src="/js/call.js" data-ring-seconds="${callRingSeconds}"></script>
 </body>
 </html>

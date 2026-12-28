@@ -50,7 +50,8 @@ Run `docker compose down` to stop it and retain the data volumes.
 ## Voice and video calls
 
 Open `/chat` as two mutual contacts in separate browser profiles on localhost
-or over HTTPS. Keep both chats open. Click the **phone** next to a contact
+or over HTTPS. Keep one chat tab open per account, since call signaling selects
+a single active stream. Click the **phone** next to a contact
 for two-way live audio, allow microphone access and choose **Answer** on the
 other side. Only the **camera** button requests video. Use **Mute** to silence
 your microphone or **Play audio** if the browser blocks playback.

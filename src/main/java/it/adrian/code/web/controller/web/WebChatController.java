@@ -1,6 +1,7 @@
 package it.adrian.code.web.controller.web;
 
 import com.fasterxml.jackson.databind.JsonNode;
+import it.adrian.code.service.CallService;
 import it.adrian.code.service.ChatHistoryService;
 import it.adrian.code.service.ChatService;
 import it.adrian.code.service.MediaService;
@@ -35,6 +36,7 @@ import java.util.Map;
 @RequiredArgsConstructor
 public class WebChatController {
 
+    private final CallService calls;
     private final ChatService chat;
     private final ChatHistoryService history;
     private final SocialService social;
@@ -51,6 +53,7 @@ public class WebChatController {
     public String chatView(@AuthUser AuthenticatedUser caller, Model model) {
         model.addAttribute("me", users.me(caller.username()));
         model.addAttribute("friends", social.friendsOf(caller.userId()));
+        model.addAttribute("callRingSeconds", calls.ringSeconds());
         return "chat";
     }
 
