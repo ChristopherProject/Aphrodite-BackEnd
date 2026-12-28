@@ -198,3 +198,20 @@
     .garden-welcome h1 { max-width: 80%; line-height: 1.13; }
     .garden-banner svg { mask-image: linear-gradient(to right, transparent, black 80%); }
 }
+
+.garden-nav { flex-wrap: wrap; }
+.garden-availability, .garden-encounter {
+    display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between;
+    gap: 12px; border-radius: 16px; padding: 18px; margin: 12px 0;
+    background: var(--surface); border: 1px solid var(--border);
+}
+.garden-availability > div, .garden-encounter > div { flex: 1 1 300px; min-width: 0; }
+.garden-availability h2 { font-size: 18px; margin: 0; }
+.garden-availability p, .garden-encounter p { font-size: 14px; color: var(--garden-ink); line-height: 1.45; margin: 5px 0; }
+.garden-availability .garden-line { display: flex; align-items: center; gap: 8px; font-size: 14px; cursor: pointer; min-height: 36px; }
+.garden-availability [role=status]:empty { display: none; }
+.garden-availability [role=status] { color: var(--danger); flex-basis: 100%; }
+@media (max-width: 500px) {
+    .garden-availability button, .garden-encounter button { width: 100%; }
+    .garden-nav button { font-size: 14px; padding-inline: 8px; }
+}

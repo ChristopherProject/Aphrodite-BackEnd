@@ -78,3 +78,35 @@ test('Open Garden resources cover the same labels across all supported languages
     assert.deepEqual(labels[0], labels[1]);
     assert.deepEqual(labels[1], labels[2]);
 });
+
+test('discovery includes full dates after bookable ones, calendar keeps active watches only', () => {
+    const rows = [meeting('full',20,{remaining:0}),meeting('open',60),meeting('held',25,{remaining:0,watching:true}),
+        meeting('gone',-80,{remaining:0,watching:true}),meeting('alert',90,{opportunity:true})];
+    const ids = calendar => visible(rows,[],'',calendar,now,'',false,true).map(e => e.id);
+    assert.deepEqual(ids(false),['alert','open','held','full']);
+    assert.deepEqual(ids(true),['held']);
+});
+
+test('experience ranks series then topics, excludes unconfirmed, stale and cancelled events and respects opt out', () => {
+    const {experience} = require('../../main/resources/static/js/garden-model.js');
+    const rows = [meeting('previous',-90,{attended:true,joined:true}),
+        meeting('cancel',-80,{interest:'art',series:'x',cancelled:true,attended:true}),
+        meeting('skipped',-90,{interest:'music',series:'y',joined:true}),
+        meeting('expired',-31*1440,{interest:'books',series:'z',attended:true}),
+        meeting('near',20,{interest:'art',series:'x'}),meeting('music',30,{interest:'music',series:'y'}),
+        meeting('books',40,{interest:'books',series:'z'}),meeting('game',90,{series:'new'}),meeting('series',120)];
+    const ids = on => visible(rows,['art'],'',false,now,'',false,true,on).map(e => e.id);
+    assert.deepEqual(ids(true),['series','game','near','music','books']);
+    assert.deepEqual(ids(false),['near','music','books','game','series']);
+    assert.equal(experience(rows,now)(rows[7]),'similar');
+    assert.equal(experience(rows,now)(rows[8]),'sameSeries');
+});
+
+test('people met requires both check-ins, deduplicates by most recent meeting and skips closed access', () => {
+    const {encounters} = require('../../main/resources/static/js/garden-model.js');
+    const common = {joined:true,attended:true,people:[{id:'me',attended:true},{id:'a',attended:true},{id:'b',attended:false}]};
+    const rows = [meeting('first',-500,common), meeting('last',-80,common), meeting('gone',-40,{...common,cancelled:true}),
+        meeting('left',-30,{...common,joined:false}),meeting('absent',-20,{...common,attended:false}),
+        meeting('expired',-32*1440,{...common,people:[{id:'c',attended:true}]})];
+    assert.deepEqual(encounters(rows,'me',now).map(r => [r.person.id,r.event.id]),[['a','last']]);
+});

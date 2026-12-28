@@ -44,7 +44,7 @@ public class WebPushService {
     public record DirectMessage(String recipientId, String senderId) {}
     public record ContactRequest(String recipientId, String senderId) {}
     public record SignIn(String owner, String newFamily) {}
-    enum Kind { MESSAGE, CALL, REQUEST, LOGIN }
+    enum Kind { MESSAGE, CALL, REQUEST, LOGIN, GARDEN }
 
     private static final int MAX_DEVICES = 8;
     private static final Set<String> PROVIDERS = Set.of("fcm.googleapis.com", "updates.push.services.mozilla.com",
@@ -148,6 +148,11 @@ public class WebPushService {
     }
 
     @EventListener
+    public void opportunity(NativePushService.GardenAlert event) {
+        schedule(event.recipient(),null,Kind.GARDEN);
+    }
+
+    @EventListener
     public void requestReceived(ContactRequest event) {
         schedule(event.recipientId(), event.senderId(), Kind.REQUEST);
     }
@@ -173,7 +178,7 @@ public class WebPushService {
         if (keys == null || owner.equals(peer) || workers.isShutdown()) return;
         workers.execute(() -> {
             try {
-                if (kind != Kind.CALL && state.isMuted(owner, peer)) return;
+                if (kind != Kind.CALL && peer != null && state.isMuted(owner, peer)) return;
                 if (kind == Kind.REQUEST && accounts.countDocuments(and(eq("_id", owner),
                         eq("contact_requests", peer), ne("enemies", peer))) == 0) return;
                 for (Document row : devices.find(eq("owner", owner)).limit(MAX_DEVICES)) send(row, peer, kind);
@@ -192,6 +197,7 @@ public class WebPushService {
     }
 
     static Map<String, String> payload(Kind kind, String peer, String lang) {
+        if (kind == Kind.GARDEN) return Map.of("kind", "garden", "lang", lang);
         if (kind == Kind.LOGIN) return Map.of("kind", "login", "lang", lang);
         if (kind == Kind.REQUEST) return Map.of("kind", "request", "lang", lang);
         return Map.of("kind", kind == Kind.CALL ? "call" : "message", "peer", peer, "lang", lang);

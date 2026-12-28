@@ -38,6 +38,7 @@
         <div class="garden-nav">
             <button id="gardenExplore" type="button" aria-pressed="true"><spring:message code="ui.garden.explore"/></button>
             <button id="gardenCalendar" type="button" aria-pressed="false"><spring:message code="ui.garden.calendar"/></button>
+            <button id="gardenMet" type="button" aria-pressed="false"><spring:message code="ui.garden.met"/></button>
             <button id="gardenTune" type="button" title="<spring:message code='ui.garden.profile'/>" aria-label="<spring:message code='ui.garden.profile'/>">
                 <svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M3 7h3m5 0h10M3 17h10m5 0h3"/><circle cx="8.5" cy="7" r="2.5"/><circle cx="15.5" cy="17" r="2.5"/></svg>
                 <span><spring:message code="ui.garden.interests"/></span>
@@ -55,6 +56,15 @@
                 </select>
                 <label class="garden-line"><input id="gardenTonight" type="checkbox"><spring:message code="ui.garden.todayOnly"/></label>
             </div>
+            <section id="gardenAvailability" class="garden-availability">
+                <div>
+                    <h2><spring:message code="ui.garden.tonight"/></h2>
+                    <p id="gardenWatchHint"></p>
+                    <label class="garden-line" id="gardenSoloLabel"><input type="checkbox" id="gardenWatchSolo"><spring:message code="ui.garden.includeSolo"/></label>
+                </div>
+                <button type="button" class="garden-button" id="gardenWatch" disabled></button>
+                <span role="status"></span>
+            </section>
         </div>
         <p id="gardenStatus" role="status"><spring:message code="ui.feed.loading"/></p>
         <button id="gardenRetry" class="garden-button" type="button" hidden><spring:message code="ui.garden.refresh"/></button>
@@ -148,6 +158,7 @@
             </select>
             <small><spring:message code="ui.garden.visibility"/></small>
         </label>
+        <label class="garden-line"><input type="checkbox" id="gardenSuggest"><spring:message code="ui.garden.suggest"/></label>
         <p role="status"></p>
         <button type="submit" class="primary"><spring:message code="ui.garden.save"/></button>
     </form>

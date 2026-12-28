@@ -9,6 +9,7 @@ public final class CollectionNames {
     public static final String GROUPS = "groups";
     public static final String STICKERS = "stickers";
     public static final String SYSTEM_ICONS = "system_icons";
+    public static final String NATIVE_PUSH = "native_push";
     public static final String PENDING_REGISTRATIONS = "pending_registrations";
     public static final String REFRESH_TOKENS = "refresh_tokens";
     public static final String PENDING_LOGINS = "pending_logins";

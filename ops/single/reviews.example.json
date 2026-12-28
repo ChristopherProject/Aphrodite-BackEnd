@@ -1,0 +1,10 @@
+{
+  "revision": "",
+  "maxRehearsalMs": null,
+  "maxP95Ms": null,
+  "independentReview": null,
+  "capacityReview": null,
+  "moderatorReview": null,
+  "staticKeyLimitsAccepted": false,
+  "cleanupConfirmed": false
+}

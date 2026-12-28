@@ -45,13 +45,39 @@ window.ChatE2EE = (() => {
 
     let pair, pending;
     const localPair = () => pair ||= identity().catch(() => { pair = null; fail(); });
-    async function register() {
-        const device = await localPair();
+    // Coordinate publication with voluntary replacement on personal devices.
+    // Read IndexedDB inside the lock so a suspended tab cannot publish a retired key.
+    const lockName = 'aphrodite.chat-device.' + me;
+    const locks = !shared && window.navigator?.locks;
+    function invalidatePair() { pair = pending = null; }
+    if (locks) {
+        window.addEventListener('storage', e => { if (e.key === lockName) invalidatePair(); });
+        window.addEventListener('pageshow', e => { if (e.persisted) invalidatePair(); });
+    }
+
+    async function publish(device) {
         const response = await fetch(base, {method: 'POST', cache: 'no-store',
             headers: {'Content-Type': 'application/json'}, body: JSON.stringify({publicKey: b64(device.publicKey)})});
         if (!response.ok || !(await response.json()).ok) throw new Error(unavailable);
         return device;
     }
+    function register() {
+        if (!locks) return localPair().then(publish);
+        return locks.request(lockName, async () => {
+            pair = null;
+            return publish(await localPair());
+        });
+    }
+
+    const replaceDevice = locks && (operation => locks.request(lockName, async () => {
+        await localPair();
+        await operation(async device => {
+            invalidatePair();
+            localStorage.setItem(lockName,crypto.randomUUID());
+            await publish(device);
+        });
+    }));
+
     function ready() {
         return pending ||= register().catch(error => { pending = null; throw error; });
     }
@@ -144,8 +170,8 @@ window.ChatE2EE = (() => {
         return wire;
     }
 
-    async function contentKey(kind, target, from, frame) {
-        const device = await localPair();
+    async function contentKey(kind, target, from, frame, retired) {
+        const device = retired || await localPair();
         const here = b64(device.publicKey);
         const matches = kind === 'group' ? frame.to === target :
             (frame.from === me && frame.to === target || frame.from === target && frame.to === me);
@@ -171,14 +197,15 @@ window.ChatE2EE = (() => {
 
     // Export only keys for authenticated, still accessible records. Static device secrets
     // never travel to a new phone. Each phone registers its own independent identity.
-    const readArchived = shared ? undefined : window.ChatArchive?.(me, t, async row => {
+    const readArchived = shared ? undefined : window.ChatArchive?.(me, t, async (row, retired) => {
         if (row.channel || row.expires_at || !row.message?.startsWith(prefix)) return null;
         const frame = JSON.parse(row.message.slice(prefix.length));
+        if (retired && !frame.slots.some(d => d.user === me && d.key === b64(retired.publicKey))) return null;
         const {id, key} = await contentKey(row.group_id ? 'group' : 'direct',
-            row.group_id || row.peerId, row.from, frame);
+            row.group_id || row.peerId, row.from, frame, retired);
         await C.decryptJson(key, frame.iv, frame.ciphertext);
         return [id, await C.exportRawKey(key)];
-    });
+    }, replaceDevice);
 
     async function open(kind, target, from, wire) {
         const frame = JSON.parse(wire.slice(prefix.length));

@@ -148,6 +148,28 @@ try {
     };
     await settings(bob);
     await restore(b, false);
+    // Interrupt a personal-device rotation after publication. A reload must
+    // finish the same transition, keeping already delivered text and files.
+    async function replace(page, succeeds) {
+        const publication = page.waitForRequest(r => r.url().endsWith('/web/chat-keys') && r.method() === 'POST');
+        page.once('dialog', d => d.accept());
+        await page.locator('#chatRotate').click();
+        const body = (await publication).postDataJSON();
+        assert.deepEqual(Object.keys(body),['publicKey']);
+        await page.locator('#chatRotate:enabled').waitFor();
+        assert.equal(await page.locator('#chatTransferStatus').getAttribute('data-error'),String(!succeeds));
+        return body.publicKey;
+    }
+    await a.route('**/web/chat/window',route => route.fulfill({status:503}),{times:1});
+    const replacement = await replace(a,false);
+    await settings(alice);
+    assert.equal(await replace(a,true),replacement);
+    await a.goto(alice.origin + '/chat',{waitUntil:'domcontentloaded'});
+    await a.evaluate(async () => { await window.ChatE2EE.ready(); });
+    await open(a);
+    await a.locator('.bubble.me').filter({hasText:'Evening on the Aegean'}).waitFor();
+    await a.waitForFunction(() => document.querySelector('.inline-photo')?.naturalWidth > 0);
+    console.log('ROTATE_OK personal_key resume_after_interruption archive_text_and_file');
     await a.evaluate(() => window.aphroditeSession.forgetLocal());
     const reopen = async () => {
         await a.goto(alice.origin + '/chat', {waitUntil:'domcontentloaded'});

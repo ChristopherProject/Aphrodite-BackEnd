@@ -43,6 +43,30 @@ snapshot protocols keep their current formats. No extra service runs.
   uses static device keys and provides no forward secrecy. It has not
   received independent cryptographic review.
 
+## Replace a personal chat key
+
+On a personal browser supporting Web Locks, export the latest history before
+using **Settings → History keys → Replace chat key**. Finish pending transfers
+and wait for scheduled or disappearing messages you still need. Use only
+updated clients and close older tabs. Confirm the new safety code with peers.
+
+The browser generates a new device identity with the existing TweetNaCl API.
+It publishes only the new public key for the current session through the
+unchanged registration route. It saves readable content keys for eligible
+past records in the same encrypted local archive used by import. The former
+private key is retained locally during migration. After a successful scan
+and local commit it removes that key from IndexedDB. A failed operation can
+temporarily leave earlier history unreadable. Retry in the same browser and
+account to finish the pending change. The archive size limits still apply.
+Forgetting a device clears both the archive and any unfinished replacement.
+
+This limits how long the same device identity is reused. It does not provide
+per-message forward secrecy. An accessible local archive can still unlock
+history. Previously exported copies and other participants' devices remain
+independent. Unavailable, scheduled, disappearing and in-flight messages
+may become unreadable. No automatic rotation or secret-chat key change occurs.
+TLS key agreement on the VPS protects a separate transport layer.
+
 ## Move history to a new personal browser
 
 1. On the old browser, choose **Settings → History keys → Export keys**.

@@ -70,10 +70,11 @@
             identities.delete('box.' + owner);
             identities.delete('box.chat-v1.' + owner);
             identities.delete('history.chat-v1.' + owner);
+            identities.delete('retiring.chat-v1.' + owner);
         });
         for (const key of Object.keys(localStorage)) {
             if (key.startsWith('aphrodite.trust.' + owner + '.') || key.startsWith('aphrodite.chat-pins.' + owner + '.')
-                    || key === 'aphrodite.guard.' + owner)
+                    || key === 'aphrodite.guard.' + owner || key === 'aphrodite.chat-device.' + owner)
                 localStorage.removeItem(key);
         }
         if (cleaned && !shared) {
@@ -83,6 +84,9 @@
     }
 
     let leaving = false, checking = false;
+    function forgetMobileConsent() {
+        try { localStorage.removeItem('aphrodite.native.owner'); } catch { /* Storage may be disabled. */ }
+    }
     function clear() {
         try {
             window.DevicePrivacy?.clear?.();
@@ -119,6 +123,7 @@
         forgetLocal: () => cleanLocal(window.APHRODITE.meId),
         async deleted() {
             leaving = true;
+            forgetMobileConsent();
             clear();
             await Promise.race([
                 Promise.allSettled([window.aphroditePush?.disconnect(), cleanLocal(window.APHRODITE.meId)]),
@@ -134,6 +139,7 @@
                 await window.aphroditePush?.disconnect().catch(() => {});
                 const response = await fetch('/web/logout', { method: 'POST' });
                 if (!response.ok) throw new Error('Logout failed');
+                forgetMobileConsent();
                 clear();
                 location.replace('/login');
             } catch {

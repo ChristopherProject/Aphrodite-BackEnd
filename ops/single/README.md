@@ -148,8 +148,22 @@ The recovery drill uses disposable targets and never replaces an existing site.
 Run `sh ops/single/check.sh prepare` for certificate and keyring checks.
 The full `sh ops/single/check.sh` uses test TLS, a unique Compose project and
 loopback-only listeners to verify startup, the login page, HTTPS headers,
-MongoDB authentication, the TURN listener, packaged offline import and a
-disposable encrypted backup. The Java integration test
+MongoDB authentication, the TURN listener, packaged offline import and
+an encrypted backup and restore. The check requires a local Docker socket.
+It tests HTTPS login over TLS 1.2 with ECDHE and AES-GCM, then TLS 1.3,
+and verifies the rendered cipher policy and disabled session tickets.
+These transport settings leave [message encryption](../chat-encryption.md)
+and its static device keys unchanged.
+
+The rehearsal seeds a synthetic Garden roster and two GridFS chunks with
+the app stopped. It saves and checks a temporary local restic repository,
+restores into another database on the same throwaway MongoDB server under
+a different restricted user, compares both app keys, checks the roster,
+attendance, index and ordered bytes against both databases, then boots a
+single JVM on the recovered database and fetches the login page over HTTPS.
+`VPS_RECOVERY_OK` times this whole sequence, including backup. A small
+fixture on local storage cannot predict real off-host restoration time.
+The Java integration test
 `LocalAssetsIntegrationTest` verifies live file access, range-ready resources,
 cleanup and offline object import. `bash ops/backup/drill.sh` exercises both
 storage layouts. CI cannot prove public DNS, mobile calling or provider
@@ -170,7 +184,7 @@ images. Leave loopback ports 8080, 8081 and 8025 free.
 The script starts a fresh development Compose project with one application
 JVM, MongoDB/GridFS and a temporary Mailpit test inbox. Two loopback listeners
 reach the same JVM so [the existing browser journey](../browser-garden.mjs)
-can use two isolated browser profiles. The exercise uses synthetic signups
+can use three isolated browser profiles. The exercise uses synthetic signups
 and disposable data. It requires no application secrets, public traffic,
 Redis, external mail delivery or extra production services. The project
 and its volumes are removed on exit.
@@ -189,5 +203,5 @@ concurrent guests compete for five free seats including two reserved for
 solo guests. Record the `GARDEN_BOOKINGS` line. The runner verifies the
 five winners, six expected conflicts, exact roster and seat counts after
 the five guests leave. This exercise runs only on the disposable local stack.
-Use the separate single-host rehearsal above and phone checks for their
-respective scope.
+Use the [release worksheet](GARDEN-RELEASE.md) to collect both rehearsals
+together, check phone results and record review decisions before rollout.

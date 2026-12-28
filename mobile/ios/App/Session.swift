@@ -6,13 +6,17 @@ struct Meeting: Decodable, Identifiable {
         let id: String
         let soloAvailable, onlySolo: Bool
     }
+    struct Wait: Decodable {
+        let watching, solo, onlySolo: Bool
+    }
     struct Dates: Decodable {
         let start, end: TimeInterval
         let area: String
     }
     let id, title, task, status, label, timing, extra, details: String
     let booking: Booking?
-    let next: String?
+    let next, reliability: String?
+    let wait: Wait?
     let calendar: Dates?
     let joined, host, active, remind, canAttend, upcoming: Bool
 }
@@ -22,6 +26,7 @@ private struct Response: Decodable {
     let roomId: String?
     let events: [Meeting]?
     let checkIn: Bool?
+    let tonight: String?
 }
 
 @MainActor
@@ -30,6 +35,7 @@ final class Session: NSObject, ObservableObject, WKNavigationDelegate, WKUIDeleg
     @Published var page: Page?
     @Published var waiting = false
     @Published var checkIn = false
+    @Published var tonight: String?
     @Published var notice: String?
     @Published var meetings: [Meeting] = []
     private(set) var version = 0
@@ -42,6 +48,9 @@ final class Session: NSObject, ObservableObject, WKNavigationDelegate, WKUIDeleg
     }
     private let script = Bundle.main.url(forResource: "garden", withExtension: "js")
         .flatMap { try? String(contentsOf: $0, encoding: .utf8) }
+    private let alertScript = Bundle.main.url(forResource: "alerts", withExtension: "js")
+        .flatMap { try? String(contentsOf: $0, encoding: .utf8) }
+    var onReady: (() -> Void)?
     let browser: WKWebView
 
     override init() {
@@ -63,12 +72,37 @@ final class Session: NSObject, ObservableObject, WKNavigationDelegate, WKUIDeleg
             && url.user == nil && url.password == nil
     }
 
+    func send(_ action: String, provider: String = "voip", value: String = "",
+              expires: Double = 0, mode: String = "") async -> String {
+        guard allowed(browser.url), !browser.isLoading, let alertScript else { return "web" }
+        let args: [String: Any] = ["site": origin, "action": action, "provider": provider,
+                                   "value": value, "expires": expires, "mode": mode]
+        // Use the completion explicitly. The overload with a default nil handler
+        // returns Void, which would discard the result from the alert adapter.
+        return await withCheckedContinuation { reply in
+            browser.callAsyncJavaScript(
+                "return await (\(alertScript))(site, action, provider, value, expires, mode)",
+                arguments: args, in: nil, in: .page
+            ) { result in
+                switch result {
+                case .success(let status as String): reply.resume(returning: status)
+                default: reply.resume(returning: "error")
+                }
+            }
+        }
+    }
+
+    func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+        onReady?()
+    }
+
     func showWeb() {
         version += 1
         gate?.cancel()
         page = nil
         waiting = false
         checkIn = false
+        tonight = nil
         meetings = []
     }
 
@@ -101,6 +135,7 @@ final class Session: NSObject, ObservableObject, WKNavigationDelegate, WKUIDeleg
                 switch data.status {
                 case "ok":
                     self.checkIn = data.checkIn == true
+                    self.tonight = data.tonight
                     self.meetings = data.events ?? []
                     self.monitor(current)
                 case "room":

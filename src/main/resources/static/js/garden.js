@@ -2,7 +2,7 @@
     'use strict';
     const get = id => document.getElementById(id);
     const t = (key, ...args) => window.t('ui.garden.' + key, ...args);
-    const {when, visible, following, localStamp, calendarFile} = window.GardenModel;
+    const {when, visible, following, experience, encounters, localStamp, calendarFile} = window.GardenModel;
     const base = '/web/garden';
     const me = window.APHRODITE.meId;
     const zone = Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC';
@@ -16,7 +16,9 @@
     const pageSize = 6;
     let shown = pageSize;
     const params = new URLSearchParams(location.search);
-    let calendar = params.get('view') === 'calendar';
+    let calendar = params.get('view') === 'calendar', met = params.get('view') === 'met';
+    const watch = get('gardenWatch'), availability = get('gardenAvailability');
+    let suggest = () => '';
     let initial = true, topic = '', current, state, pending = false, revision = 0;
 
     function el(tag, label, style) {
@@ -110,6 +112,10 @@
     function reason(event) {
         if (event.hostId === me) return t('organizer');
         if (event.joined) return t(event.attended ? 'attended' : 'reserved');
+        if (event.watching) return t('watching');
+        if (event.opportunity) return t('available');
+        if (!event.remaining) return t('waitlist');
+        if (suggest(event)) return t(suggest(event));
         if (state.interests.includes(event.interest)) return t('match');
         if (new Date(event.start).toDateString() === new Date().toDateString()) return t('today');
         return t('open');
@@ -157,17 +163,54 @@
         return article;
     }
 
+    function renderTonight() {
+        const active = state.tonight;
+        const chosen = active || {topic, area:area.value};
+        const label = t(chosen.topic || 'all') + ' · ' + t(chosen.area || 'anywhere');
+        get('gardenWatchHint').textContent = active
+            ? t('watchOn',label + (active.solo ? ' · ' + t('includeSolo') : ''),clock.format(active.expires))
+            : t('watchHint',label);
+        get('gardenSoloLabel').hidden = !!active;
+        watch.textContent = t(active ? 'watchOff' : 'watchStart');
+        watch.disabled = false;
+    }
+
+    watch.onclick = () => {
+        const data = state.tonight ? {enabled:false} :
+            {enabled:true,topic,area:area.value,solo:get('gardenWatchSolo').checked,zone};
+        change(watch, availability, base + '/tonight', data, refresh);
+    };
+
+    function renderMet() {
+        const list = encounters(state.events,me,Date.now());
+        results.replaceChildren(el('h2',t('metTitle'),'garden-section'),
+            el('p',t(list.length ? 'metHint' : 'metEmpty'),'garden-note'));
+        for (const {event,person} of list) {
+            const row = el('article',null,'garden-encounter');
+            row.dataset.eventId = event.id;
+            const label = el('div');
+            label.append(el('strong','@' + person.username),el('p',date.format(event.start) + ' · ' + event.title));
+            row.append(label,button(t('meetAgain'),'open'));
+            row.querySelector('button').dataset.peer = person.id;
+            results.append(row);
+        }
+    }
+
     function render() {
-        get('gardenExplore').setAttribute('aria-pressed', String(!calendar));
+        get('gardenExplore').setAttribute('aria-pressed', String(!calendar && !met));
         get('gardenCalendar').setAttribute('aria-pressed', String(calendar));
-        get('gardenDiscovery').hidden = calendar;
+        get('gardenMet').setAttribute('aria-pressed',String(met));
+        get('gardenDiscovery').hidden = calendar || met;
         for (const chip of filters.children) chip.setAttribute('aria-pressed', String(chip.dataset.slug === topic));
         if (!state) return;
         const check = state.survey;
         get('gardenCheck').hidden = !check || check.answered;
         if (check && !check.answered) get('gardenQuestion').textContent = t('day' + check.day);
         const now = Date.now();
-        const list = visible(state.events, state.interests, topic, calendar, now, area.value, today.checked);
+        if (met) return renderMet();
+        renderTonight();
+        suggest = state.suggestions === false ? () => '' : experience(state.events,now);
+        const list = visible(state.events, state.interests, topic, calendar, now, area.value, today.checked, true, state.suggestions);
         const cards = document.createDocumentFragment();
         if (!list.length) {
             const narrowed = topic || area.value || today.checked;
@@ -179,7 +222,9 @@
         }
         let section = '', grid;
         for (const event of calendar ? list : list.slice(0, shown)) {
-            const group = calendar ? ['ended','cancelled'].includes(when(event, now)) ? 'past' : 'next' : 'discover';
+            const group = calendar ? event.watching ? 'watching' :
+                ['ended','cancelled'].includes(when(event, now)) ? 'past' : 'next'
+                : !event.joined && !event.remaining ? 'waitlist' : 'discover';
             if (group !== section) {
                 section = group;
                 grid = el('div', null, 'garden-grid');
@@ -202,15 +247,17 @@
         shown = pageSize;
     }
 
-    function view(mine) {
+    function view(mine, people = false) {
         calendar = mine;
+        met = people;
         resetFilters();
-        history.replaceState(null, '', mine ? '/garden?view=calendar' : '/garden');
+        history.replaceState(null, '', met ? '/garden?view=met' : mine ? '/garden?view=calendar' : '/garden');
         render();
         if (!pending) refresh();
     }
     get('gardenExplore').onclick = () => view(false);
     get('gardenCalendar').onclick = () => view(true);
+    get('gardenMet').onclick = () => view(false,true);
     get('gardenRetry').onclick = refresh;
     area.onchange = today.onchange = () => { shown = pageSize; render(); };
     filters.onclick = e => {
@@ -231,7 +278,13 @@
             render();
             results.querySelectorAll('.garden-open')[offset]?.focus();
         }
-        if (control.dataset.action === 'open') show(control.closest('article').dataset.eventId);
+        if (control.dataset.action === 'open') {
+            show(control.closest('article').dataset.eventId);
+            if (control.dataset.peer) {
+                const row = [...detail.querySelectorAll('[data-peer]')].find(el => el.dataset.peer === control.dataset.peer);
+                row?.querySelector('a')?.focus();
+            }
+        }
     };
 
     function capacityLimits() {
@@ -281,6 +334,7 @@
         if (!state) return;
         for (const box of options.querySelectorAll('[name=interests]')) box.checked = state.interests.includes(box.value);
         options.elements.intent.value = state.intent || '';
+        get('gardenSuggest').checked = state.suggestions !== false;
         notice(options);
         get('gardenOptions').showModal();
     }
@@ -290,7 +344,7 @@
         e.preventDefault();
         const data = new FormData(options);
         change(options.querySelector('[type=submit]'), options, base + '/profile',
-            {interests:data.getAll('interests'), intent:data.get('intent')}, async () => {
+            {interests:data.getAll('interests'), intent:data.get('intent'), suggestions:get('gardenSuggest').checked}, async () => {
                 get('gardenOptions').close();
                 resetFilters();
                 await refresh();
@@ -347,6 +401,8 @@
         body.replaceChildren(creator, timing(event, now),
             el('p', t(event.area || 'online') + ' · ' + t(event.micOptional ? 'silent' : 'voice') + ' · ' + zone, 'garden-note'),
             el('h3', t('mission')), el('p', event.task, 'garden-task'));
+        const score = event.reliability;
+        body.append(el('p',score ? t('reliability',score.confirmed,score.dates) : t('newHost'),'garden-note'));
         if (!done) body.append(places(event));
         const actions = el('div', null, 'garden-actions');
         if (!event.joined && !done && event.remaining > 0) {
@@ -364,6 +420,23 @@
                 body.append(line);
             }
             actions.append(reserve);
+        }
+        if (!event.joined && !done && (event.watching || !event.remaining || event.onlySolo)) {
+            const wait = el('section',null,'garden-repeat');
+            wait.append(el('h3',t(event.watching ? 'watching' : 'waitlist')),
+                el('p',t(event.watching ? (event.watchSolo ? 'waitSolo' : 'waitRegular') : 'waitHint'),'garden-note'));
+            if (!event.watching && !event.remaining) {
+                const line = el('label',null,'garden-line garden-solo');
+                const box = el('input');
+                box.type = 'checkbox';
+                box.id = 'gardenQueueSolo';
+                line.append(box,document.createTextNode(t('includeSolo')));
+                wait.append(line);
+            }
+            const toggle = button(t(event.watching ? 'watchOff' : 'waitStart'),'waitlist');
+            toggle.setAttribute('aria-pressed',String(event.watching));
+            wait.append(toggle);
+            body.append(wait);
         }
         if (event.joined && !done) {
             if (active) actions.append(button(t('enter'), 'join', 'primary'));
@@ -432,6 +505,9 @@
                 return change(control, detail, path + 'attend', undefined, () => {
                     location.assign('/groups?room=' + encodeURIComponent(row.id));
                 });
+            case 'waitlist':
+                return change(control, detail, path + 'waitlist',
+                    {enabled:!row.watching,solo:Boolean(get('gardenQueueSolo')?.checked)}, update);
             case 'remind':
                 return change(control, detail, path + 'reminder', {enabled:!row.remind}, update);
             case 'export':
@@ -456,7 +532,7 @@
     };
     detail.onclose = () => {
         current = null;
-        if (params.get('event')) history.replaceState(null, '', calendar ? '/garden?view=calendar' : '/garden');
+        if (params.get('event')) history.replaceState(null, '', met ? '/garden?view=met' : calendar ? '/garden?view=calendar' : '/garden');
     };
 
     get('gardenAnswer').onclick = () => {

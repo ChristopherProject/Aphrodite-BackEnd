@@ -3,6 +3,9 @@
             data-group-id="<c:out value='${g.group_id}'/>"
             data-room-owner="<c:out value='${g.owner_id}'/>"
             data-meeting-start="<c:out value='${g.meeting_start}'/>"
+            data-meeting-end="<c:out value='${g.meeting_end}'/>"
+            data-meeting-topic="<c:out value='${g.meeting_topic}'/>"
+            data-meeting-cancelled="<c:out value='${g.meeting_cancelled}'/>"
             data-description="<c:out value='${g.description}'/>">
         <span class="avatar placeholder tone-${kind}">
             <svg class="icon" aria-hidden="true"><use href="#i-${kind}s"/></svg>

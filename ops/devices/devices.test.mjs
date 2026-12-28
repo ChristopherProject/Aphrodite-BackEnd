@@ -139,3 +139,63 @@ test('page uses local assets and has no reporting network calls', () => {
         assert.doesNotMatch(read(file), /\b(fetch|sendBeacon|XMLHttpRequest|WebSocket|EventSource|cookie|userAgent)\b/);
     }
 })
+
+test('native, Garden and group checks require fresh A/B reports on the same build', () => {
+    const [a,b,c] = ['A','B','C'].map(report);
+    delete b.checks.nativePush;
+    delete a.checks.nativeCall;
+    delete b.checks.nativeExpiry;
+    delete a.checks.waiting;
+    delete b.checks.tonight;
+    delete a.checks.meetAgain;
+    delete b.checks.groupConsent;
+    assert.deepEqual(compare([a,b,c]).gaps, ['A/nativeCall/pending','A/waiting/pending','A/meetAgain/pending',
+        'B/nativePush/pending','B/nativeExpiry/pending','B/tonight/pending','B/groupConsent/pending']);
+    assert.throws(() => compare([a,b,{...c,revision:'a'.repeat(40)}]));
+    assert.throws(() => normalize({...a,revision:'not a revision'}));
+});
+
+test('release check joins revision, single-host measurements, phone results and private review references', () => {
+    const dir = mkdtempSync(join(tmpdir(),'aphrodite-release-'));
+    const revision = 'a'.repeat(40);
+    const summary = [
+        'STAGING_REVISION ' + revision,
+        'VPS_RECOVERY_OK garden gridfs keyring login elapsed_ms=54000',
+        'VPS_OK prod tls keyring mongo_authenticated gridfs turn_listener no_redis no_s3 offline_import backup restore',
+        'GARDEN_SINGLE_OK users=3 jvms=1 journey_ms=6112',
+        'STACK_LOAD users=12 lanes=24 replicas=1 count=720 p50_ms=112.2 p95_ms=300.0 p99_ms=400.0 writes=120 rps=80.0',
+        'GARDEN_BOOKINGS users=12 accepted=5 solo=2 conflicts=6 released=5 count=11 p50_ms=20.0 p95_ms=25.0 p99_ms=25.0',
+        'STAGING_COMPLETE'
+    ].join('\n');
+    const review = {revision,maxRehearsalMs:54000,maxP95Ms:300,independentReview:'CR-12',moderatorReview:'MOD-22',
+        capacityReview:'OPS-15',staticKeyLimitsAccepted:true,cleanupConfirmed:true};
+    const phones = ['A','B','C'].map(role => ({...report(role),revision}));
+    const run = (log, ratings, devices = phones) => {
+        const paths = [log, ratings, ...devices].map((value, i) => {
+            const path = join(dir,String(i));
+            writeFileSync(path, i === 0 ? value : JSON.stringify(value));
+            return path;
+        });
+        return spawnSync(process.execPath,[fileURLToPath(new URL('../single/release.mjs',import.meta.url)),...paths],{encoding:'utf8'});
+    };
+    try {
+        const pass = run(summary,review);
+        assert.equal(pass.status,0);
+        assert.deepEqual(JSON.parse(pass.stdout),{complete:true,gaps:[]});
+        const incomplete = run(summary.replace('conflicts=6','conflicts=5').replace('STAGING_COMPLETE',''),{
+            ...review,revision:'b'.repeat(40),maxP95Ms:299,maxRehearsalMs:53999,independentReview:null,
+            moderatorReview:null,capacityReview:'invalid',staticKeyLimitsAccepted:false,cleanupConfirmed:false});
+        assert.equal(incomplete.status,1);
+        assert.deepEqual(JSON.parse(incomplete.stdout).gaps, ['staging/incomplete','build/mismatch','staging/recovery',
+            'staging/load','staging/bookings','review/independentReview','review/capacityReview','review/moderatorReview',
+            'review/staticKeyLimitsAccepted','review/cleanupConfirmed']);
+        assert.deepEqual(JSON.parse(run(summary.replace('replicas=1','replicas=2'),review).stdout).gaps,['staging/load']);
+        assert.deepEqual(JSON.parse(run(summary,review,['A','B','C'].map(report)).stdout).gaps,['build/mismatch']);
+        phones[0].checks.nativeCall = {status:'fail'};
+        const failed = run(summary,review);
+        assert.equal(failed.status,1);
+        assert.deepEqual(JSON.parse(failed.stdout).gaps,['A/nativeCall/fail']);
+        assert.ok(!failed.stdout.includes(pair) && !failed.stdout.includes('CR-12'));
+        assert.equal(run(summary,review,[phones[0],phones[0],phones[2]]).status,2);
+    } finally { rmSync(dir,{recursive:true,force:true}); }
+});

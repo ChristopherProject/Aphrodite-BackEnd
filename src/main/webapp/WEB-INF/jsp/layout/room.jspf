@@ -51,7 +51,20 @@
         <p id="roomReadonly" class="room-chip" hidden><spring:message code="ui.rooms.readonly"/></p>
         <div id="roomTools" hidden>
             <div id="roomReply" hidden><span></span><button type="button" class="link" id="roomCancelReply"><spring:message code="ui.action.cancel"/></button></div>
+            <c:if test="${not channel}">
+                <div id="roomIcePanel" role="group" aria-labelledby="roomIce" hidden>
+                    <p id="roomIceText" aria-live="polite"></p>
+                    <button id="roomIceNext" type="button" class="link"><spring:message code="ui.garden.iceNext"/></button>
+                    <button id="roomIceUse" type="button" class="link"><spring:message code="ui.garden.iceUse"/></button>
+                    <small id="roomIceBusy" class="muted" hidden><spring:message code="ui.garden.iceBusy"/></small>
+                </div>
+            </c:if>
             <div id="roomToolbar" role="group" aria-label="<spring:message code='ui.roomTools.tools'/>">
+                <c:if test="${not channel}">
+                    <button type="button" class="link" id="roomIce" aria-controls="roomIcePanel" aria-expanded="false" hidden>
+                        <spring:message code="ui.garden.iceTitle"/>
+                    </button>
+                </c:if>
                 <button type="button" class="link" id="roomAttach" title="<spring:message code='ui.roomTools.uploadHint'/>">
                     <svg class="icon" aria-hidden="true"><use href="#i-attach"/></svg><spring:message code="ui.roomTools.attach"/>
                 </button>

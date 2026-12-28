@@ -6,3 +6,4 @@ DerivedData/
 *.xcworkspace/
 *.xcuserstate
 local.properties
+google-services.json

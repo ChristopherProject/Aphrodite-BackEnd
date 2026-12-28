@@ -18,10 +18,34 @@
             .sort((a,b) => a.start - b.start)[0] || null;
     }
 
+    // Only the viewer's own check-ins. No messages or survey answers enter the ranking.
+    function experience(events, now) {
+        const previous = events.filter(e => e.attended && !e.cancelled && when(e, now) === 'ended'
+            && e.start + e.duration * minute > now - 30 * 86400000);
+        const series = new Set(previous.map(e => e.series).filter(Boolean));
+        const topics = new Set(previous.map(e => e.interest));
+        return event => {
+            if (event.joined || !event.remaining || ['cancelled','ended'].includes(when(event,now))) return '';
+            if (series.has(event.series)) return 'sameSeries';
+            return topics.has(event.interest) ? 'similar' : '';
+        };
+    }
+
+    function encounters(events, me, now) {
+        const contacts = new Map();
+        const dates = events.filter(e => e.joined && e.attended && !e.cancelled &&
+            e.start + e.duration * minute > now - 30 * 86400000).sort((a,b) => b.start - a.start);
+        for (const event of dates) for (const person of event.people) {
+            if (person.attended && person.id !== me && !contacts.has(person.id))
+                contacts.set(person.id, {person,event});
+        }
+        return [...contacts.values()];
+    }
+
     // Fill the top of Explore with joinable opportunities. Keep ongoing sessions first.
-    function visible(events, interests, filter, calendar, now, area = '', todayOnly = false) {
+    function visible(events, interests, filter, calendar, now, area = '', todayOnly = false, includeFull = false, personalize = true) {
         if (calendar) {
-            return events.filter(e => e.joined || e.attended).sort((a,b) => {
+            return events.filter(e => e.joined || e.attended || (e.watching && !['ended','cancelled'].includes(when(e,now)))).sort((a,b) => {
                 const past = row => ['ended', 'cancelled'].includes(when(row, now));
                 if (past(a) !== past(b)) return past(a) ? 1 : -1;
                 return past(a) ? b.start - a.start : a.start - b.start;
@@ -29,14 +53,19 @@
         }
         const today = new Date(now).toDateString();
         const sameDay = event => new Date(event.start).toDateString() === today;
+        const suggestion = personalize ? experience(events,now) : () => '';
         const rank = event => {
+            if (!event.remaining && !event.joined) return event.watching ? 9 : 10;
+            if (event.opportunity) return -1;
             if (['live', 'opening'].includes(when(event, now))) return 0;
-            return (sameDay(event) ? 1 : 3) + (interests.includes(event.interest) ? 0 : 1);
+            const match = suggestion(event);
+            return (sameDay(event) ? 1 : 5) + (match === 'sameSeries' ? 0 : match ? 1
+                : interests.includes(event.interest) ? 2 : 3);
         };
         return events.filter(e => !['cancelled', 'ended'].includes(when(e, now)) &&
             (!area || area === (e.area || 'online')) &&
             (!todayOnly || sameDay(e) || when(e, now) === 'live') &&
-            (e.remaining > 0 || e.joined) && (!filter || filter === e.interest))
+            (includeFull || e.remaining > 0 || e.joined) && (!filter || filter === e.interest))
             .sort((a,b) => rank(a) - rank(b) || a.start - b.start);
     }
 
@@ -67,7 +96,7 @@
             'URL:' + href, 'CLASS:PRIVATE', 'END:VEVENT','END:VCALENDAR',''].map(fold).join('\r\n');
     }
 
-    const model = Object.freeze({when, following, visible, localStamp, calendarFile});
+    const model = Object.freeze({when, following, visible, experience, encounters, localStamp, calendarFile});
     if (typeof module !== 'undefined') module.exports = model;
     else window.GardenModel = model;
 })();

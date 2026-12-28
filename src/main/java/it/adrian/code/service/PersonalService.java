@@ -26,6 +26,7 @@ import static it.adrian.code.repository.CollectionNames.*;
 
 @Service
 public class PersonalService {
+    private final MongoDatabase database;
     private final MongoCollection<Document> marks, activity, rooms;
     private final MessageRepository messages;
     private final UserRepository users;
@@ -39,6 +40,7 @@ public class PersonalService {
 
     public PersonalService(MongoDatabase db, MessageRepository messages, UserRepository users,
             RealtimeNotifier events, DirectStateRepository preferences, MessageCryptoService crypto) {
+        this.database = db;
         this.messages = messages;
         this.users = users;
         this.events = events;
@@ -191,10 +193,13 @@ public class PersonalService {
         var rows = activity.find(eq("owner", owner)).sort(new Document("eventId", -1)).limit(100).into(new ArrayList<>());
         var names = names(rows.stream().map(row -> row.getString("actor")).collect(Collectors.toSet()));
         var result = new ArrayList<Alert>();
+        var available = GardenWatches.visibleAlerts(database,owner,rows);
         for (var row : rows) {
             String actor = row.getString("actor"), room = row.getString("room");
             if (!names.containsKey(actor)) continue;
-            if (room != null && rooms.countDocuments(and(eq("_id", room), eq("members", owner))) == 0) continue;
+            if (GardenWatches.KIND.equals(row.getString("kind"))) {
+                if (!available.contains(room)) continue;
+            } else if (room != null && rooms.countDocuments(and(eq("_id", room), eq("members", owner))) == 0) continue;
             result.add(new Alert(row.getString("eventId"), row.getString("kind"), actor, names.get(actor),
                     room, row.getString("message"), row.getBoolean("channel"), row.getDate("time").getTime(), row.getBoolean("seen")));
         }

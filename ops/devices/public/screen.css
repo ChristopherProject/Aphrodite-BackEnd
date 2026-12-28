@@ -20,6 +20,7 @@ input { color:#132041; }
 input[type=checkbox] { appearance:auto; min-height:20px; width:20px; vertical-align:middle; }
 label { display:block; margin-block:12px 4px; }
 select { display:block; width:100%; margin-top:5px; }
+#revision { width:100%; }
 #pair { text-transform:uppercase; letter-spacing:.12em; }
 .primary { display:block; width:100%; color:white; background:#3f4db4; border-color:#3f4db4; margin-top:10px; }
 button:disabled { opacity:.5; cursor:default; }

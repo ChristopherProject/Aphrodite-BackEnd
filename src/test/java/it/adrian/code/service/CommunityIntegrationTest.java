@@ -189,6 +189,34 @@ class CommunityIntegrationTest {
         reports.close(ADMIN,report,"resolved");
     }
 
+    @Test
+    void gardenModeratorOnlyReceivesAConsentedStatementForTheSelectedMessage() {
+        props.getJwt().setSecret(UUID.randomUUID().toString());
+        var messages = messages();
+        var reports = reports(messages);
+        var garden = garden();
+        String id = garden.create("a",new GardenService.Plan("Meeting","Draw","art",
+                System.currentTimeMillis()+300_000,30,4,true,1,"Europe/Rome"));
+        garden.join("b",id);
+        String msg = messages.insertGroupMessage("a",id,"e2e1:opaque",TimeUtil.nowFormatted());
+        reports.submit("b","room",msg,id,"abuse","");
+        String first = reports.queue(ADMIN).get(0).getString("_id");
+        assertNull(reports.inspect(ADMIN,first).text());
+        reports.close(ADMIN,first,"dismissed");
+        reports.submit("b","room",msg,id,"abuse","",true,"selected sentence");
+        var entry = reports.queue(ADMIN).get(0);
+        String second = entry.getString("_id");
+        assertFalse(entry.containsKey("excerpt"));
+        rejected(HttpStatus.UNAUTHORIZED, () -> reports.inspect(MEMBER,second));
+        assertEquals("selected sentence",reports.inspect(ADMIN,second).text());
+        garden.leave("b",id);
+        rejected(HttpStatus.NOT_FOUND, () -> reports.inspect(ADMIN,second));
+        reports.close(ADMIN,second,"resolved");
+        var closed = db.getCollection("moderation_reports").find(Filters.eq("_id",second)).first();
+        assertFalse(closed.containsKey("excerpt"));
+        assertFalse(closed.containsKey("excerptUntil"));
+    }
+
     private ReportService reports(MessageRepository messages) {
         var admin = new AdminService(users, mock(ChatService.class), social);
         return new ReportService(db, users, messages, groups, new PostRepository(db), stories,

@@ -67,6 +67,13 @@
     connectSignaling();
     wireContactButtons();
 
+    // Keep the lock modal interactive when a suspended phone receives an
+    // offer. A remote hangup or timeout during unlock leaves nothing to show.
+    document.querySelector('#screenGuard')?.addEventListener('close', () => {
+        if (!active || overlay.open || window.DevicePrivacy?.locked) return;
+        overlay.showModal();
+        if (active.state === 'incoming') overlay.querySelector('.call-card').focus();
+    });
     acceptBtn.addEventListener('click', acceptIncomingCall);
     rejectBtn.addEventListener('click', rejectIncomingCall);
     hangupBtn.addEventListener('click', hangup);
@@ -245,7 +252,29 @@
         }
     }
 
-    window.APHRODITE_SIGNALING = { send };
+    // System controls may only act on the matching signed, incoming offer.
+    // The push itself cannot create an offer, open media or supply SDP.
+    function nativeCall(action, id, mode) {
+        const call = active;
+        if (!id || !call?.offer || call.id !== id) return 'waiting';
+        if (action === 'end') { hangup(); return 'done'; }
+        if (call.state === 'incoming') {
+            if (action === 'decline') { rejectIncomingCall(); return 'done'; }
+            if (action === 'answer') {
+                if (window.DevicePrivacy?.locked !== false || document.hidden) return 'web';
+                if (mode !== call.mode) return 'manual';
+                acceptIncomingCall();
+            }
+        }
+        if (action === 'mute' || action === 'unmute') {
+            if (!call.stream || (action === 'unmute' && window.DevicePrivacy?.locked !== false)) return 'web';
+            if (call.muted !== (action === 'mute')) toggleMute();
+            return 'done';
+        }
+        return call.state;
+    }
+
+    window.APHRODITE_SIGNALING = { send, nativeCall };
 
     // Each callback closes over one call. Late permissions, ICE and replies
     // must not reopen an ended call or attach to a new one.
@@ -257,7 +286,7 @@
         call.previousFocus = document.activeElement;
         document.dispatchEvent(new Event('aphrodite-call-start'));
         // Avoid accepting an incoming call with a keystroke meant for the chat.
-        overlay.showModal();
+        if (!window.DevicePrivacy?.locked) overlay.showModal();
         show(call, offer ? 'incoming' : 'preparing');
         armDeadline(call, offer ? RING_SECONDS * 1000 : 60000);
         return call;
@@ -354,7 +383,7 @@
 
     async function acceptIncomingCall() {
         const call = active;
-        if (call?.state !== 'incoming') return;
+        if (call?.state !== 'incoming' || window.DevicePrivacy?.locked) return;
         show(call, 'preparing');
         try {
             if (!await acquire(call)) return;

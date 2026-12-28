@@ -25,7 +25,7 @@ function show() {
     byId('pairing').hidden = !!run;
     byId('run').hidden = !run;
     if (!run) return;
-    byId('assignment').textContent = run.pair + ' · ' + run.role + ' · ' + run.system;
+    byId('assignment').textContent = run.pair + ' · ' + run.role + ' · ' + run.system + (run.revision ? ' · ' + run.revision.slice(0,8) : '');
     byId('steps').replaceChildren();
     for (const [step, title, instructions] of required(run.role)) {
         const card = element('details', '', byId('steps'));
@@ -49,6 +49,7 @@ function show() {
             relay = document.createElement('input');
             relay.type = 'checkbox';
             relay.checked = !!run.checks.turn.relayConfirmed;
+            relay.onchange = () => { if (run.checks.turn.status === 'pass') save('pending'); };
             label.prepend(relay);
         }
         if (step === 'handoff') {
@@ -59,6 +60,7 @@ function show() {
             seconds.min = 0;
             seconds.max = 300;
             seconds.value = run.checks.handoff.seconds ?? '';
+            seconds.oninput = () => { if (run.checks.handoff.status === 'pass') save('pending'); };
         }
         const controls = element('div', '', card);
         controls.className = 'row';
@@ -134,7 +136,7 @@ let run = null, capture;
 byId('generate').onclick = () => byId('pair').value = createCode();
 document.querySelector('form').onsubmit = event => {
     event.preventDefault();
-    run = normalize({schema:1, pair:byId('pair').value.toUpperCase(), role:byId('role').value, system:byId('system').value});
+    run = normalize({schema:1, revision:byId('revision').value.toLowerCase(), pair:byId('pair').value.toUpperCase(), role:byId('role').value, system:byId('system').value});
     remember();
     show();
 };

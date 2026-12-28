@@ -102,6 +102,8 @@ public class GroupRepository {
         Document fields = new Document("_id", 0).append("group_id", "$_id")
                 .append("name", 1).append("description", 1).append("owner_id", 1)
                 .append("meeting_start", "$garden.start")
+                .append("meeting_end", "$garden.end").append("meeting_topic", "$garden.interest")
+                .append("meeting_cancelled", "$garden.cancelled")
                 .append("member_count", new Document("$size", "$members"));
         return groups.find(Filters.and(Filters.eq("members", viewer), kind))
                 .projection(fields).into(new ArrayList<>());
@@ -182,6 +184,7 @@ public class GroupRepository {
                 .append("members", members)
                 .append("writers", new Document("$setUnion", List.of(writers, new Document("$literal", List.of(successor)))));
         if (groups.find(Filters.and(eligible,Filters.exists("garden"))).projection(Projections.include("_id")).first() != null) {
+            changes.append("garden.transferred",true);
             for (var field : List.of("garden.remind","garden.attended","garden.solo")) {
                 changes.append(field, new Document("$setDifference", List.of(
                         new Document("$ifNull",List.of("$"+field,List.of())),departing)));

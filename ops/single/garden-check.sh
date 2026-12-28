@@ -31,5 +31,5 @@ test "$(stack ps --services --status running | sort | tr '\n' ' ')" = "app mailp
 # Measure a single functional journey, including browser startup and synthetic signups.
 start=$(date +%s%3N)
 env -i PATH="$PATH" HOME="$HOME" node ops/browser-garden.mjs
-echo "GARDEN_SINGLE_OK users=2 jvms=1 journey_ms=$(($(date +%s%3N) - start))"
+echo "GARDEN_SINGLE_OK users=3 jvms=1 journey_ms=$(($(date +%s%3N) - start))"
 env -i PATH="$PATH" HOME="$HOME" node ops/workload.mjs --single-jvm

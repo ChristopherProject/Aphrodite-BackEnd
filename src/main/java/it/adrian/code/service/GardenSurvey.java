@@ -139,6 +139,7 @@ public class GardenSurvey {
     }
 
     static void erase(MongoDatabase db, String id) {
+        db.getCollection(GardenWatches.COLLECTION).deleteMany(eq("owner",id));
         var entries = db.getCollection(STUDY);
         entries.deleteOne(eq("_id",id));
         entries.updateMany(or(eq("wave7",id),eq("wave30",id)),combine(pull("wave7",id),pull("wave30",id)));

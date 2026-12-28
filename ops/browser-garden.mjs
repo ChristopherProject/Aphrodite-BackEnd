@@ -1,5 +1,6 @@
-// Two registered people with no previous contact, on separate disposable replicas.
+// Three registered people with no previous contact, on separate disposable replicas.
 import assert from 'node:assert/strict';
+import {setTimeout as delay} from 'node:timers/promises';
 import {chromium} from 'playwright';
 import {account} from './test-pair.mjs';
 
@@ -50,6 +51,13 @@ try {
         await p.locator('#roomTitle').filter({hasText:title}).waitFor();
         await p.evaluate(async () => { await window.ChatE2EE.ready(); });
     }
+    await a.locator('#roomIce').click();
+    const first = await a.locator('#roomIceText').textContent();
+    await a.locator('#roomIceNext').click();
+    const suggestion = await a.locator('#roomIceText').textContent();
+    assert.ok(first && suggestion && suggestion !== first);
+    await a.locator('#roomIceUse').click();
+    assert.equal(await a.locator('#roomMessage').inputValue(),suggestion);
     await a.locator('#roomMessage').fill('Look for the amber handle');
     await a.locator('#roomComposer button').click();
     const bubble = b.locator('#roomMessages .bubble').filter({hasText:'Look for the amber handle'});
@@ -75,7 +83,47 @@ try {
     await go(guest,guest.origin+'/garden?view=calendar');
     await b.locator('[data-event-id="'+id+'"]').waitFor();
     assert.equal((await read(guest)).events.filter(v=>v.title===title && v.joined).length,2);
+    await b.locator('#gardenMet').click();
+    const met = b.locator('.garden-encounter').filter({hasText:host.username});
+    await met.locator('button').click();
+    await b.locator('#gardenDetail a[href*="/chat?peer="]').waitFor();
     await go(guest,guest.origin+'/garden?view=create');
     await b.locator('#gardenNew[open]').waitFor();
+    const third = await account(browser,guest.origin,true);
+    const c = third.page;
+    await c.locator('#gardenFilters [data-slug=books]').click();
+    await c.locator('#gardenWatch').click();
+    await c.locator('#gardenSoloLabel[hidden]').waitFor({state:'attached'});
+    assert.equal((await read(third)).tonight.topic,'books');
+    await c.locator('#gardenWatch').click();
+    await c.locator('#gardenSoloLabel').waitFor();
+    assert.equal((await read(third)).tonight,null);
+    const next = (await read(guest)).events.find(v => v.title === title && v.id !== id).id;
+    await c.locator('#gardenExplore').click();
+    await c.locator('[data-event-id="'+next+'"] .garden-open').click();
+    await c.locator('#gardenQueueSolo').check();
+    await action(c,'waitlist').click();
+    await c.locator('#gardenDetail [data-action=waitlist][aria-pressed=true]').waitFor();
+    assert.equal((await read(third)).events.find(e=>e.id===next).people.length,0);
+    await go(guest,guest.origin+'/garden?event='+next);
+    b.once('dialog',dialog=>dialog.accept());
+    await action(b,'leave').click();
+    await b.locator('#gardenDetail').waitFor({state:'hidden'});
+    // Wait for the scheduled scan, not just for a Promise returned from a page predicate.
+    let alerts = [];
+    for (let attempt=0; attempt<40; attempt++) {
+        const res = await c.request.get(third.origin+'/web/personal/activity');
+        assert.equal(res.status(),200);
+        alerts = (await res.json()).filter(e => e.kind === 'gardenAvailable' && e.room === next);
+        if (alerts.length) break;
+        await delay(1000);
+    }
+    assert.equal(alerts.length,1,'One availability alert for the waiting account');
+    const match = (await read(third)).events.find(e=>e.id===next);
+    assert.equal(match.opportunity,true,'Explore should highlight the alerted date');
+    assert.equal(match.joined,false,'No automatic booking');
+    assert.equal(match.watching,false,'The one-shot subscription has been used');
+    assert.equal(match.onlySolo,true,'The booking kept its solo quota');
+    console.log('GARDEN_DISCOVERY_OK opt_in icebreakers encounters waitlist solo_alert no_auto_booking');
     console.log('GARDEN_OK signup discovery area solo_booking reminder weekly_rebooking check_in group_chat opt_in_report reciprocal_contact calendar deep_link');
 } finally { await browser.close(); }

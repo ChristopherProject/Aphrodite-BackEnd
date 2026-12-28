@@ -68,6 +68,11 @@ public class CallRepository {
         return ringSeconds;
     }
 
+    /** Keep mobile ring expiry aligned with the same second-resolution deadline as answer(). */
+    public long ringDeadline(Document call) {
+        return UTC.parse(call.getString("created_at"), Instant::from).plusSeconds(ringSeconds).toEpochMilli();
+    }
+
     private static Bson active() {
         return Filters.in("status", STATUS_PENDING, STATUS_ANSWERED);
     }
