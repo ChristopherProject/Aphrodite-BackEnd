@@ -208,24 +208,27 @@ The translated labels distinguish a private last-seen time from an unknown one.
 
 ## WebRTC calls (`call.js`)
 
-Contact rows have a 📞 button → `data-call-user="<userId>"`. Click triggers:
+Both users keep `/chat` open on HTTPS or localhost. Each contact has a phone
+button (`data-call-mode="audio"`) and a camera button (`data-call-mode="video"`).
+The phone requests the microphone with `video: false`. Live audio travels
+as a WebRTC track, separate from the voice-note upload flow.
 
-1. `POST /web/call/initiate/{calleeId}` → `{call_id}`
-2. `getUserMedia({audio:true, video:true})`
-3. `new RTCPeerConnection({ iceServers: [{urls:'stun:stun.l.google.com:19302'}] })`
-4. Add local tracks, `createOffer()`, `setLocalDescription()`
-5. Send the signed offer via `POST /web/signaling/send` and check delivery
-
-Callee side: incoming-offer pops the overlay (Accept/Reject), on accept `POST /web/call/{call_id}/answer?accept=true` + the symmetric SDP/ICE dance.
-
-The full-screen overlay (`.call-overlay`) shows:
-- Remote video full-bleed
-- Local video as 28%-wide PIP bottom-right
-- 3-button bar: Accept / Reject / Hang up (CSS hides irrelevant ones based on `data-state`)
-
-If media setup or signaling fails, the client requests call termination.
-The server sends a `hangup` event to the other participant on rejection or
-termination. The client matches the peer and call ID before closing its overlay.
+1. The caller grants device access. The client fetches the
+   [ICE configuration](BACKEND.md#webrtc-media-and-turn), then posts to
+   `/web/call/initiate/{calleeId}` for a call ID and ringing timeout.
+2. The caller adds local tracks to an `RTCPeerConnection`, sets the local
+   description and sends the signed offer via `POST /web/signaling/send`.
+3. The recipient sees the media type from the offer. **Decline** needs no
+   device access. **Answer** requests access, fetches ICE settings and
+   accepts via `POST /web/call/{callId}/answer?accept=true`. The client
+   sets the remote offer and sends an SDP answer. Each side queues incoming
+   ICE candidates until it has applied the remote description.
+4. The overlay plays remote audio through `#remoteAudio` for voice calls or
+   `#remoteVideo` for video calls. **Play audio** retries blocked playback.
+   **Mute** disables the outbound audio track while leaving the other side audible.
+5. **Hang up** stops local tracks, closes the peer connection and requests
+   termination. A remote `hangup` closes the overlay only for the matching
+   peer and call ID.
 
 ---
 
@@ -282,7 +285,8 @@ Bundles in `src/main/resources/i18n/messages_{it,en,ru}.properties` cover: menu,
 
 - Every browser → backend call goes through `fetch()`, never form-action navigation (login / register / logout included)
 - POST bodies: `URLSearchParams` for forms, `FormData` for multipart (file uploads)
-- Backend endpoints under `/web/*` always return JSON `{ok: true|false, error?, redirect?, ...}`
+- Most web actions return JSON `{ok: true|false, error?, redirect?, ...}`.
+  `GET /web/call/ice` returns the browser's RTC configuration directly.
 - The frontend **never** calls `/api/*` directly — those exist for mobile/programmatic clients
 
 ---

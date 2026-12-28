@@ -57,6 +57,7 @@ src/main/java/it/adrian/code/
 │   ├── CryptoService.java                    # AES-CBC sign/verify (JWT)
 │   ├── FeedService.java                      # cursor-paginated timeline
 │   ├── GroupService.java                     # groups + channels (is_channel)
+│   ├── IceService.java                       # WebRTC configuration and temporary TURN credentials
 │   ├── JwtService.java                       # custom JWT issue + validate
 │   ├── MailService.java
 │   ├── MediaService.java                     # photo / video / audio uploads
@@ -190,6 +191,14 @@ Database: `aphrodite`. All collections.
 
 ### `calls`
 `{ _id, from, to, status: pending|answered|rejected|ended, created_at, updated_at }`
+
+New calls reserve both IDs in `active_participants` using a unique sparse
+multikey index. Rejecting or ending a call releases both IDs. A status read
+or a new call attempt releases expired reservations on demand.
+Pending calls expire after `APHRODITE_CALLS_RING_SECONDS` (default 60).
+Connected browsers send heartbeats every 20 seconds. Each side's last heartbeat
+(`from_seen` or `to_seen`) expires after 90 seconds. A side that has never sent
+a heartbeat gets a six-hour deadline from answer time for older clients.
 
 ### `groups`
 ```jsonc
@@ -450,6 +459,9 @@ Key web-only endpoints:
   One read gets the contact IDs, then one projection retrieves their policy,
   reciprocal contact status and last-seen data. Empty lists skip the second read.
 - `POST /web/chat/{peerId}/voice` (multipart `audio`)
+- `POST /web/call/initiate/{calleeId}` returns `ok`, `call_id` and `ring_seconds` on success.
+- `POST /web/call/{callId}/answer?accept=true|false`, `POST /web/call/{callId}/heartbeat`,
+  `POST /web/call/{callId}/end` and `GET /web/call/{callId}/status` manage the call.
 - `POST /web/settings/privacy`, `/web/settings/2fa`
 - `GET /web/i18n/{lang}.json`
 
@@ -512,6 +524,29 @@ replaying the frame. The relay accepts up to 128 outstanding requests per node.
 After loss of the selected node, start a new call. Keep node clocks synchronized.
 The media itself travels over WebRTC. Use a private, authenticated Redis service
 with TLS when crossing hosts, since signaling data passes through Redis.
+
+### WebRTC media and TURN
+
+Browsers exchange live audio and optional video directly when possible.
+STUN helps discover reachable addresses. A TURN server relays media when
+direct paths fail. The authenticated `GET /web/call/ice` endpoint returns
+`{iceServers, iceTransportPolicy}` with `Cache-Control: no-store`. Each browser
+fetches fresh settings during call setup.
+
+| Environment variable | Default | Purpose |
+|---|---|---|
+| `APHRODITE_STUN_URLS` | `stun:stun.l.google.com:19302` | Comma-separated STUN URLs. Set to empty to disable STUN. |
+| `APHRODITE_TURN_URLS` | Empty | Comma-separated TURN URLs, e.g. `turn:rtc.example.org:3478?transport=udp,turns:rtc.example.org:5349?transport=tcp`. |
+| `APHRODITE_TURN_SECRET` | Empty | Shared REST secret. Configure together with the TURN URLs. |
+| `APHRODITE_TURN_TTL_SECONDS` | `3600` | Temporary credential lifetime in seconds (60–86400). |
+| `APHRODITE_ICE_TRANSPORT_POLICY` | `all` | Use `relay` to require TURN and omit STUN. |
+
+Run coturn separately with `use-auth-secret`, a realm and a `static-auth-secret`
+matching the secret supplied to each application node. Use a hostname reachable
+by both browsers. Configure the public relay address, open the configured
+listener and relay ports and install a matching certificate for `turns:`.
+Keep clocks synchronized. Browsers receive a temporary username and credential.
+Keep the shared secret on the servers.
 
 ---
 

@@ -12,7 +12,16 @@
                         <span class="contact-name">${friend.username}</span>
                         <span class="contact-status" data-status-for="${friend.user_id}"></span>
                     </div>
-                    <button class="call-btn" data-call-user="${friend.user_id}" title="Call">📞</button>
+                    <div class="contact-calls">
+                        <button type="button" class="call-btn" data-call-user="${friend.user_id}" data-call-mode="audio"
+                                title="<spring:message code='ui.call.audio'/>" aria-label="<spring:message code='ui.call.audio'/>">
+                            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7.5 3H5a2 2 0 0 0-2 2c0 8.8 7.2 16 16 16a2 2 0 0 0 2-2v-2.5a1 1 0 0 0-.8-1l-4.1-1-2.1 2.1a15 15 0 0 1-6.6-6.6l2.1-2.1-1-4.1a1 1 0 0 0-1-.8Z"/></svg>
+                        </button>
+                        <button type="button" class="call-btn" data-call-user="${friend.user_id}" data-call-mode="video"
+                                title="<spring:message code='ui.call.video'/>" aria-label="<spring:message code='ui.call.video'/>">
+                            <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="2" y="5" width="14" height="14" rx="3"/><path d="m16 10 6-4v12l-6-4Z"/></svg>
+                        </button>
+                    </div>
                 </li>
             </c:forEach>
         </ul>
@@ -41,6 +50,6 @@
 <script src="/js/i18n.js"></script>
 <script src="/js/chat-history.js"></script>
 <script src="/js/chat.js"></script>
-<script src="/js/call.js"></script>
+<script src="/js/call.js" data-ring-seconds="${callRingSeconds}"></script>
 </body>
 </html>

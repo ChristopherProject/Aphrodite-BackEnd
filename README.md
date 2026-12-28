@@ -47,6 +47,18 @@ Open [Aphrodite](http://127.0.0.1:8080/login), [Mailpit](http://127.0.0.1:8025/)
 Use synthetic accounts. The default Compose stack is intended for local development.
 Run `docker compose down` to stop it and retain the data volumes.
 
+## Voice and video calls
+
+Open `/chat` as two mutual contacts in separate browser profiles on localhost
+or over HTTPS. Keep one chat tab open per account, since call signaling selects
+a single active stream. Click the **phone** next to a contact
+for two-way live audio, allow microphone access and choose **Answer** on the
+other side. Only the **camera** button requests video. Use **Mute** to silence
+your microphone or **Play audio** if the browser blocks playback.
+
+For calls across networks that block direct connections, configure a
+[TURN relay](BACKEND.md#webrtc-media-and-turn) reachable by both browsers.
+
 ## Build & run
 
 ```bash

@@ -6,19 +6,64 @@ const vm = require('node:vm');
 
 const source = readFileSync(join(__dirname, '../../main/resources/static/js/call.js'), 'utf8');
 
-function loadCall(extra) {
-    const body = Object.assign(new EventTarget(), { appendChild() {} });
-    vm.runInNewContext(source, {
-        window: Object.assign(new EventTarget(), { APHRODITE: { meId: 'alice' } }),
-        document: Object.assign(new EventTarget(), {
-            body,
-            createElement: () => ({
-                querySelector: () => new EventTarget(), classList: { add() {}, remove() {} }, dataset: {}
-            })
-        }),
-        EventSource: EventTarget, Event, ...extra
+const settle = () => new Promise(resolve => setImmediate(resolve));
+const offer = { type: 'incoming-offer', from: 'bob', callId: '1', sdp: { type: 'offer', sdp: 'm=audio 9 RTP/SAVPF 111' } };
+
+function loadCall({ capture, deliver, ringSeconds, ...extra } = {}) {
+    const nodes = {};
+    function element() {
+        return Object.assign(new EventTarget(), {
+            dataset: {}, classList: { add() {}, remove() {}, contains: () => false },
+            querySelector: find, focus() {}, setAttribute(name, value) { this[name] = value; },
+            showModal() { this.open = true; }, close() { this.open = false; },
+            click() { this.dispatchEvent(new Event('click')); }
+        });
+    }
+    const find = selector => nodes[selector] ??= element();
+    const body = Object.assign(element(), {
+        appendChild(el) { nodes['.' + el.className] = el; },
+        closest: () => ({ dataset: { callUser: 'bob' } })
     });
-    return body;
+    const mic = Object.assign(new EventTarget(), {
+        kind: 'audio', enabled: true, stopped: false, stop() { this.stopped = true; }
+    });
+    const stream = { getTracks: () => [mic], getAudioTracks: () => [mic] };
+    const requests = [];
+    const constraints = [];
+    let events, peer;
+    class Peer extends EventTarget {
+        constructor() { super(); peer = this; }
+        addTrack(track) { this.track = track; }
+        createOffer() { return { type: 'offer' }; }
+        setLocalDescription() {}
+        setRemoteDescription(description) { this.remoteDescription = description; }
+        close() { this.closed = true; }
+    }
+    vm.runInNewContext(source, {
+        window: Object.assign(new EventTarget(), { APHRODITE: { meId: 'alice' }, RTCPeerConnection: Peer }),
+        document: Object.assign(new EventTarget(), {
+            body, createElement: element, querySelector: find, querySelectorAll: () => [],
+            currentScript: { dataset: { ringSeconds } }
+        }),
+        navigator: { mediaDevices: { getUserMedia(opts) {
+            constraints.push(opts);
+            return capture ? capture(stream) : stream;
+        } } },
+        async fetch(url, opts) {
+            requests.push(url);
+            if (url === '/web/call/ice') return Response.json({ iceServers: [], iceTransportPolicy: 'all' });
+            if (url === '/web/call/initiate/bob') return Response.json({ ok: true, call_id: '1' });
+            if (url === '/web/signaling/send' && deliver) return deliver(JSON.parse(opts.body));
+            return Response.json({ ok: true, delivered: true });
+        },
+        setTimeout() {}, clearTimeout() {}, setInterval() {}, clearInterval() {},
+        EventSource: class extends EventTarget { constructor() { super(); events = this; } },
+        RTCPeerConnection: Peer, Event, AbortSignal, ...extra
+    });
+    function signal(data) {
+        events.dispatchEvent(Object.assign(new Event('signal'), { data: JSON.stringify(data) }));
+    }
+    return { body, find, signal, mic, constraints, requests, get peer() { return peer; } };
 }
 
 test('SSE retries jitter, back off to 20 seconds and reset after an open event', async () => {
@@ -60,9 +105,9 @@ test('SSE retries jitter, back off to 20 seconds and reset after an open event',
 test('early ICE candidates wait for the offer and each preceding delivery', async () => {
     const frames = [];
     const pending = [];
-    const body = loadCall({
-        navigator: { mediaDevices: { getUserMedia: async () => ({ getTracks: () => [] }) } },
+    const { body } = loadCall({
         RTCPeerConnection: class extends EventTarget {
+            addTrack() {}
             createOffer() { return { type: 'offer' }; }
             setLocalDescription() {
                 for (const candidate of ['first', 'second']) {
@@ -70,19 +115,135 @@ test('early ICE candidates wait for the offer and each preceding delivery', asyn
                 }
             }
         },
-        fetch: async (url, options) => {
-            if (url === '/web/call/initiate/bob') return Response.json({ ok: true, call_id: '1' });
-            const frame = JSON.parse(options.body);
+        deliver(frame) {
             frames.push(frame.candidate ?? frame.type);
             return new Promise(resolve => pending.push(() => resolve(Response.json({ ok: true, delivered: true }))));
         }
     });
-    body.closest = () => ({ dataset: { callUser: 'bob' } });
-    body.dispatchEvent(new Event('click'));
+    body.click();
     for (const expected of ['incoming-offer', 'first', 'second']) {
-        await new Promise(resolve => setImmediate(resolve));
+        await settle();
         assert.deepEqual(frames, [expected]);
         frames.shift();
         pending.shift()();
     }
+});
+
+test('a voice call sends only the mic, toggles mute and ignores unrelated hangups', async () => {
+    const user = loadCall();
+    const { find, signal, mic, constraints } = user;
+    user.body.click();
+    await settle();
+    assert.equal(constraints.length, 1);
+    assert.equal(constraints[0].video, false);
+    assert.ok(constraints[0].audio);
+    assert.equal(user.peer.track, mic);
+    assert.ok(!user.requests.includes('/web/call/1/heartbeat'));
+    signal({ type: 'answer', callId: '1', from: 'bob', sdp: { type: 'answer', sdp: 'm=audio 9 RTP/SAVPF 111' } });
+    await settle();
+    assert.ok(user.requests.includes('/web/call/1/heartbeat'));
+    user.peer.connectionState = 'connected';
+    user.peer.dispatchEvent(new Event('connectionstatechange'));
+    const mute = find('#muteBtn');
+    assert.equal(mute.hidden, false);
+    mute.click();
+    assert.equal(mic.enabled, false);
+    assert.equal(mute['aria-pressed'], 'true');
+    mute.click();
+    assert.equal(mic.enabled, true);
+    signal({ type: 'hangup', from: 'bob', callId: 'old' });
+    signal({ type: 'hangup', from: 'carol', callId: '1' });
+    assert.equal(mic.stopped, false);
+    signal({ type: 'hangup', from: 'bob', callId: '1' });
+    assert.ok(mic.stopped && user.peer.closed);
+    assert.equal(find('.call-overlay').dataset.state, undefined);
+});
+
+test('rejecting an offer and declining a second caller while busy never open the mic', async () => {
+    const { signal, find, requests, constraints } = loadCall();
+    signal(offer);
+    signal({ ...offer, from: 'carol', callId: '2' });
+    assert.equal(find('.call-overlay').dataset.state, 'incoming');
+    assert.equal(find('.call-overlay').dataset.mode, 'audio');
+    find('#rejectBtn').click();
+    await settle();
+    assert.deepEqual(requests, ['/web/call/2/answer?accept=false', '/web/call/1/answer?accept=false']);
+    assert.deepEqual(constraints, []);
+});
+
+test('an unanswered offer uses the server ringing deadline and leaves the microphone closed', async () => {
+    const timers = [];
+    const user = loadCall({ ringSeconds: '95', setTimeout: (callback, delay) => timers.push({ callback, delay }) });
+    user.signal(offer);
+    assert.equal(timers[0].delay, 95000);
+    timers[0].callback();
+    await settle();
+    assert.equal(user.find('.call-overlay').open, false);
+    assert.deepEqual(user.requests, ['/web/call/1/end']);
+    assert.deepEqual(user.constraints, []);
+});
+
+test('dismissing the incoming dialog declines without accessing the microphone', async () => {
+    const { signal, find, requests, constraints } = loadCall();
+    signal(offer);
+    const overlay = find('.call-overlay');
+    assert.equal(overlay.open, true);
+    overlay.dispatchEvent(new Event('cancel'));
+    await settle();
+    assert.equal(overlay.open, false);
+    assert.deepEqual(requests, ['/web/call/1/answer?accept=false']);
+    assert.deepEqual(constraints, []);
+});
+
+test('late microphone permission after cancellation stops capture and never dials', async () => {
+    let grant;
+    const user = loadCall({ capture: stream => new Promise(resolve => { grant = () => resolve(stream); }) });
+    user.body.click();
+    user.find('#hangupBtn').click();
+    grant();
+    await settle();
+    assert.ok(user.mic.stopped);
+    assert.deepEqual(user.requests, []);
+});
+
+test('recording a voice note blocks dialing and rejects incoming calls', async () => {
+    const user = loadCall();
+    user.find('#voiceBtn').classList.contains = name => name === 'recording';
+    user.body.click();
+    user.signal(offer);
+    await settle();
+    assert.deepEqual(user.constraints, []);
+    assert.deepEqual(user.requests, ['/web/call/1/answer?accept=false']);
+});
+
+test('blocked autoplay offers a retry on the remote audio and hangup detaches it', async () => {
+    const user = loadCall();
+    user.body.click();
+    await settle();
+    const output = user.find('#remoteAudio');
+    const resume = user.find('#resumeAudioBtn');
+    const stream = {};
+    output.play = async () => { throw new Error('Autoplay blocked'); };
+    user.peer.dispatchEvent(Object.assign(new Event('track'), { track: { kind: 'audio' }, streams: [stream] }));
+    await settle();
+    assert.equal(output.srcObject, stream);
+    assert.equal(resume.hidden, false);
+    output.play = async () => {};
+    resume.click();
+    await settle();
+    assert.equal(resume.hidden, true);
+    user.find('#hangupBtn').click();
+    assert.equal(output.srcObject, null);
+    assert.equal(user.requests.at(-1), '/web/call/1/end');
+});
+
+test('denied permission after accepting an offer ends the call and reports the error', async () => {
+    const user = loadCall({ capture: async () => { throw new Error('Permission denied'); } });
+    user.signal(offer);
+    user.find('#acceptBtn').click();
+    await settle();
+    assert.equal(user.constraints[0].video, false);
+    assert.deepEqual(user.requests, ['/web/call/1/end']);
+    assert.equal(user.find('.call-notice').hidden, false);
+    assert.equal(user.find('.call-overlay').dataset.state, undefined);
 });

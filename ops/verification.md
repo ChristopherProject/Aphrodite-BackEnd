@@ -20,7 +20,8 @@ APHRODITE_INTEGRATION=true mvn -B -ntp test -Dtest='*IntegrationTest'
 - MongoDB runs on 127.0.0.1 port 27017. Tests create and drop only their
   own uniquely named databases. They exercise tied timestamps, edits, group
   history, mixed legacy and new message IDs, revisions, projected membership,
-  concurrent contact updates, comment paging and author batching.
+  concurrent contact updates, comment paging, author batching, competing call
+  attempts, ringing timeouts and independent caller and recipient heartbeats.
 - Redis runs on 127.0.0.1 port 6379. The chat test uses independent Spring
   contexts. The call test uses three clients, including two nodes with a
   stream for the same recipient. It covers offer, answer, ICE, hangup,
@@ -63,9 +64,15 @@ use only fixed local application addresses.
 | Job output | What it verifies |
 | --- | --- |
 | `WEBRTC_OK` | Two isolated Chromium contexts use different JVMs. Both receive audio packets and decode video frames. Hanging up closes both peer connections. Video and audio use simulated devices with local ICE only. |
+| `VOICE_OK` | Two Chromium contexts send distinct synthetic microphone tones (613 Hz and 1039 Hz). Each receiver checks the other tone in the decoded audio stream and verifies playback. The test checks consent before capture, no camera requests, one-way mute, unmute and track release on hangup. |
 | `STACK_LOAD` and `STACK_OP` | Nginx distributes 720 measured requests across both JVMs. Twelve users each run two sequential request loops concurrently. Each loop sends 30 requests across messaging, history, contacts, presence, feed and revisions. The test compares all 120 acknowledged message IDs against history on both sides. |
 | `RECOVERY_OK` | With Redis stopped and SSE still open, an active recipient on a different node sees an insert, edit and deletion. Each must appear within 30 seconds. Redis restarts in a cleanup block. |
 | `FAILOVER_OK` | The job identifies and stops the replica serving a live stream. The browser reconnects through Nginx to the other node and displays one copy of both the existing and new message. A separate test checks ten page loads on a single surviving JVM. |
+
+The scaled job runs `node ops/browser-voice.mjs` with direct ICE, then
+`sh ops/test-turn.sh` repeats the test with an isolated coturn server.
+The second run forces relay-only ICE and checks the selected candidate on
+both peers (`relay: true` in each `VOICE_OK` participant).
 
 Load timings include browser-side HTTP request and JSON processing.
 Registration, startup and final reconciliation are outside the measured
@@ -75,7 +82,8 @@ test measures the SSE path only. The interruption scripts are restricted to
 the disposable GitHub Actions Compose project.
 
 Before broader rollout, test a sustained workload with representative data,
-traffic spikes, large histories, TURN and real devices. Validate dashboards and
+traffic spikes and large histories. Try live calls on real devices across
+different networks using the deployment's TURN server. Validate dashboards and
 restore a backup to a separate environment. Start with an opt-in pilot, measure
 HTTP latency, reconnects and notification drops, and keep a rollback available.
 

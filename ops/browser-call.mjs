@@ -6,12 +6,11 @@ import { makePair } from './test-pair.mjs';
 
 async function prepare(page) {
     page.setDefaultTimeout(20_000);
-    // Neither STUN nor TURN is needed on a single runner. Keep a reference to
-    // the browser's real peer connection for getStats() and teardown checks.
+    // Keep the browser's real peer connection for getStats() and teardown checks.
     await page.evaluate(() => {
         window.RTCPeerConnection = class extends window.RTCPeerConnection {
             constructor(config) {
-                super({ ...config, iceServers: [] });
+                super(config);
                 window.testPeer = this;
             }
         };
@@ -64,7 +63,7 @@ try {
     assert.notEqual(new URL(alice.page.url()).origin, new URL(bob.page.url()).origin);
     const pages = [alice.page, bob.page];
     await Promise.all(pages.map(prepare));
-    await alice.page.locator(`#chatList button[data-call-user="${bob.id}"]`).click();
+    await alice.page.locator(`#chatList button[data-call-user="${bob.id}"][data-call-mode="video"]`).click();
     await bob.page.locator('.call-overlay[data-state="incoming"] #acceptBtn').click();
     const [caller, receiver] = await Promise.all(pages.map(receivedMedia));
     for (const media of [caller, receiver]) {
