@@ -34,6 +34,11 @@
         { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
     let active, connected = false, directoryTimer, syncing = false, syncAgain = false;
 
+    const tools = window.AphroditeRoomActions?.({
+        current: () => active, refresh: room => load(room), liveEnd, showMembers, notice,
+        jump: (room, id) => openRoom(room.opener, id)
+    });
+
     get('newGroupBtn').addEventListener('click', () => createDialog.showModal());
     get('newGroupCancel').addEventListener('click', () => createDialog.close());
     createForm.addEventListener('submit', async e => {
@@ -67,6 +72,7 @@
         clearTimeout(active.timer);
         clearTimeout(active.live);
         active.controller.abort();
+        tools?.close();
         if (!forget && input.value) drafts.set(active.id, input.value);
         else drafts.delete(active.id);
         active.opener.setAttribute('aria-pressed', 'false');
@@ -95,6 +101,7 @@
         get('roomCount').textContent = '';
         get('roomMembers').disabled = true;
         input.value = drafts.get(id) || '';
+        window.AphroditeLocal?.bind(input, 'room:' + id);
         composer.querySelector('button').disabled = pending.has(id);
         pane.hidden = false;
         latest.classList.remove('room-unread');
@@ -106,6 +113,7 @@
     function removeFromList(id) {
         if (active?.id === id) closeRoom(true);
         drafts.delete(id);
+        window.AphroditeLocal?.forget('room:' + id);
         buttons.get(id)?.closest('li').remove();
         buttons.delete(id);
         index.querySelector('.list-empty').hidden = buttons.size > 0;
@@ -183,6 +191,13 @@
             roomCall.hidden = false;
         }
         composer.hidden = !page.canWrite;
+        if (room.canWrite !== page.canWrite || room.rights?.join() !== page.rights?.join() || room.pin?.id !== page.pin?.id) {
+            room.permissionsChanged = true;
+        }
+        room.canWrite = page.canWrite;
+        room.rights = page.rights || [];
+        room.pin = page.pin;
+        tools?.access(room);
         get('roomReadonly').hidden = page.canWrite;
     }
 
@@ -191,7 +206,8 @@
         const node = element('div', 'bubble ' + (mine ? 'me' : 'other'));
         node.dataset.messageId = row._id;
         if (!mine) node.append(element('strong', 'room-author', authors[row.from] || t('ui.people.former')));
-        node.append(element('span', 'room-text', row.message));
+        if (tools) tools.decorate(active, row, node);
+        else node.append(element('span', 'room-text', row.message));
         const date = new Date((row.timestamp || '').replace(' ', 'T') + 'Z');
         node.append(element('time', 'meta', Number.isNaN(date.getTime()) ? row.timestamp : dateFormat.format(date)));
         if (!mine) {
@@ -205,11 +221,29 @@
         return node;
     }
 
+    function archive(room, page, replace) {
+        window.AphroditeLocal?.remember('room:' + room.id, get('roomTitle').textContent,
+            page.items.map(m => ({id: m._id, from: page.authors[m.from] || t('ui.people.former'), text: m.message, time: m.timestamp})),
+            replace);
+    }
+    document.addEventListener('save-offline', () => {
+        if (active?.latestPage) archive(active, active.latestPage, true);
+    });
+
     function render(room, page, prepend) {
         const scroll = messages.scrollTop;
         const follow = !prepend && messages.scrollHeight - messages.clientHeight - scroll < 48;
         const oldHeight = messages.scrollHeight;
-        const incoming = page.items.map(row => ({ row, node: bubble(row, page.authors) }));
+        const previous = new Map(room.rows.map(item => [item.row._id, item]));
+        const incoming = page.items.map(row => {
+            const item = previous.get(row._id);
+            if (item?.row.file && item.row.revision === row.revision && !room.permissionsChanged) return item;
+            return { row, node: bubble(row, page.authors) };
+        });
+        room.permissionsChanged = false;
+        const head = !prepend && !room.focusId;
+        if (head) room.latestPage = page;
+        archive(room, page, head);
         if (prepend) {
             messages.prepend(...incoming.map(item => item.node));
             room.rows.unshift(...incoming);
@@ -227,7 +261,15 @@
             room.rows = keep.concat(incoming);
             room.head = page.items;
             room.initialized = true;
-            messages.replaceChildren(...room.rows.map(item => item.node));
+            const nodes = room.rows.map(item => item.node);
+            if (tools && previous.size) {
+                // Keep media elements attached while chat updates arrive so playback continues.
+                const live = new Set(nodes);
+                for (const child of [...messages.children]) if (!live.has(child)) child.remove();
+                nodes.forEach((node, i) => {
+                    if (messages.children[i] !== node) messages.insertBefore(node, messages.children[i] || null);
+                });
+            } else messages.replaceChildren(...nodes);
             messages.scrollTop = follow ? messages.scrollHeight : scroll;
         }
         notice(room.rows.length ? null : 'ui.rooms.empty');
@@ -251,8 +293,9 @@
                 if (room !== active) return;
                 updateAccess(room, state);
                 // Keep search results anchored until the reader returns to the live end.
-                if (room.focusId) return;
-                if (state.items.length === room.head.length && state.items.every((item, i) =>
+                if (room.focusId && !room.forceFocus) return;
+                room.forceFocus = false;
+                if (!room.focusId && !room.permissionsChanged && state.items.length === room.head.length && state.items.every((item, i) =>
                     room.head[i]._id === item._id && room.head[i].revision === item.revision)) {
                     if (!retry.hidden) notice(room.rows.length ? null : 'ui.rooms.empty');
                     return;
@@ -321,7 +364,11 @@
             }
             return;
         }
-        if (room.focusId && !detail.roster) latest.classList.add('room-unread');
+        if (room.focusId && !detail.roster) {
+            latest.classList.add('room-unread');
+            if (tools) room.forceFocus = true;
+        }
+        if (detail.roster) room.names = null;
         if (detail.roster && members.open && !room.saving) showMembers(room, true);
         if (room.live || (!detail.roster && document.hidden)) return;
         // Coalesce bursts without postponing delivery during an active conversation.
@@ -365,11 +412,15 @@
         submit.disabled = true;
         try {
             await request(room.base + '/send', {
-                method: 'POST', body: new URLSearchParams({ message: draft.trim() })
+                method: 'POST', body: new URLSearchParams({ message: draft.trim(), ...(room.reply ? {replyTo:room.reply._id} : {}) })
             });
             if (drafts.get(room.id) === draft) drafts.delete(room.id);
+            if (room.id === active?.id ? input.value === draft : !drafts.has(room.id)) {
+                window.AphroditeLocal?.clear('room:' + room.id, draft);
+            }
             if (room.id === active?.id) {
                 if (input.value === draft) input.value = '';
+                tools?.clearReply(active);
                 liveEnd(active);
                 input.focus();
             }
@@ -391,7 +442,7 @@
 
     async function changeMember(action, id, add) {
         const room = active;
-        if (!room?.owner || room.saving) return;
+        if (!room || room.saving) return;
         room.saving = true;
         memberStatus.textContent = '';
         const controls = members.querySelectorAll('button:not(#memberClose)');
@@ -420,7 +471,7 @@
         if (!refresh) {
             roster.replaceChildren();
             memberStatus.textContent = '';
-            get('memberSearch').hidden = leave.hidden = transfer.hidden = get('roomNeedMember').hidden = true;
+            get('memberSearch').hidden = get('roomInvites').hidden = leave.hidden = transfer.hidden = get('roomNeedMember').hidden = true;
         }
         try {
             const people = await request(room.base + '/members', { signal: room.controller.signal });
@@ -429,6 +480,7 @@
             const owner = people.some(person => person.userId === me && person.owner);
             if (room.owner !== owner) leavePanel.hidden = true;
             room.owner = owner;
+            room.rights = people.find(person => person.userId === me)?.rights || [];
             room.members = people;
             updateLeave(room);
             const rows = people.map(person => {
@@ -437,13 +489,20 @@
                 const identity = element('div', 'contact-meta');
                 const role = person.owner ? 'owner' : person.writer ? 'writer' : 'reader';
                 identity.append(element('strong', 'person-name', person.username || t('ui.people.former')),
-                    element('span', 'muted contact-sub', t('ui.rooms.' + role)));
+                    element('span', 'muted contact-sub', (person.rights?.length && !person.owner ?
+                        t('ui.roomTools.admin') + ' · ' : '') + t('ui.rooms.' + role)));
                 row.append(identity);
-                if (room.owner && !person.owner) {
+                if (!person.owner && (room.owner || !person.rights?.length)) {
                     const actions = element('div', 'roster-actions');
-                    actions.append(button(person.writer ? 'ui.rooms.revoke' : 'ui.rooms.grant', 'link writer-action',
-                        () => changeMember('writers', person.userId, !person.writer)),
-                    button('ui.rooms.remove', 'link remove-member', () => changeMember('members', person.userId, false)));
+                    if (room.owner || room.rights.includes('writers')) {
+                        actions.append(button(person.writer ? 'ui.rooms.revoke' : 'ui.rooms.grant', 'link writer-action',
+                            () => changeMember('writers', person.userId, !person.writer)));
+                    }
+                    if (room.owner || room.rights.includes('members')) {
+                        actions.append(button('ui.rooms.remove', 'link remove-member', () => changeMember('members', person.userId, false)));
+                    }
+                    if (room.owner && tools) actions.append(button('ui.roomTools.grants', 'link room-grants',
+                        () => tools.grant(room, person)));
                     row.append(actions);
                 }
                 return row;
@@ -465,7 +524,8 @@
         transfer.hidden = !room.owner || !leavePanel.hidden;
         transfer.disabled = !choices.length || !!room.saving;
         get('roomNeedMember').hidden = !room.owner || !!choices.length;
-        get('memberSearch').hidden = !room.owner || !leavePanel.hidden;
+        get('memberSearch').hidden = !(room.owner || room.rights.includes('invite')) || !leavePanel.hidden;
+        get('roomInvites').hidden = get('memberSearch').hidden;
         roster.hidden = !leavePanel.hidden;
         get('transferPanel').hidden = get('transferLabel').hidden = !room.owner;
         get('leaveLabel').hidden = room.owner;

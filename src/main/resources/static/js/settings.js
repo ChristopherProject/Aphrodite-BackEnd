@@ -51,7 +51,28 @@
     submit('privacyForm', '/web/settings/privacy', (_, output) => notice(output, t('saved')));
     const factor = byId('twofactorForm');
     const verify = byId('factorCode');
+    function hideSeed() {
+        byId('totpSetup').hidden = true;
+        byId('totpImage').removeAttribute('src');
+        byId('totpSecret').textContent = '';
+    }
+    function closeFactor() {
+        if (!verify) return;
+        hideSeed();
+        verify.hidden = true;
+        verify.reset();
+        notice(verify.querySelector('output'));
+        factor.hidden = false;
+    }
+    window.addEventListener('pagehide', closeFactor);
     submit('twofactorForm', '/web/settings/2fa', result => {
+        window.AphroditeFactors.configure(verify, result.channel, 'ui.account.confirmFactor');
+        hideSeed();
+        if (result.setup?.secret) {
+            byId('totpImage').src = result.setup.qr;
+            byId('totpSecret').textContent = result.setup.secret;
+            byId('totpSetup').hidden = false;
+        }
         factor.hidden = true;
         verify.hidden = false;
         verify.elements.challenge_id.value = result.challenge_id;
@@ -59,13 +80,10 @@
     });
     verify?.querySelector('button[type=button]').addEventListener('click', () => {
         if (verify.querySelector('[type=submit]').disabled) return;
-        verify.hidden = true;
-        verify.reset();
-        notice(verify.querySelector('output'));
-        factor.hidden = false;
+        closeFactor();
         factor.elements.password.focus();
     });
-    submit('factorCode', '/web/settings/2fa/confirm', () => location.reload(),
+    submit('factorCode', '/web/settings/2fa/confirm', () => { hideSeed(); location.reload(); },
         e => e.status === 401 ? t('badCode') : failure(e));
 
     function element(tag, text) {
@@ -73,6 +91,64 @@
         node.textContent = text;
         return node;
     }
+    const add = byId('addPasskey');
+    const remove = byId('removePasskey');
+    const keyStatus = byId('passkeyStatus');
+    const keyList = byId('passkeyList');
+    const keysPath = '/web/account/passkeys';
+    const keysLabel = key => window.t('ui.factors.' + key);
+    const supported = window.AphroditeFactors.supported(byId('passkeyCard'));
+
+    function resetPasskey() {
+        remove.reset();
+        remove.hidden = true;
+        add.hidden = !supported;
+        notice(remove.querySelector('output'));
+    }
+    function keyRow(key) {
+        const li = element('li', '');
+        const info = element('div', '');
+        info.append(element('strong', key.label), element('small', when(key.created)));
+        if (key.lastUsed) info.append(element('small', keysLabel('last') + ' · ' + when(key.lastUsed)));
+        const revoke = element('button', keysLabel('remove'));
+        revoke.type = 'button';
+        revoke.className = 'link';
+        revoke.addEventListener('click', () => {
+            add.reset();
+            resetPasskey();
+            add.hidden = true;
+            remove.hidden = false;
+            remove.elements.id.value = key.id;
+            byId('removeLabel').textContent = key.label;
+            remove.elements.password.focus();
+        });
+        li.append(info, revoke);
+        return li;
+    }
+    async function listKeys() {
+        if (!supported) byId('passkeyHint').textContent = keysLabel('unavailable');
+        try {
+            const keys = await request(keysPath);
+            keyList.replaceChildren(...keys.map(keyRow));
+            notice(keyStatus);
+        } catch (e) { notice(keyStatus, failure(e), true); }
+    }
+    resetPasskey();
+    remove.querySelector('button[type=button]').addEventListener('click', resetPasskey);
+    submit('removePasskey', keysPath + '/remove', async () => {
+        resetPasskey();
+        await listKeys();
+    });
+    submit('addPasskey', keysPath + '/start', async (options, output) => {
+        const credential = await window.AphroditeFactors.perform(options, true);
+        await request(keysPath + '/finish', {challenge: options.challenge, credential});
+        add.reset();
+        notice(output, keysLabel('added'));
+        await listKeys();
+    }, e => e.status === 403 || e.status === 429 ? failure(e) : keysLabel('failed'));
+    if (window.aphroditeI18nReady) listKeys();
+    else document.addEventListener('i18n-ready', listKeys, { once: true });
+
     function row(device) {
         const li = document.createElement('li');
         li.dataset.current = String(device.current);

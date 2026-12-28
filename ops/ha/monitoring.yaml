@@ -1,0 +1,136 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: prometheus}
+spec:
+  replicas: 2
+  selector: {matchLabels: {component: prometheus}}
+  template:
+    metadata: {labels: {component: prometheus}}
+    spec:
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65534
+        fsGroup: 65534
+        seccompProfile: {type: RuntimeDefault}
+      topologySpreadConstraints:
+        - maxSkew: 1
+          topologyKey: topology.kubernetes.io/zone
+          whenUnsatisfiable: DoNotSchedule
+          labelSelector: {matchLabels: {component: prometheus}}
+      containers:
+        - name: prometheus
+          image: prom/prometheus:v2.55.1
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities: {drop: ["ALL"]}
+          resources:
+            requests: {cpu: 100m, memory: 256Mi}
+            limits: {memory: 1Gi}
+          args:
+            - --config.file=/etc/prometheus/prometheus.yml
+            - --storage.tsdb.path=/prometheus
+            - --storage.tsdb.retention.time=24h
+            - --storage.tsdb.retention.size=2GB
+          ports:
+            - {name: metrics, containerPort: 9090}
+          readinessProbe:
+            httpGet: {port: metrics, path: /-/ready}
+          volumeMounts:
+            - {name: config, mountPath: /etc/prometheus, readOnly: true}
+            - {name: database, mountPath: /prometheus}
+      volumes:
+        - name: config
+          configMap: {name: monitor-config}
+        - name: database
+          emptyDir: {sizeLimit: 4Gi}
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata: {name: prometheus}
+spec:
+  minAvailable: 1
+  selector: {matchLabels: {component: prometheus}}
+---
+apiVersion: v1
+kind: Service
+metadata: {name: alerts}
+spec:
+  clusterIP: None
+  publishNotReadyAddresses: true
+  selector: {component: alerts}
+  ports:
+    - {name: api, port: 9093}
+    - {name: mesh, port: 9094}
+    - {name: gossip, port: 9094, protocol: UDP}
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata: {name: alerts}
+spec:
+  serviceName: alerts
+  replicas: 2
+  podManagementPolicy: Parallel
+  selector: {matchLabels: {component: alerts}}
+  template:
+    metadata: {labels: {component: alerts}}
+    spec:
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65534
+        fsGroup: 65534
+        seccompProfile: {type: RuntimeDefault}
+      topologySpreadConstraints:
+        - maxSkew: 1
+          topologyKey: topology.kubernetes.io/zone
+          whenUnsatisfiable: DoNotSchedule
+          labelSelector: {matchLabels: {component: alerts}}
+      containers:
+        - name: alertmanager
+          image: prom/alertmanager:v0.28.1
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities: {drop: ["ALL"]}
+          resources:
+            requests: {cpu: 50m, memory: 64Mi}
+            limits: {memory: 256Mi}
+          env:
+            - name: POD_IP
+              valueFrom:
+                fieldRef: {fieldPath: status.podIP}
+          args:
+            - --config.file=/etc/alertmanager/alertmanager.yml
+            - --storage.path=/alertmanager
+            - --cluster.listen-address=$(POD_IP):9094
+            - --cluster.advertise-address=$(POD_IP):9094
+            - --cluster.peer=alerts-0.alerts.aphrodite.svc.cluster.local:9094
+            - --cluster.peer=alerts-1.alerts.aphrodite.svc.cluster.local:9094
+          ports:
+            - {name: api, containerPort: 9093}
+            - {name: mesh, containerPort: 9094}
+            - {name: gossip, containerPort: 9094, protocol: UDP}
+          readinessProbe:
+            httpGet: {port: api, path: /-/ready}
+          volumeMounts:
+            - {name: config, mountPath: /etc/alertmanager, readOnly: true}
+            - {name: receiver, mountPath: /etc/receiver, readOnly: true}
+            - {name: state, mountPath: /alertmanager}
+      volumes:
+        - name: config
+          configMap: {name: alert-config}
+        - name: receiver
+          secret:
+            secretName: alert-receiver
+            defaultMode: 288
+            items:
+              - {key: webhook-url, path: webhook-url}
+        - name: state
+          emptyDir: {}
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata: {name: alerts}
+spec:
+  minAvailable: 1
+  selector: {matchLabels: {component: alerts}}

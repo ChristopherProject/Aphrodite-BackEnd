@@ -9,6 +9,9 @@ import org.bson.Document;
 import org.springframework.stereotype.Service;
 
 import java.io.InputStream;
+import it.adrian.code.web.exception.ApiException;
+import it.adrian.code.util.TimeUtil;
+import it.adrian.code.util.MediaMagicValidator;
 import java.util.ArrayList;
 import java.util.List;
 
@@ -42,8 +45,17 @@ public class StoryService {
         if (caption != null && caption.length() > 500) {
             throw it.adrian.code.web.exception.ApiException.badRequest("caption too long");
         }
-        MediaService.StoryUpload uploaded = media.uploadStoryMedia(input, userId, contentType);
-        return stories.create(userId, uploaded.mediaUrl(), uploaded.mediaType(), caption);
+        if (contentType == null || !List.of("image/jpeg", "image/jpg", "image/png", "video/mp4").contains(contentType))
+            throw ApiException.badRequest("unsupported story media");
+        try {
+            int max = 49 * 1024 * 1024;
+            byte[] data = input.readNBytes(max + 1);
+            if (data.length > max) throw ApiException.badRequest("story too large");
+            MediaMagicValidator.assertMatches(data, contentType);
+            return stories.upload(userId, data, contentType, caption);
+        } catch (java.io.IOException ex) {
+            throw ApiException.badRequest("unreadable story");
+        }
     }
 
     /***
@@ -71,6 +83,7 @@ public class StoryService {
         List<JsonNode> out = new ArrayList<>();
         for (Document d : stories.activeFor(ownerId, props.getStoryTtlSeconds())) {
             try {
+                d.put("media_url", path(d.getString("_id")).replace("/web/", "/api/"));
                 out.add(mapper.readTree(d.toJson()));
             } catch (Exception ignored) {
             }
@@ -89,8 +102,41 @@ public class StoryService {
             Document user = authors.get(id);
             long created = ((Number) row.get("created_at")).longValue();
             return new Slide(row.getString("_id"), id, user.getString("username"), user.getString("profile_pic"),
-                    row.getString("media_url"), row.getString("media_type"), row.getString("caption"), created, created + ttl);
+                    path(row.getString("_id")), row.getString("media_type"), row.getString("caption"), created, created + ttl);
         }).toList();
+    }
+
+    public static String path(String id) { return "/web/stories/" + id + "/media"; }
+
+    public Document visible(String id, String viewer) {
+        Document row = stories.findById(id).orElseThrow(() -> ApiException.notFound("story missing"));
+        String owner = row.getString("user_id");
+        if (row.getBoolean("removed", false) || expiry(row) <= TimeUtil.nowSeconds()
+                || (!owner.equals(viewer) && (social.eitherBlocked(viewer, owner) || !social.areFriends(owner, viewer)))) {
+            throw ApiException.notFound("story missing");
+        }
+        return row;
+    }
+
+    private long expiry(Document row) {
+        return ((Number) row.get("created_at")).longValue() + props.getStoryTtlSeconds();
+    }
+
+    public org.springframework.core.io.Resource resource(Document row) {
+        String key = row.getString("media_url");
+        return key.startsWith("private:") ? stories.resource(key) :
+                new org.springframework.core.io.ByteArrayResource(storage.legacyStory(row.getString("user_id"), key));
+    }
+
+    public void seen(String id, String user) {
+        var row = visible(id, user);
+        if (!user.equals(row.getString("user_id"))) stories.seen(id, user, expiry(row));
+    }
+
+    public List<String> viewers(String id, String user) {
+        var row = visible(id, user);
+        if (!user.equals(row.getString("user_id"))) throw ApiException.notFound("story missing");
+        return stories.viewers(id, user);
     }
 
     /** Reads enforce expiry even if storage cleanup is temporarily unavailable. */
@@ -100,7 +146,10 @@ public class StoryService {
             Document row = stories.claimExpired(props.getStoryTtlSeconds());
             if (row == null) return;
             try {
-                if (storage.deleteOwned(row.getString("user_id"), row.getString("media_url"))) {
+                if (row.getString("media_url").startsWith("private:")) {
+                    stories.purgeFile(row.getString("media_url"));
+                    stories.finishRemoval(row.getString("_id"));
+                } else if (storage.deleteOwned(row.getString("user_id"), row.getString("media_url"))) {
                     stories.finishRemoval(row.getString("_id"));
                 }
             } catch (RuntimeException unavailable) {

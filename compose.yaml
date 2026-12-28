@@ -47,6 +47,8 @@ services:
     stop_grace_period: 40s
     environment:
       APHRODITE_PORT: "8080"
+      APHRODITE_PASSKEY_ORIGIN: "${APHRODITE_PASSKEY_ORIGIN:-http://localhost:8080}"
+      APHRODITE_PASSKEY_RP_ID: "${APHRODITE_PASSKEY_RP_ID:-localhost}"
       MANAGEMENT_SERVER_ADDRESS: 0.0.0.0
       MANAGEMENT_SERVER_PORT: "9091"
       APHRODITE_OPENAPI_ENABLED: "true"
@@ -93,6 +95,14 @@ services:
         fi
         export APHRODITE_JWT_SECRET="$$(cat /app/local/key)"
         test "$${#APHRODITE_JWT_SECRET}" -eq 32
+        if [ ! -s /app/local/totp ]; then
+          tmp=$$(mktemp /app/local/totp.XXXXXX)
+          od -An -N32 -tx1 /dev/urandom | tr -d '[:space:]' > "$$tmp"
+          ln "$$tmp" /app/local/totp 2>/dev/null || test -s /app/local/totp
+          rm -f "$$tmp"
+        fi
+        export APHRODITE_TOTP_KEY="$$(cat /app/local/totp)"
+        test "$${#APHRODITE_TOTP_KEY}" -eq 64
         exec java -jar /app/aphrodite.war
     healthcheck:
       test: ["CMD", "curl", "-fsS", "--max-time", "4", "http://127.0.0.1:9091/internal/health/readiness"]

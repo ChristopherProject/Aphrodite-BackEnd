@@ -16,7 +16,7 @@
         <button type="button" class="link" id="forgotPassword"><spring:message code="ui.account.forgot"/></button>
     </form>
     <form id="login2faForm" action="/web/login/2fa" method="post" hidden>
-        <p class="muted"><spring:message code="ui.twofactor.code_sent"/></p>
+        <p class="muted factor-hint"><spring:message code="ui.twofactor.code_sent"/></p>
         <input type="hidden" name="challenge_id">
         <%@ include file="layout/account-code.jspf" %>
         <button type="submit" class="primary"><spring:message code="ui.login.submit"/></button>
@@ -49,6 +49,9 @@
         <button type="button" class="link" data-back><spring:message code="ui.account.back"/></button>
     </form>
     <div id="loginOptions">
+        <button id="loginPasskey" type="button" class="link" data-passkey-origin="<c:out value='${passkeyOrigin}'/>" hidden>
+            <spring:message code="ui.factors.login"/>
+        </button>
         <a class="auth-qr" href="/login/qr">
             <svg class="icon" aria-hidden="true" viewBox="0 0 24 24">
                 <path d="M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3zM14 14v3h3v4m4-7h-3m3 4v3m-7 0h.1"/>
@@ -59,6 +62,7 @@
     </div>
 </main>
 <script src="/js/i18n.js"></script>
+<script src="/js/factors.js"></script>
 <script src="/js/login.js"></script>
 </body>
 </html>

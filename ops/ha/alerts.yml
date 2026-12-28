@@ -1,0 +1,29 @@
+groups:
+  - name: aphrodite
+    rules:
+      - alert: AphroditeInsufficientReplicas
+        expr: sum(up{job="aphrodite"}) < 3 or absent(up{job="aphrodite"})
+        for: 2m
+        labels: {severity: warning}
+        annotations:
+          summary: Fewer than three application targets are available
+      - alert: AphroditeChatNotificationsMissed
+        expr: sum by (instance) (increase(aphrodite_chat_notifications_total{job="aphrodite",result=~"failed|dropped"}[5m])) > 0
+        labels: {severity: warning}
+        annotations:
+          summary: "Check Redis and notification delivery on {{ $labels.instance }}"
+      - alert: AphroditeHttpErrors
+        expr: |
+          sum(rate(http_server_requests_seconds_count{job="aphrodite",status=~"5.."}[5m]))
+            / sum(rate(http_server_requests_seconds_count{job="aphrodite"}[5m])) > 0.02
+          and sum(increase(http_server_requests_seconds_count{job="aphrodite"}[5m])) >= 100
+        for: 5m
+        labels: {severity: critical}
+        annotations:
+          summary: HTTP 5xx responses exceed 2% for five minutes
+      - alert: AphroditeAlertDelivery
+        expr: sum(up{job="alertmanager"}) < 2 or absent(up{job="alertmanager"}) or sum(increase(alertmanager_notifications_failed_total[5m])) > 0
+        for: 1m
+        labels: {severity: critical}
+        annotations:
+          summary: Check Alertmanager availability and webhook delivery

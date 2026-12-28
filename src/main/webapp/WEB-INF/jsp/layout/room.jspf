@@ -39,12 +39,29 @@
                 <spring:message code="ui.rooms.members"/>
             </button>
         </header>
+        <button type="button" class="link" id="roomPin" hidden></button>
         <button type="button" class="link room-chip" id="roomOlder" hidden><spring:message code="ui.chat.older"/></button>
         <div class="messages" id="roomMessages" role="log" aria-labelledby="roomTitle"></div>
         <button type="button" class="link room-chip" id="roomLatest" hidden><spring:message code="ui.rooms.latest"/></button>
         <p id="roomStatus" role="status" class="room-chip" hidden></p>
         <button type="button" class="link room-chip" id="roomRetry" hidden><spring:message code="ui.rooms.retry"/></button>
         <p id="roomReadonly" class="room-chip" hidden><spring:message code="ui.rooms.readonly"/></p>
+        <div id="roomTools" hidden>
+            <div id="roomReply" hidden><span></span><button type="button" class="link" id="roomCancelReply"><spring:message code="ui.action.cancel"/></button></div>
+            <div id="roomToolbar" role="group" aria-label="<spring:message code='ui.roomTools.tools'/>">
+                <button type="button" class="link" id="roomAttach" title="<spring:message code='ui.roomTools.uploadHint'/>">
+                    <svg class="icon" aria-hidden="true"><use href="#i-attach"/></svg><spring:message code="ui.roomTools.attach"/>
+                </button>
+                <input type="file" id="roomFile" hidden accept="image/png,image/jpeg,video/mp4,audio/mpeg,audio/mp4,audio/webm,audio/ogg,.pdf,.zip,.csv,.txt">
+                <button type="button" class="link" id="roomRecord" aria-label="<spring:message code='ui.action.voice'/>">
+                    <svg class="icon" aria-hidden="true"><use href="#i-mic"/></svg><span></span>
+                </button>
+                <button type="button" class="link" id="roomCancelVoice" hidden><spring:message code="ui.action.cancel"/></button>
+                <button type="button" class="link" id="roomMention">@ <spring:message code="ui.roomTools.mention"/></button>
+                <button type="button" class="link" id="roomPoll"><spring:message code="ui.roomTools.poll"/></button>
+            </div>
+            <div id="roomMentions" hidden></div>
+        </div>
         <form id="roomComposer" hidden>
             <input id="roomMessage" name="message" maxlength="4096" autocomplete="off" required
                    aria-label="<spring:message code='ui.label.compose_placeholder'/>"
@@ -88,6 +105,11 @@
         </div>
         <div id="memberMatch" class="person-result" role="status"></div>
     </div>
+    <div id="roomInvites" hidden>
+        <p class="muted"><spring:message code="ui.roomTools.inviteHint"/></p>
+        <button type="button" class="link" id="createInvite"><spring:message code="ui.roomTools.invite"/></button>
+        <button type="button" class="link" id="revokeInvite"><spring:message code="ui.roomTools.revoke"/></button>
+    </div>
     <div id="memberStatus" class="person-error" role="alert"></div>
     <button class="link" type="button" id="roomLeave" hidden>
         <spring:message code="${channel ? 'ui.rooms.leaveChannel' : 'ui.rooms.leaveGroup'}"/>
@@ -113,7 +135,64 @@
     </div>
     <ul class="contact-list" id="roomRoster"></ul>
 </dialog>
+<dialog class="room-modal" id="roomInviteDialog" aria-labelledby="roomInviteLabel">
+    <h2 id="roomInviteLabel"><spring:message code="ui.roomTools.invite"/></h2>
+    <img id="inviteQR" alt="QR" width="220" height="220">
+    <input id="inviteLink" type="text" readonly aria-labelledby="roomInviteLabel">
+    <p class="muted"><spring:message code="ui.roomTools.inviteHint"/></p>
+    <div class="dialog-actions">
+        <button class="link" type="button" data-dismiss><spring:message code="ui.people.close"/></button>
+        <button class="primary" type="button" id="copyInvite"><spring:message code="ui.roomTools.copy"/></button>
+    </div>
+</dialog>
+<dialog class="room-modal" id="roomJoinDialog" aria-labelledby="roomJoinLabel">
+    <h2 id="roomJoinLabel"><spring:message code="ui.roomTools.joinTitle"/></h2>
+    <p id="roomJoinName" role="status"></p>
+    <div class="dialog-actions">
+        <button class="link" type="button" data-dismiss><spring:message code="ui.action.cancel"/></button>
+        <button class="primary" type="button" id="roomJoin" disabled><spring:message code="ui.roomTools.join"/></button>
+    </div>
+</dialog>
+<dialog class="room-modal" id="roomEditDialog" aria-labelledby="roomEditLabel">
+    <form>
+        <h2 id="roomEditLabel"><spring:message code="ui.action.edit"/></h2>
+        <textarea id="roomEditText" rows="4" maxlength="4096" required aria-labelledby="roomEditLabel"></textarea>
+        <div role="alert"></div>
+        <div class="dialog-actions">
+            <button type="button" class="link" data-dismiss><spring:message code="ui.action.cancel"/></button>
+            <button type="submit" class="primary"><spring:message code="ui.direct.save"/></button>
+        </div>
+    </form>
+</dialog>
+<dialog class="room-modal" id="roomPollDialog" aria-labelledby="roomPollLabel">
+    <form>
+        <h2 id="roomPollLabel"><spring:message code="ui.roomTools.poll"/></h2>
+        <label><spring:message code="ui.roomTools.question"/><input id="pollQuestion" required maxlength="250"></label>
+        <label><spring:message code="ui.roomTools.choices"/><textarea id="pollOptions" rows="6" required maxlength="807"></textarea></label>
+        <div role="alert"></div>
+        <div class="dialog-actions">
+            <button type="button" class="link" data-dismiss><spring:message code="ui.action.cancel"/></button>
+            <button type="submit" class="primary"><spring:message code="ui.action.publish"/></button>
+        </div>
+    </form>
+</dialog>
+<dialog class="room-modal" id="roomGrantsDialog" aria-labelledby="roomGrantsLabel">
+    <form>
+        <h2 id="roomGrantsLabel"><spring:message code="ui.roomTools.grants"/> · <span></span></h2>
+        <p class="muted"><spring:message code="ui.roomTools.grantHint"/></p>
+        <label><input type="checkbox" value="invite"><spring:message code="ui.roomTools.grantsInvite"/></label>
+        <label><input type="checkbox" value="members"><spring:message code="ui.roomTools.grantsMembers"/></label>
+        <label><input type="checkbox" value="writers"><spring:message code="ui.roomTools.grantsWriters"/></label>
+        <label><input type="checkbox" value="pin"><spring:message code="ui.roomTools.grantsPin"/></label>
+        <div role="alert"></div>
+        <div class="dialog-actions">
+            <button type="button" class="link" data-dismiss><spring:message code="ui.action.cancel"/></button>
+            <button type="submit" class="primary"><spring:message code="ui.direct.save"/></button>
+        </div>
+    </form>
+</dialog>
 <script src="/js/people.js"></script>
+<script src="/js/room-actions.js"></script>
 <script src="/js/groups.js"></script>
 </body>
 </html>

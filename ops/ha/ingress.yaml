@@ -1,0 +1,74 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: edge}
+spec:
+  replicas: 3
+  minReadySeconds: 5
+  strategy:
+    rollingUpdate: {maxUnavailable: 0, maxSurge: 1}
+  selector: {matchLabels: {component: edge}}
+  template:
+    metadata: {labels: {component: edge}}
+    spec:
+      automountServiceAccountToken: false
+      terminationGracePeriodSeconds: 60
+      topologySpreadConstraints:
+        - maxSkew: 1
+          topologyKey: kubernetes.io/hostname
+          whenUnsatisfiable: DoNotSchedule
+          labelSelector: {matchLabels: {component: edge}}
+        - maxSkew: 1
+          topologyKey: topology.kubernetes.io/zone
+          whenUnsatisfiable: DoNotSchedule
+          labelSelector: {matchLabels: {component: edge}}
+      securityContext:
+        runAsUser: 101
+        runAsNonRoot: true
+        fsGroup: 101
+        seccompProfile: {type: RuntimeDefault}
+      containers:
+        - name: edge
+          image: nginx:1.28.0-alpine
+          command: ["nginx", "-g", "daemon off;"]
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities: {drop: ["ALL"]}
+            readOnlyRootFilesystem: true
+          resources:
+            requests: {cpu: 100m, memory: 64Mi}
+            limits: {memory: 256Mi}
+          ports:
+            - {name: tls, containerPort: 8443}
+          readinessProbe:
+            httpGet: {path: /readyz, port: tls, scheme: HTTPS}
+            periodSeconds: 5
+          lifecycle:
+            preStop:
+              exec: {command: ["sleep", "8"]}
+          volumeMounts:
+            - {name: config, mountPath: /etc/nginx, readOnly: true}
+            - {name: cert, mountPath: /etc/tls, readOnly: true}
+            - {name: scratch, mountPath: /tmp}
+      volumes:
+        - name: config
+          configMap: {name: edge-config}
+        - name: cert
+          secret: {secretName: public-tls, defaultMode: 288}
+        - name: scratch
+          emptyDir: {}
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata: {name: edge}
+spec:
+  minAvailable: 2
+  selector: {matchLabels: {component: edge}}
+---
+apiVersion: v1
+kind: Service
+metadata: {name: edge}
+spec:
+  type: LoadBalancer
+  selector: {component: edge}
+  ports:
+    - {name: https, port: 443, targetPort: tls}

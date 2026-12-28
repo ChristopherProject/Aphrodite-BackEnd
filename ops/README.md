@@ -84,4 +84,16 @@ ingress. It demonstrates application scaling only. For a live deployment
 provision redundant storage and routing, test restoring backups, and budget
 MongoDB connections across all replicas. Keep management traffic private.
 Configure a production media service and test TURN on actual client networks.
-When a call's chosen signaling node disappears, the participants must redial.
+Direct calls can rebind their signaling route on reconnect. A failed media
+connection or expired call can still require redial. See [calls](calls.md).
+
+### Optional pilot services
+
+The [Kubernetes overlay](ha/README.md) supplies redundant application and
+ingress deployments, database client topology, monitoring and a webhook
+receiver. It requires separately provisioned database services, an ingress
+certificate, a receiver endpoint and the secrets listed in that guide.
+Use [scheduled backups](backup/README.md) to protect the MongoDB database
+including GridFS, the object store and the key directory. Test a restore
+on clean targets before relying on a schedule. Follow [device verification](devices/README.md)
+to record behavior on physical phones.

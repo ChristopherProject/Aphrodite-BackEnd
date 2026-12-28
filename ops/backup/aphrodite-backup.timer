@@ -1,0 +1,10 @@
+[Unit]
+Description=Take an encrypted Aphrodite snapshot every day at 02:15 UTC
+
+[Timer]
+OnCalendar=*-*-* 02:15:00 UTC
+Persistent=true
+Unit=aphrodite-backup.service
+
+[Install]
+WantedBy=timers.target

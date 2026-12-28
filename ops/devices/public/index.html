@@ -1,0 +1,47 @@
+<!doctype html>
+<html lang="it">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="referrer" content="no-referrer">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'none'; base-uri 'none'; form-action 'none'">
+  <title>Aphrodite · Prova su telefono</title>
+  <link rel="stylesheet" href="./screen.css">
+  <script type="module" src="./check.mjs"></script>
+</head>
+<body>
+  <main>
+    <header><span>Aphrodite</span><strong>Collaudo mobile</strong></header>
+    <h1>Prova su telefono</h1>
+    <p id="warning" role="alert"></p>
+    <noscript>Attiva JavaScript per usare il collaudo.</noscript>
+    <section id="pairing" hidden>
+      <h2>Abbina i telefoni</h2>
+      <p>Usate tre account di prova su questo ambiente. A genera un codice e lo comunica a B e C. Il codice serve a confrontare i risultati a fine prova. Nessun dispositivo viene collegato automaticamente.</p>
+      <p>Le misure restano in questo browser per 24 ore dall’ultimo aggiornamento. Il collaudo non registra audio, immagini, indirizzi di rete o dati di accesso.</p>
+      <form>
+        <label for="pair">Codice di prova di otto lettere</label>
+        <div class="row"><input id="pair" maxlength="8" autocapitalize="characters" autocomplete="off" spellcheck="false" required pattern="[a-zA-Z]{8}"><button type="button" id="generate">Genera</button></div>
+        <div class="row">
+          <label>Telefono<select id="system" required><option value="">Scegli</option><option>Android</option><option>iOS</option></select></label>
+          <label>Ruolo<select id="role"><option>A</option><option>B</option><option>C</option></select></label>
+        </div>
+        <button class="primary">Avvia collaudo</button>
+      </form>
+    </section>
+    <section id="run" hidden>
+      <h2 id="assignment"></h2>
+      <progress id="progress" max="8" value="0" aria-label="Prove superate"></progress>
+      <p id="score" role="status"></p>
+      <nav><a href="/settings" target="_blank" rel="noopener noreferrer">Impostazioni</a><a href="/chat" target="_blank" rel="noopener noreferrer">Chat</a><a href="/groups" target="_blank" rel="noopener noreferrer">Gruppi</a></nav>
+      <p>Solo la prima prova misura il telefono automaticamente. Per le altre, apri Aphrodite e registra ciò che osservi. A e B eseguono tutte le prove. A C bastano la prima prova e la chiamata di gruppo.</p>
+      <div id="steps"></div>
+      <footer>
+        <button class="primary" id="save">Esporta risultati JSON</button>
+        <button type="button" id="reset">Cancella prova locale</button>
+        <p>Condividi il file solo con il responsabile del collaudo. Il codice consente di raggruppare le prove dei tre telefoni.</p>
+      </footer>
+    </section>
+  </main>
+</body>
+</html>

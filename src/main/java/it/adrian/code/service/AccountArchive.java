@@ -65,6 +65,9 @@ public class AccountArchive {
                     "from", "to", "timestamp", "message", "group_id", "edited_at", "document_size", "expires_at");
             rows(out, "conversations", "direct_chat_state", eq("_id.owner", id), null,
                     "pinned", "muted", "archived", "read", "delivered");
+            rows(out, "saved", "personal_marks", eq("owner", id), row -> {
+                if (row.containsKey("note")) row.put("note", crypto.decrypt(row.getString("note")));
+            }, "note", "message", "peer", "timestamp", "pin");
             rows(out, "folders", "direct_folders", eq("_id", id), null,
                     "folders.id", "folders.name", "folders.peers");
             rows(out, "calls", CALLS, or(eq("from", id), eq("to", id)), null,
@@ -78,7 +81,8 @@ public class AccountArchive {
                             .filter(comment -> id.equals(comment.getString("author_id"))).toList()),
                     "comments.author_id", "comments.created_at", "comments.content");
             rows(out, "stories", STORIES, and(eq("user_id", id), ne("removed", true),
-                    gt("created_at", TimeUtil.nowSeconds() - props.getStoryTtlSeconds())), null,
+                    gt("created_at", TimeUtil.nowSeconds() - props.getStoryTtlSeconds())),
+                    row -> row.put("media_url", StoryService.path(row.getString("_id"))),
                     "caption", "media_url", "media_type", "created_at");
             out.writeEndObject();
         }

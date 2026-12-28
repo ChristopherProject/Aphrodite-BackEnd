@@ -79,6 +79,15 @@ public class StorageService {
         return base.endsWith("/") ? base : base + "/";
     }
 
+    /** Older stories live in the public media store until their original expiry. */
+    public byte[] legacyStory(String user, String url) {
+        String prefix = baseUrl() + "story/" + user + "/";
+        if (url == null || !url.startsWith(prefix) || !url.substring(prefix.length()).matches("[0-9a-f-]{36}\\.(jpg|png|mp4)"))
+            throw ApiException.notFound("story missing");
+        return s3.getObjectAsBytes(r -> r.bucket(props.getR2().getBucketName())
+                .key(url.substring(baseUrl().length()))).asByteArray();
+    }
+
     /** Delete only an object produced by this uploader for this story's owner. */
     public boolean deleteOwned(String userId, String url) {
         String prefix = "story/" + userId + "/";

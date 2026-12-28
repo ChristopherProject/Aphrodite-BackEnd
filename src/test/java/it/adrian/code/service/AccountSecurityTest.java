@@ -8,6 +8,7 @@ import org.bson.Document;
 import org.junit.jupiter.api.Test;
 
 import java.util.Date;
+import java.util.UUID;
 import java.util.Optional;
 
 import static org.junit.jupiter.api.Assertions.*;
@@ -24,7 +25,7 @@ class AccountSecurityTest {
     private final RateLimiter rate = new RateLimiter();
     private final OtpService recovery = new OtpService(users, passwords, sessions, mail, sms, rate, props);
     private final TwoFactorService factor = new TwoFactorService(users, pending, passwords,
-            mail, sms, sessions, rate, props);
+            mail, sms, sessions, rate, props, new TotpService(UUID.randomUUID().toString()));
     private final Document user = new Document("_id", "42").append("username", "Alice")
             .append("hash_password", "hash").append("recovery_email", "alice@example.test");
 

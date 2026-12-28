@@ -128,6 +128,10 @@ public class SseSignalingHub implements MeterBinder {
         return emitter;
     }
 
+    public boolean hasChat(String userId) {
+        return emitters.getOrDefault(userId, List.of()).stream().anyMatch(stream -> !(stream instanceof CallStream));
+    }
+
     /** WebRTC and secret messages target a single live connection. */
     public boolean pushToUser(String userId, ObjectNode event) {
         for (SseEmitter emitter : emitters.getOrDefault(userId, List.of())) {
@@ -149,7 +153,7 @@ public class SseSignalingHub implements MeterBinder {
 
     private boolean isSharedUpdate(ObjectNode event) {
         String type = event.path("type").asText();
-        return "room-changed".equals(type) || "contact-requests".equals(type);
+        return "room-changed".equals(type) || "contact-requests".equals(type) || "activity".equals(type);
     }
 
     private boolean push(String userId, SseEmitter emitter, ObjectNode event) {

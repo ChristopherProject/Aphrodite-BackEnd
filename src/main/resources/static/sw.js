@@ -1,8 +1,9 @@
 // Cache only the offline notice and brand icon. Never cache authenticated HTML or API data.
-const offlineCache = 'aphrodite-offline-v1';
+const offlineCache = 'aphrodite-offline-v2';
+const reader = '/js/local-history.js';
 const icon = '/images/aphrodite-192.png';
 self.addEventListener('install', event => {
-    event.waitUntil(caches.open(offlineCache).then(c => c.addAll(['/offline.html', icon])));
+    event.waitUntil(caches.open(offlineCache).then(c => c.addAll(['/offline.html', icon, reader])));
 });
 self.addEventListener('activate', event => {
     event.waitUntil((async () => {
@@ -17,6 +18,8 @@ self.addEventListener('fetch', event => {
     if (request.method !== 'GET' || new URL(request.url).origin !== self.location.origin) return;
     if (request.mode === 'navigate') {
         event.respondWith(fetch(request).catch(() => caches.match('/offline.html')));
+    } else if (new URL(request.url).pathname === reader) {
+        event.respondWith(fetch(request).catch(() => caches.match(reader)));
     } else if (new URL(request.url).pathname === icon) {
         event.respondWith(caches.match(icon).then(r => r || fetch(request)));
     }

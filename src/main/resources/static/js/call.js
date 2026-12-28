@@ -98,7 +98,10 @@
     // ---- Signaling (SSE in, signed HTTP POST out) ----
 
     function connectSignaling() {
-        const source = new EventSource(document.querySelector('#chatList') ? '/web/events' : '/web/events?callsOnly=true');
+        let url = document.querySelector('#chatList') ? '/web/events' : '/web/events?callsOnly=true';
+        const recovering = active?.id && active;
+        if (recovering) url += (url.includes('?') ? '&' : '?') + 'resumeCall=' + encodeURIComponent(recovering.id);
+        const source = new EventSource(url);
         eventSource = source;
         source.addEventListener('signal', e => {
             if (source !== eventSource) return;
@@ -115,6 +118,7 @@
             retryWindow = INITIAL_RETRY_MS;
             console.log('signaling: SSE connected');
             document.dispatchEvent(new Event('aphrodite-connected'));
+            if (recovering && recovering === active) reconcile(recovering);
             try {
                 if (window.AphroditeRequestAuth && !AphroditeRequestAuth.hasChain()) {
                     await AphroditeRequestAuth.ensureChain();
@@ -133,6 +137,23 @@
             setTimeout(() => { if (!eventSource) connectSignaling(); }, delay);
             document.dispatchEvent(new Event('aphrodite-disconnected'));
         };
+    }
+
+    async function reconcile(call) {
+        // The peer-to-peer media connection is independent of the app node.
+        // Confirm a possibly missed hangup without reopening capture or redialling.
+        try {
+            const response = await fetch('/web/call/' + encodeURIComponent(call.id) + '/status',
+                {cache: 'no-store', signal: AbortSignal.timeout(8000)});
+            if (active !== call) return;
+            if ([401,403,404].includes(response.status)) return cleanup(call);
+            if (!response.ok) return;
+            const state = await response.json();
+            if (active !== call) return;
+            if (!['answered','pending'].includes(state.status) ||
+                    (state.status === 'answered' && call.state === 'incoming')) return cleanup(call);
+            if (call.accepted && call.state === 'connecting') repeatAnswer(call);
+        } catch { /* The lease heartbeat keeps reconciling transient failures. */ }
     }
 
     async function handleSignalingMessage(msg) {
@@ -169,6 +190,7 @@
                 document.dispatchEvent(new CustomEvent('aphrodite-message-changed', { detail: msg }));
                 break;
             case 'room-changed':
+            case 'activity':
             case 'contact-requests':
             case 'chat-state':
             case 'chat-typing':
@@ -454,6 +476,7 @@
             if (active !== call) return;
             if (connection.connectionState === 'connected') {
                 clearTimeout(call.deadline);
+                clearTimeout(call.repeat);
                 show(call, 'in-call');
                 if (!call.started) {
                     call.started = Date.now();
@@ -492,10 +515,11 @@
         if (active !== call) return;
         const type = call.offer ? 'answer' : 'incoming-offer';
         const frame = { type, to, callId, sdp, mode: call.mode };
-        if (!await send(frame)) {
-            fail(call, 'unavailable');
-            return;
-        }
+        const delivered = await send(frame);
+        if (active !== call) return;
+        if (!delivered && !call.offer && !eventSource) show(call, 'outgoing');
+        else if (!delivered && !call.offer) return fail(call, 'unavailable');
+        if (call.offer) call.repeat = setTimeout(() => repeatAnswer(call), 3000);
         announced = true;
         sendCandidates();
         if (!call.offer) {
@@ -509,6 +533,15 @@
             };
             call.reoffer = setTimeout(remind, 3500);
         }
+    }
+
+    // A caller can lose its stream exactly while the peer answers. Re-sign the
+    // current description (including gathered candidates) only during negotiation.
+    async function repeatAnswer(call) {
+        clearTimeout(call.repeat);
+        if (active !== call || !call.accepted || call.state !== 'connecting' || !call.pc?.localDescription) return;
+        await send({type: 'answer', to: call.peerId, callId: call.id, mode: call.mode, sdp: call.pc.localDescription});
+        if (active === call && call.state === 'connecting') call.repeat = setTimeout(() => repeatAnswer(call), 4000);
     }
 
     async function heartbeat(call) {
@@ -552,6 +585,7 @@
         clearInterval(call.clock);
         clearTimeout(call.deadline);
         clearTimeout(call.heartbeat);
+        clearTimeout(call.repeat);
         clearTimeout(call.reoffer);
         window.removeEventListener('beforeunload', guardNavigation);
         devices?.close(call);

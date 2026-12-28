@@ -27,6 +27,7 @@ import java.util.List;
 public class SecurityHeadersFilter extends OncePerRequestFilter {
 
     private final AphroditeProperties props;
+    private final it.adrian.code.signaling.LiveKitGateway liveKit;
 
     @Override
     protected void doFilterInternal(@NonNull HttpServletRequest request,
@@ -62,7 +63,7 @@ public class SecurityHeadersFilter extends OncePerRequestFilter {
         directives.add("style-src 'self' 'unsafe-inline' https://fonts.googleapis.com");
         directives.add("img-src 'self' data: blob: https:");
         directives.add("media-src 'self' blob: https:");
-        directives.add("connect-src 'self'");
+        directives.add("connect-src 'self'" + liveKit.allowedOrigins());
         directives.add("font-src 'self' https://fonts.gstatic.com");
         if (props.getSecurity().isCookieSecure()) {
             directives.add("upgrade-insecure-requests");

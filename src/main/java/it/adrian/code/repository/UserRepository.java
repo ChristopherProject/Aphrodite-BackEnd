@@ -267,7 +267,22 @@ public class UserRepository {
      */
     public void setTwoFactor(String userId, boolean enabled, String channel) {
         Document tfa = new Document("enabled", enabled).append("channel", channel);
-        users.updateOne(Filters.eq("_id", userId), Updates.set("two_factor", tfa));
+        if (!changeFactor(userId, tfa)) throw it.adrian.code.web.exception.ApiException.badRequest("refresh settings");
+    }
+
+    /** Avoid overwriting a policy set by another session while the challenge was open. */
+    public boolean changeFactor(String userId, Document tfa) {
+        var filter = Filters.and(Filters.eq("_id", userId), Filters.exists("deleting", false),
+                tfa.getBoolean("enabled") ? Filters.ne("two_factor.enabled", true)
+                        : Filters.and(Filters.eq("two_factor.enabled", true), Filters.eq("two_factor.channel", tfa.getString("channel"))));
+        return users.updateOne(filter, Updates.set("two_factor", tfa)).getModifiedCount() == 1;
+    }
+
+    public boolean spendTotp(String userId, String sealed, long counter) {
+        return users.updateOne(Filters.and(Filters.eq("_id", userId), Filters.exists("deleting", false),
+                Filters.eq("two_factor.enabled", true), Filters.eq("two_factor.channel", "totp"),
+                Filters.eq("two_factor.seed", sealed), Filters.lt("two_factor.last", counter)),
+                Updates.set("two_factor.last", counter)).getModifiedCount() == 1;
     }
 
     /***

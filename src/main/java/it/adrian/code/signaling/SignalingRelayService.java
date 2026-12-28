@@ -19,6 +19,8 @@ public class SignalingRelayService {
     private final SignalingSecurityService security;
     private final SseSignalingHub hub;
     private final RealtimeNotifier notifier;
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private RedisSecretRelay remote;
     private final ObjectMapper mapper = new ObjectMapper();
 
     /***
@@ -49,7 +51,8 @@ public class SignalingRelayService {
 
         relayBody.put("from", fromId);
         boolean delivered = SignalingTypes.SECRET_MESSAGE.equals(relayType)
-                ? hub.pushToUser(to, relayBody) : notifier.notifyCall(to, relayBody);
+                ? hub.pushToUser(to, relayBody) || (remote != null && remote.send(to, relayBody))
+                : notifier.notifyCall(to, relayBody);
         if (delivered) {
             return RelayOutcome.okDelivered();
         }

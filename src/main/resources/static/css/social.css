@@ -237,3 +237,117 @@
     }
     #roomCall:not([hidden]) { justify-content: center; min-width: 32px; }
 }
+
+/* Group tools stay outside the submit form so sending with Enter remains predictable. */
+#roomTools {
+    margin: 0 clamp(16px,2vw,42px) 5px;
+    background: var(--surface);
+    border-radius: 21px;
+    box-shadow: 0 4px 18px #40377714;
+}
+#roomTools [hidden] { display: none !important; }
+#roomToolbar, #roomReply, #roomMentions {
+    display: flex;
+    align-items: center;
+    gap: 5px;
+    padding: 3px 8px;
+    overflow-x: auto;
+    scrollbar-width: thin;
+}
+#roomToolbar .link, #roomMentions .link, #roomInvites .link, #roomReply .link {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    min-height: 36px;
+    flex-shrink: 0;
+    font-size: 13px;
+    font-weight: 600;
+    padding-inline: 8px;
+}
+#roomToolbar .icon { width: 18px; height: 18px; }
+#roomRecord[aria-pressed=true], #revokeInvite { color: var(--danger); }
+#roomToolbar:has(#roomRecord[aria-pressed=true]) :is(#roomAttach, #roomPoll, #roomMention) { display:none; }
+#roomInvites { margin-block: 10px; }
+#roomInvites p, .room-modal .muted { font-size: 13px; line-height: 1.5; margin: 8px 0; }
+#roomReply span, #roomPin {
+    overflow: hidden;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+    text-align: left;
+    padding: 8px 12px;
+    border-left: 3px solid var(--accent);
+    background: var(--surface);
+    font-size: 14px;
+}
+#roomReply span { flex: 1; }
+#roomPin { border-radius: 0; min-height: 42px; }
+.room-quote {
+    display: block;
+    padding: 7px 10px;
+    margin: 2px 0 6px;
+    text-align: left;
+    color: inherit;
+    border: 0;
+    border-left: 3px solid currentColor;
+    border-radius: 5px;
+    background: #8086ba24;
+    overflow-wrap: anywhere;
+    font-size: .9em;
+}
+.room-media { display:block; width: min(320px,100%); max-height: 46vh; object-fit: contain; border-radius: 12px; }
+audio.room-media { min-width: min(64vw, 260px); }
+.room-document { color: inherit; text-decoration: underline; font-weight: 600; }
+.room-handle { text-decoration: underline; text-underline-offset: 3px; }
+.room-edited { font-size: 11px; opacity: .8; }
+.room-message-menu { margin-top: 5px; }
+.room-message-menu > summary {
+    display: inline-block;
+    letter-spacing: 3px;
+    cursor: pointer;
+    min-width: 40px;
+    padding: 4px;
+    border-radius: 8px;
+    font-size: 12px;
+    text-align: center;
+}
+.room-message-menu > summary::-webkit-details-marker { display:none; }
+.room-message-menu > summary:hover, .room-message-menu[open] > summary { background: #8884aa27; }
+.room-actions, .room-emoji { display: flex; flex-wrap: wrap; align-items: center; gap: 3px; }
+.room-actions { max-width: 310px; padding-block: 4px; }
+.room-emoji { flex-basis: 100%; }
+.room-emoji button, .room-reaction, .room-actions .link, .room-ballot .link, .room-choice {
+    color: inherit;
+    border: 0;
+    border-radius: 12px;
+    font-size: 13px;
+    min-height: 35px;
+    background: #8688bf1f;
+    padding: 6px 9px;
+    cursor: pointer;
+}
+.room-emoji button { font-size: 17px; }
+.room-reaction { min-height: 28px; margin-right: 3px; }
+.room-pane .bubble button[aria-pressed=true] { box-shadow: inset 0 0 0 1.5px currentColor; }
+.room-ballot { min-width: min(230px,58vw); margin: 10px auto 0; }
+.room-ballot small { margin-right: 8px; }
+.room-choice { display: flex; justify-content: space-between; gap: 12px; width: 100%; margin-bottom: 6px; text-align: left; }
+.room-choice span { overflow-wrap: anywhere; min-width: 0; }
+.room-modal { width: min(410px,94vw); max-height: 85dvh; overflow-y: auto; }
+.room-modal h2 { font-size: 19px; margin: 0 0 14px; overflow-wrap: anywhere; }
+.room-modal label { display: block; font-size: 14px; margin-top: 12px; }
+.room-modal input:not([type=checkbox]), .room-modal textarea {
+    display: block; width: 100%; margin-top: 7px; color: var(--text); background: var(--surface-2);
+    border: 1px solid var(--border); border-radius: 12px; font-size: 16px; padding: 10px;
+}
+.room-modal textarea { resize: vertical; font-family: inherit; }
+#roomGrantsDialog label { display: flex; align-items: center; gap: 12px; }
+#roomGrantsDialog input { width: 20px; height: 20px; accent-color: var(--accent); margin: 0; }
+.room-modal [role=alert] { color: var(--danger); margin-top: 8px; }
+#inviteQR { display: block; margin-inline: auto; max-width: 100%; height: auto; }
+#roomJoinName { overflow-wrap: anywhere; }
+@media (max-width:760px) {
+    #roomTools { margin-inline: 10px; }
+    #roomToolbar { gap: 2px; padding-inline: 5px; }
+    #roomToolbar .link { font-size: 12px; padding-inline: 5px; }
+}

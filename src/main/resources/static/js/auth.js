@@ -74,6 +74,7 @@
     let leaving = false, checking = false;
     function clear() {
         try {
+            window.AphroditeLocal?.purge();
             window.AphroditeRequestAuth?.clearChain();
             sessionStorage.removeItem('aphrodite_refresh_token');
         } catch { /* Storage may be disabled. */ }

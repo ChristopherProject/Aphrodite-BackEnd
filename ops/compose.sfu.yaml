@@ -1,0 +1,19 @@
+# Ephemeral CI overlay. Both JVMs use the same local SFU and project credentials.
+x-video: &video
+  APHRODITE_SFU_URL: ws://127.0.0.1:7880
+  APHRODITE_SFU_API_URL: http://livekit:7880
+  APHRODITE_SFU_KEY: ${APHRODITE_SFU_KEY:?}
+  APHRODITE_SFU_SECRET: ${APHRODITE_SFU_SECRET:?}
+
+services:
+  app:
+    environment: *video
+  app2:
+    environment: *video
+  livekit:
+    image: livekit/livekit-server:v1.14.1
+    ports:
+      - "127.0.0.1:7880:7880"
+    environment:
+      LIVEKIT_KEYS: "${APHRODITE_SFU_KEY}: ${APHRODITE_SFU_SECRET}"
+    command: ["--bind", "0.0.0.0"]

@@ -34,7 +34,6 @@ import static com.mongodb.client.model.Updates.*;
  */
 @Service
 public class RoomVideoService {
-    private static final int CAPACITY = 6;
     private static final long LEASE_MS = 25_000;
     private final MongoCollection<Document> rooms;
     private final GroupRepository groups;
@@ -81,6 +80,18 @@ public class RoomVideoService {
     }
 
     public String join(String group, String user) {
+        return join(group, user, 6);
+    }
+
+    boolean hasSeat(String group, String session) {
+        Document room = rooms.find(and(eq("_id", group), elemMatch("peers", and(eq("session", session),
+                gt("seen", new Date(System.currentTimeMillis() - LEASE_MS)))))).first();
+        if (room == null) return false;
+        String user = seat(room.getList("peers", Document.class), session).getString("user");
+        return groups.access(group, user).isPresent();
+    }
+
+    String join(String group, String user, int capacity) {
         Set<String> members = members(group, user);
         restrictions.assertAllowed(user, RestrictionService.RESTRICT_CALL);
         var key = eq("_id", group);
@@ -99,9 +110,20 @@ public class RoomVideoService {
         String id = "room:" + UUID.randomUUID();
         Document peer = new Document("user", user).append("session", id).append("seen", now).append("ready", false);
         // Capacity and the single seat per account are checked in the same write.
-        var result = rooms.updateOne(and(key, ne("peers.user", user), exists("peers." + (CAPACITY - 1), false)),
+        var result = rooms.updateOne(and(key, ne("peers.user", user), exists("peers." + (capacity - 1), false)),
                 combine(push("peers", peer), set("updated", now)));
         if (result.getModifiedCount() != 1) throw ApiException.tooMany("room full or already connected");
+        // Resolve simultaneous joins too, before issuing an SFU grant to either seat.
+        try {
+            for (Document p : live(group, members(group, user))) {
+                if (!user.equals(p.getString("user")) && social.eitherBlocked(user, p.getString("user"))) {
+                    throw ApiException.forbidden("call unavailable");
+                }
+            }
+        } catch (RuntimeException error) {
+            leave(group, user, id);
+            throw error;
+        }
         return id;
     }
 
@@ -121,6 +143,7 @@ public class RoomVideoService {
 
     public List<Participant> pulse(String group, String user, String session) {
         Set<String> members = members(group, user);
+        restrictions.assertAllowed(user, RestrictionService.RESTRICT_CALL);
         Date now = new Date();
         var match = elemMatch("peers", and(eq("user", user), eq("session", session),
                 gt("seen", new Date(now.getTime() - LEASE_MS))));

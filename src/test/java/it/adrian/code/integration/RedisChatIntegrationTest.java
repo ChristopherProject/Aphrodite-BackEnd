@@ -4,6 +4,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import it.adrian.code.repository.GroupRepository;
 import it.adrian.code.signaling.RoomFanout;
 import it.adrian.code.signaling.RedisChatRelay;
+import it.adrian.code.signaling.RedisSecretRelay;
 import it.adrian.code.signaling.SseSignalingHub;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
@@ -35,7 +36,7 @@ class RedisChatIntegrationTest {
         when(groups.memberIds("room")).thenReturn(java.util.List.of("carol"));
         when(hub.isOnline("carol")).thenReturn(true);
         node.registerBean(GroupRepository.class, () -> groups);
-        node.register(RoomFanout.class, RedisChatRelay.class);
+        node.register(RoomFanout.class, RedisChatRelay.class, RedisSecretRelay.class);
         node.refresh();
         return node.getBean(RedisChatRelay.class);
     }
@@ -51,6 +52,18 @@ class RedisChatIntegrationTest {
             // Redis reports subscriber count on PUBLISH. Wait for both asynchronous subscriptions.
             await().atMost(Duration.ofSeconds(10)).until(() ->
                     Long.valueOf(2).equals(redis.convertAndSend(channel, "{}").block(Duration.ofSeconds(2))));
+
+            String secretChannel = channel + ":secret";
+            await().atMost(Duration.ofSeconds(10)).until(() ->
+                    Long.valueOf(2).equals(redis.convertAndSend(secretChannel, "{}").block(Duration.ofSeconds(2))));
+            var sealed = mapper.createObjectNode().put("type", "secret-message").put("from", "alice").put("to", "bob");
+            sealed.putObject("payload").put("id", "sample").put("iv", "sample").put("ciphertext", "opaque");
+            when(right.hasChat("bob")).thenReturn(true);
+            when(right.pushToUser("bob", sealed)).thenReturn(true);
+            org.junit.jupiter.api.Assertions.assertTrue(a.getBean(RedisSecretRelay.class)
+                    .send("bob", sealed.deepCopy().put("extra", "removed")));
+            verify(right).pushToUser("bob", sealed);
+            verify(left, never()).pushToUser(any(), any());
 
             var incoming = mapper.createObjectNode().put("type", "new-message")
                     .put("from", "alice").put("to", "bob").put("message_id", "42");

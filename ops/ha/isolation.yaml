@@ -1,0 +1,35 @@
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: {name: private-app}
+spec:
+  podSelector: {matchLabels: {component: aphrodite}}
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - podSelector: {matchLabels: {component: edge}}
+      ports: [{port: 8080}]
+    - from:
+        - podSelector: {matchLabels: {component: prometheus}}
+      ports: [{port: 9091}]
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: {name: private-alerts}
+spec:
+  podSelector: {matchLabels: {component: alerts}}
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - podSelector: {matchLabels: {component: prometheus}}
+      ports: [{port: 9093}]
+    - from:
+        - podSelector: {matchLabels: {component: alerts}}
+      ports: [{port: 9094}, {port: 9094, protocol: UDP}]
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: {name: private-monitor}
+spec:
+  podSelector: {matchLabels: {component: prometheus}}
+  policyTypes: [Ingress]
+  ingress: []

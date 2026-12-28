@@ -1,4 +1,4 @@
-// A bounded WebRTC mesh. A participant only joins after tapping the room video button.
+// Shared room controls for a bounded mesh and optional LiveKit SFU. No capture before opt-in.
 (() => {
     const trigger = document.getElementById('roomCall');
     if (!trigger) return;
@@ -11,7 +11,7 @@
         icon + '"/></svg><span></span></button>';
     dialog.innerHTML = '<header><h2 id="roomVideoTitle"></h2><span></span></header>' +
         '<section class="video-grid"></section><p role="status"></p><footer>' +
-        control('mic','mic') + control('camera','video') + control('resume','audio') + control('end','close') + '</footer>';
+        control('mic','mic') + control('camera','video') + '<button type="button" data-video="screen"><svg class="icon" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="2" y="3" width="20" height="14" rx="3"/><path d="M12 17v4M7 21h10M12 14V7m-4 4 4-4 4 4"/></svg><span></span></button>' + control('resume','audio') + control('end','close') + '</footer>';
     document.body.append(dialog);
     const grid = dialog.querySelector('.video-grid');
     const status = dialog.querySelector('p');
@@ -60,6 +60,20 @@
         video.muted = local;
         figure.className = local ? 'self' : 'remote';
         caption.textContent = name;
+        if (!local) {
+            figure.tabIndex = 0;
+            figure.setAttribute('role','button');
+            figure.setAttribute('aria-label', label('expand'));
+            const expand = () => {
+                if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
+                else if (video.requestFullscreen) video.requestFullscreen().catch(() => {});
+                else video.webkitEnterFullscreen?.();
+            };
+            figure.addEventListener('click', expand);
+            figure.addEventListener('keydown', e => {
+                if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); expand(); }
+            });
+        }
         figure.append(video, caption);
         grid.append(figure);
         return { figure, video, caption };
@@ -81,12 +95,70 @@
         };
     }
 
+    // Send a single video track per peer. Switching to a presentation never
+    // enables a previously disabled camera or captures the desktop's audio.
+    async function switchVideo(call, track) {
+        call.outgoing = track;
+        if (call.sfu) await call.publication.track.replaceTrack(track, true);
+        else await Promise.all([...call.links.values()].map(async link => {
+            try { await link.sender.replaceTrack(track); }
+            catch (error) { if (link.pc.connectionState !== 'closed') throw error; }
+        }));
+    }
+    function sharing(call, on) {
+        call.preview.figure.classList.toggle('presenting', on);
+        call.preview.video.srcObject = on ? new MediaStream([call.display]) : call.stream;
+        play(call.preview.video);
+        button('camera').disabled = on;
+        button('screen').querySelector('span').textContent = label(on ? 'stopShare' : 'screen');
+        button('screen').setAttribute('aria-pressed', String(on));
+    }
+    async function restoreCamera(call) {
+        if (current !== call || !call.display) return;
+        const saved = call.display;
+        call.display = null;
+        saved.stop();
+        button('screen').disabled = true;
+        const camera = call.stream.getVideoTracks()[0];
+        try {
+            await switchVideo(call, camera);
+            if (current !== call) return;
+            camera.enabled = button('camera').getAttribute('aria-pressed') === 'true';
+            sharing(call, false);
+        } catch { if (current === call) leave('failed'); }
+        finally { if (current === call) button('screen').disabled = false; }
+    }
+    button('screen').onclick = async () => {
+        const call = current;
+        if (!call?.stream) return;
+        if (call.display) return restoreCamera(call);
+        button('screen').disabled = true;
+        try {
+            const stream = await navigator.mediaDevices.getDisplayMedia({video: {
+                width: {ideal: 1280}, height: {ideal: 720}, frameRate: {ideal: 15}
+            }, audio: false});
+            if (current !== call) return stream.getTracks().forEach(track => track.stop());
+            const display = call.display = stream.getVideoTracks()[0];
+            call.stream.getVideoTracks()[0].enabled = false;
+            button('camera').disabled = true;
+            await switchVideo(call, display);
+            if (call !== current) return;
+            if (display.readyState === 'ended') return restoreCamera(call);
+            display.addEventListener('ended', () => restoreCamera(call), {once:true});
+            sharing(call, true);
+        } catch (error) {
+            if (current !== call) return;
+            if (call.display) await restoreCamera(call);
+            if (error.name !== 'NotAllowedError') status.textContent = label('shareError');
+        } finally { if (current === call) button('screen').disabled = false; }
+    };
+
     function drop(call, id) {
         const link = call.links.get(id);
         if (!link) return;
         call.links.delete(id);
         clearTimeout(link.deadline);
-        link.pc.close();
+        link.pc?.close();
         link.video.srcObject = null;
         link.figure.remove();
     }
@@ -101,7 +173,10 @@
         current = null;
         clearInterval(call.clock);
         clearTimeout(call.limit);
+        clearTimeout(call.retry);
         call.events?.close();
+        call.roomClient?.disconnect().catch(() => {});
+        call.display?.stop();
         call.stream?.getTracks().forEach(track => track.stop());
         for (const id of call.links.keys()) drop(call, id);
         release(call);
@@ -125,7 +200,8 @@
         call.links.set(id, link);
         const remove = () => { if (call.links.get(id) === link) drop(call, id); };
         link.deadline = setTimeout(remove, 23000);
-        for (const track of call.stream.getTracks()) pc.addTrack(track, call.stream);
+        pc.addTrack(call.stream.getAudioTracks()[0], call.stream);
+        link.sender = pc.addTrack(call.outgoing, call.stream);
         pc.ontrack = event => {
             if (call.links.get(id) !== link) return;
             link.video.srcObject = event.streams[0];
@@ -187,16 +263,16 @@
             if (call !== current) return;
             clearTimeout(call.limit);
             call.limit = setTimeout(() => { if (current === call) leave('lost'); }, 24000);
-            count.textContent = (peers.length + 1) + ' / 6';
-            status.textContent = peers.length ? '' : label('waiting');
+            count.textContent = (peers.length + 1) + ' / ' + call.capacity;
+            status.textContent = call.reconnecting ? label('reconnecting') : peers.length ? '' : label('waiting');
             call.names = new Map(peers.map(p => [p.session, p.name]));
             for (const [id, link] of call.links) {
-                if (!call.names.has(id) && link.created <= started) drop(call, id);
+                if (!call.sfu && !call.names.has(id) && link.created <= started) drop(call, id);
             }
             for (const { session: id, name } of peers) {
                 const existing = call.links.get(id);
                 if (existing) existing.caption.textContent = name;
-                else if (call.session < id) {
+                else if (!call.sfu && !call.reconnecting && call.session < id) {
                     const link = peer(call, id);
                     send(call, id, link).catch(() => { if (call.links.get(id) === link) drop(call, id); });
                 }
@@ -207,10 +283,88 @@
             else status.textContent = label('joining');
         } finally { call.busy = false; }
     }
+    function streamEvents(call) {
+        if (current !== call) return;
+        const source = call.events = new EventSource(call.base + '/events?session=' + encodeURIComponent(call.session));
+        source.addEventListener('signal', e => {
+            if (call !== current || source !== call.events) return;
+            const event = JSON.parse(e.data);
+            if (event.type === 'connected') {
+                call.backoff = 1000;
+                call.reconnecting = false;
+                pulse(call);
+                if (!call.clock) call.clock = setInterval(() => pulse(call), 4000);
+            } else receive(call, event);
+        });
+        source.onerror = () => {
+            if (call !== current || source !== call.events) return;
+            source.close();
+            call.events = null;
+            call.reconnecting = true;
+            status.textContent = label('reconnecting');
+            // Keep the seat and any live WebRTC streams during a rolling restart.
+            call.retry = setTimeout(() => streamEvents(call), call.backoff + Math.random() * 400);
+            call.backoff = Math.min(6000, call.backoff * 2);
+        };
+    }
+
+    async function connectSfu(call, service) {
+        if (!window.LivekitClient) await new Promise((resolve, reject) => {
+            const script = document.createElement('script');
+            script.src = '/js/livekit-client.umd.js';
+            script.onload = resolve;
+            script.onerror = reject;
+            document.head.append(script);
+        });
+        if (current !== call) return;
+        const { Room, RoomEvent, Track } = window.LivekitClient;
+        const room = call.roomClient = new Room({adaptiveStream: false, dynacast: false});
+        const remote = (track, publication, participant) => {
+            if (current !== call) return;
+            const id = participant.identity;
+            let link = call.links.get(id);
+            if (!link) {
+                link = {...tile(call.names.get(id) || label('joining')), stream: new MediaStream()};
+                call.links.set(id, link);
+                link.video.srcObject = link.stream;
+            }
+            const media = track.mediaStreamTrack;
+            for (const previous of link.stream.getTracks()) {
+                if (previous.kind === media.kind) link.stream.removeTrack(previous);
+            }
+            link.stream.addTrack(media);
+            play(link.video);
+        };
+        room.on(RoomEvent.TrackSubscribed, remote);
+        room.on(RoomEvent.TrackUnsubscribed, (track, publication, participant) => {
+            const link = call.links.get(participant.identity);
+            if (link) link.stream.removeTrack(track.mediaStreamTrack);
+        });
+        room.on(RoomEvent.ParticipantDisconnected, peer => drop(call, peer.identity));
+        room.on(RoomEvent.Reconnecting, () => {
+            call.reconnecting = true;
+            if (current === call) status.textContent = label('reconnecting');
+        });
+        room.on(RoomEvent.Reconnected, () => { call.reconnecting = false; pulse(call); });
+        room.on(RoomEvent.Disconnected, () => { if (current === call) leave('lost'); });
+        await room.connect(service.url, service.token, {autoSubscribe: true});
+        if (current !== call) return room.disconnect();
+        const user = room.localParticipant;
+        await user.publishTrack(call.stream.getAudioTracks()[0], {source: Track.Source.Microphone});
+        if (current !== call) return room.disconnect();
+        call.publication = await user.publishTrack(call.outgoing, {source: Track.Source.Camera, simulcast:false});
+        if (current !== call) return room.disconnect();
+        button('screen').disabled = false;
+    }
+
     trigger.addEventListener('click', async () => {
         const room = trigger.dataset.roomId;
         if (current || !room || document.querySelector('.call-overlay.open')) return;
-        const call = current = { room, base:route(room), links:new Map(), names:new Map() };
+        const call = current = { room, base:route(room), links:new Map(), names:new Map(), backoff:1000 };
+        button('screen').hidden = !navigator.mediaDevices?.getDisplayMedia;
+        button('screen').disabled = true;
+        button('screen').removeAttribute('aria-pressed');
+        delete dialog.dataset.transport;
         warning.hidden = true;
         trigger.disabled = true;
         dialog.querySelector('h2').textContent = document.getElementById('roomTitle').textContent;
@@ -228,25 +382,28 @@
                 video:{ width:{ideal:480}, height:{ideal:360}, frameRate:{ideal:15,max:24} } });
             if (call !== current) return stream.getTracks().forEach(t => t.stop());
             call.stream = stream;
-            const local = tile(label('you'), true);
+            call.outgoing = stream.getVideoTracks()[0];
+            const local = call.preview = tile(label('you'), true);
             local.video.srcObject = stream;
             play(local.video);
             button('mic').disabled = button('camera').disabled = false;
-            call.ice = await request('/web/call/ice');
-            if (call !== current) return;
-            call.session = (await request(call.base + '/join', new URLSearchParams())).session;
+            const joined = await request(call.base + '/join', new URLSearchParams());
+            call.session = joined.session;
+            call.capacity = joined.capacity;
             if (call !== current) return release(call);
             call.limit = setTimeout(() => { if (current === call) leave('lost'); }, 20000);
-            const source = call.events = new EventSource(call.base + '/events?session=' + encodeURIComponent(call.session));
-            source.addEventListener('signal', e => {
+            call.sfu = !!joined.sfu;
+            dialog.dataset.transport = call.sfu ? 'sfu' : 'mesh';
+            if (call.sfu) {
+                pulse(call);
+                call.clock = setInterval(() => pulse(call), 4000);
+                await connectSfu(call, joined.sfu);
+            } else {
+                call.ice = await request('/web/call/ice');
                 if (call !== current) return;
-                const event = JSON.parse(e.data);
-                if (event.type === 'connected') {
-                    clearInterval(call.clock);
-                    pulse(call);
-                    call.clock = setInterval(() => pulse(call), 4000);
-                } else receive(call, event);
-            });
+                button('screen').disabled = false;
+                streamEvents(call);
+            }
         } catch (e) {
             if (call === current) leave(e.code === 429 ? 'full' : !call.stream ? 'denied' : 'failed');
         }

@@ -2,6 +2,7 @@ package it.adrian.code.web.controller.web;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import it.adrian.code.service.GroupService;
+import it.adrian.code.service.RoomContentService;
 import it.adrian.code.web.security.AuthUser;
 import it.adrian.code.web.security.AuthenticatedUser;
 import lombok.RequiredArgsConstructor;
@@ -29,6 +30,7 @@ import java.util.Map;
 public class WebGroupController {
 
     private final GroupService groups;
+    private final RoomContentService content;
 
     /***
      *
@@ -105,12 +107,13 @@ public class WebGroupController {
 
     @GetMapping("/web/groups/{groupId}/history")
     @ResponseBody
-    public GroupService.Page history(@AuthUser AuthenticatedUser caller, @PathVariable String groupId,
+    public RoomContentService.History history(@AuthUser AuthenticatedUser caller, @PathVariable String groupId,
                                      @RequestParam(required = false) String before,
                                      @RequestParam(required = false) String beforeId,
                                      @RequestParam(defaultValue = "false") boolean revisions,
                                      @RequestParam(required = false) String messageId) {
-        return groups.page(caller.userId(), groupId, before, beforeId, revisions, messageId);
+        var page = groups.page(caller.userId(), groupId, before, beforeId, revisions, messageId);
+        return content.decorate(caller.userId(), groupId, page, revisions);
     }
 
     @GetMapping("/web/groups/{groupId}/members")
@@ -130,13 +133,9 @@ public class WebGroupController {
     @ResponseBody
     public Map<String, Object> send(@AuthUser AuthenticatedUser caller,
                                     @PathVariable String groupId,
-                                    @RequestParam String message) {
-        Map<String, Object> r = new LinkedHashMap<>();
-        groups.send(caller.userId(), groupId, message).ifPresentOrElse(
-                id -> { r.put("ok", true); r.put("message_id", id); },
-                () -> r.put("ok", false)
-        );
-        return r;
+                                    @RequestParam String message,
+                                    @RequestParam(required = false) String replyTo) {
+        return Map.of("ok", true, "message_id", content.send(caller.userId(), groupId, message, replyTo));
     }
 
     /***

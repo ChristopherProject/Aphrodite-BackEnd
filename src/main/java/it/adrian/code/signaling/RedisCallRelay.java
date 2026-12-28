@@ -88,6 +88,18 @@ public class RedisCallRelay {
         pending.values().forEach(waiter -> waiter.response.tryEmitEmpty());
     }
 
+    /** Only the node holding the newly authenticated, call-bound SSE stream can move a route.
+     * Never replay a possibly acknowledged SDP or ICE frame to another device. */
+    public void resume(String callId, String userId) {
+        if (!hub.isOnline(userId)) return;
+        try {
+            redis.opsForValue().set(route(callId, userId), node, ROUTE_TTL).block(timeout);
+        } catch (RuntimeException unavailable) {
+            // The browser keeps media alive and checks persistent state on reconnection.
+            log.debug("Could not move call route while Redis is unavailable");
+        }
+    }
+
     /** Called on a servlet thread. One time budget covers discovery, routing and reply. */
     boolean send(String to, ObjectNode frame) {
         ObjectNode event = project(frame);

@@ -111,7 +111,7 @@ class CommunityIntegrationTest {
             String mine = stories.create("a", "/story/a/two.mp4", "video/mp4", "Today");
             var shelf = story.shelf("a");
             assertEquals(List.of(mine, bob), shelf.stream().map(StoryService.Slide::id).toList());
-            assertEquals(new StoryService.Slide(bob, "b", "Bob", "/bob.jpg", "/story/b/one.jpg",
+            assertEquals(new StoryService.Slide(bob, "b", "Bob", "/bob.jpg", StoryService.path(bob),
                     "image/jpeg", "Trip", now, now + DAY), shelf.get(1));
             assertEquals(1, story.activeStories("b", "a").size());
 
@@ -221,7 +221,7 @@ class CommunityIntegrationTest {
         rejected(HttpStatus.NOT_FOUND, () -> reports.submit("c", "story", slide, "", "spam", ""));
         reports.submit("a", "story", slide, "", "spam", "");
         String caseId = reports.queue(ADMIN).get(0).getString("_id");
-        assertEquals(new ReportService.Subject("b", "Trip", "/photo.jpg"), reports.inspect(ADMIN, caseId));
+        assertEquals(new ReportService.Subject("b", "Trip", StoryService.path(slide) + "?review=" + caseId), reports.inspect(ADMIN, caseId));
         db.getCollection(CollectionNames.STORIES).updateOne(Filters.eq("_id", slide),
                 Updates.set("created_at", TimeUtil.nowSeconds() - DAY));
         rejected(HttpStatus.NOT_FOUND, () -> reports.inspect(ADMIN, caseId));

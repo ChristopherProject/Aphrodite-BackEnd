@@ -336,6 +336,9 @@ With verification enabled, password login returns a challenge ID. REST uses
 The server checks expiry and consumes a successful challenge once. The default
 lifetime is five minutes.
 
+See [account factors](ops/factors.md) for passkey enrollment and sign-in,
+authenticator codes, the WebAuthn relying party and the separate TOTP key.
+
 ### Password recovery
 
 1. Send JSON to `POST /api/requestOTP` with `username`, `channel` and, for
@@ -634,6 +637,25 @@ by a background worker. Copies already seen or saved by recipients cannot be rec
 | `GET /web/chat/search` | Use `q` and the same page cursor as conversation search. Includes direct chats, groups and channels accessible to this account. Secret history stays on its device. |
 | `GET /web/chat/document/{messageId}` | Participant-only download, forced attachment. Upload a PDF, ZIP, TXT or CSV of up to 8 MiB through the direct attachment endpoint. |
 
+### Personal space
+
+All routes below are under `/web/personal`. `activity` events contain
+only the event type and invalidate the signed-in user's notification list and pin.
+
+| Route | Behavior |
+|---|---|
+| `GET /activity` | Read the latest 100 grouped notifications. Mention links require current room membership. |
+| `POST /seen` | Mark up to 100 event IDs as read for this account. |
+| `GET /saved` | Fetch up to 40 saved items. Pass the next cursor as `before`. |
+| `POST /notes` | Save private `text`, up to 4,096 characters. |
+| `POST /saved/{id}` | Save a direct message reference with `enabled=true`, or remove a bookmark or note with `false`. |
+| `GET /pin/{peer}` | Read the shared pin in a direct conversation. |
+| `POST /pin/{id}` | Set or remove that pin with `enabled`. Expiring messages are ineligible. |
+
+Private notes use the same storage encryption as direct messages. Bookmarks
+and pins resolve live references and require current access. An activity row
+holds routing metadata and a timestamp. MongoDB expires it after 30 days.
+
 ### Contacts and groups
 
 - `GET /web/search?q=...` matches an exact username, excluding the caller and blocked pairs.
@@ -659,6 +681,9 @@ by a background worker. Copies already seen or saved by recipients cannot be rec
   members and pushes an invalidation to its open streams. Clients re-read authorized history.
   Reconnect and periodic checks recover missed events. The optional Redis relay carries metadata.
 
+See [room collaboration](ops/rooms.md) for granular grants, invitations,
+polls, mentions, attachments and message actions served by `WebRoomActionsController`.
+
 ### Stories and reports
 
 `GET /web/stories` returns the server time and up to 200 recent slides from
@@ -666,8 +691,17 @@ the viewer and mutually visible contacts. Upload `media` (JPEG, PNG or MP4)
 and an optional 500-character caption by POST to that path. Owners can remove
 a slide with `DELETE /web/stories/{id}`. Reads exclude removed or expired slides
 immediately. Default lifetime is 86,400 seconds. A scheduled sweep claims
-objects in batches and retries failed object deletions. The media store uses
-public URLs. Cache lifetime and any external copies are separate from visibility in the app.
+objects in batches and retries failed object deletions. New uploads use the
+`private_story` GridFS bucket. `GET /web/stories/{id}/media` checks current
+visibility, expiry and blocks on every request and returns a non-cacheable
+resource. API clients use `/api/stories/{id}/media`. An administrator reviewing
+an open report can fetch the reported slide only while it is still visible
+to the reporter. Older objects already published externally can remain
+accessible until storage cleanup and CDN expiry. Invalidate those copies at rollout.
+
+The client records a view with `POST /web/stories/{id}/seen`. Only the author
+can read `GET /web/stories/{id}/viewers`. `POST /web/stories/{id}/reply` checks
+story access and sends a direct text using the same deduplication rules as chat.
 
 `POST /web/reports` accepts a `kind` (user, post, comment, story, direct or room),
 `target`, optional `context` (parent post, peer or group), `reason` and `detail`.
@@ -684,8 +718,9 @@ the 25-second lease in `room_video`. Use `/signal` to exchange descriptions
 between two active seats and `/leave` to release one. Direct and group calls
 share the ICE configuration and call relay. Descriptions and media are not
 stored in MongoDB. Only non-channel group members can join. A group has up to
-six simultaneous seats. Each participant sends media directly or via TURN to
-each of the other participants. Larger calls would need a different media topology.
+six simultaneous seats in mesh mode. The [SFU integration](ops/calls.md) uses
+LiveKit for larger groups. The server issues a short-lived participant grant
+after membership checks and rechecks access during the call.
 
 ### Call lifecycle and history
 
@@ -781,8 +816,14 @@ See [browser recovery](FRONTEND.md) and [operating two replicas](ops/README.md#t
 Enable `APHRODITE_CALLS_REDIS_ENABLED=true` on every participating instance.
 Use one shared Redis service and a consistent `APHRODITE_CALLS_REDIS_CHANNEL`
 namespace (default `aphrodite:<Mongo database>:calls`). Keep this namespace
-separate from chat notifications. The relay is off by default. Secret chat
-continues to require an active local recipient stream.
+separate from chat notifications. The relay is off by default.
+
+When the separate chat relay is enabled, secret messages first try a local
+chat stream. If none accepts delivery, a metadata probe on the chat namespace
+with suffix `:secret` locates another replica with a matching chat stream.
+Only one selected node receives the encrypted envelope. A positive acknowledgement
+means an SSE write succeeded. Offline recipients still rely on the sending
+browser's outbox. No conversation body is stored in Redis.
 
 The relay locates a recipient, then selects one node per call and recipient
 using an expiring six-hour Redis key. Only the chosen inbox receives SDP,
@@ -791,7 +832,9 @@ write. That acknowledgement does not confirm media playback or browser receipt.
 The time budget is 2 seconds by default (`aphrodite.calls.redis.timeout-ms`,
 100–5000 ms). A missing acknowledgement returns an undelivered result without
 replaying the frame. The relay accepts up to 128 outstanding requests per node.
-After loss of the selected node, start a new call. Keep node clocks synchronized.
+After loss of the selected node the client reconnects with its active call ID.
+The new node validates participation and state before rebinding the route.
+A failed media path can still require redial. Keep node clocks synchronized.
 The media itself travels over WebRTC. Use a private, authenticated Redis service
 with TLS when crossing hosts, since signaling data passes through Redis.
 

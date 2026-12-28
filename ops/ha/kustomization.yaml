@@ -1,0 +1,22 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: aphrodite
+resources:
+  - application.yaml
+  - ingress.yaml
+  - monitoring.yaml
+  - isolation.yaml
+configMapGenerator:
+  - name: edge-config
+    files:
+      - nginx.conf
+  - name: monitor-config
+    files:
+      - prometheus.yml
+      - alerts.yml
+  - name: alert-config
+    files:
+      - alertmanager.yml
+  - name: deployment-settings
+    envs:
+      - settings.env

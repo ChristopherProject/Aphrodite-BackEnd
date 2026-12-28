@@ -11,6 +11,10 @@
                 <c:otherwise><svg class="icon" aria-hidden="true"><use href="#i-chat"/></svg></c:otherwise>
             </c:choose>
         </a>
+        <button type="button" class="nav-link" id="openActivity" title="<spring:message code='ui.personal.activity'/>" aria-label="<spring:message code='ui.personal.activity'/>">
+            <svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M5 10a7 7 0 0 1 14 0c0 3 1 5 2 7H3c1-2 2-4 2-7M10 20q2 3 4 0"/></svg>
+            <span id="activityBadge" hidden></span>
+        </button>
         <button type="button" class="nav-link call-history-trigger" id="callHistoryBtn"
                 title="<spring:message code='ui.call.history'/>" aria-label="<spring:message code='ui.call.history'/>"><svg class="icon" aria-hidden="true"><use href="#i-audio"/></svg></button>
         <a href="/feed" class="nav-link${nav == '/feed' ? ' active' : ''}"
@@ -101,6 +105,31 @@
 <script src="/js/refresh.js"></script>
 <script src="/js/viewer.js" data-user-id="<c:out value='${currentUser.userId()}'/>"></script>
 <script src="/js/i18n.js"></script>
+<script src="/js/local-history.js"></script>
+<dialog id="personalDialog" aria-labelledby="personalHeading">
+    <header>
+        <h2 id="personalHeading"><spring:message code="ui.personal.space"/></h2>
+        <button id="personalClose" type="button" class="icon-btn" aria-label="<spring:message code='ui.action.cancel'/>">×</button>
+    </header>
+    <div class="personal-tabs">
+        <button type="button" data-space="activity"><spring:message code="ui.personal.activity"/></button>
+        <button type="button" data-space="saved"><spring:message code="ui.personal.saved"/></button>
+        <button type="button" data-space="offline">Offline</button>
+    </div>
+    <div id="personalOffline" hidden>
+        <label><input id="keepOffline" type="checkbox"> <spring:message code="ui.personal.recent"/></label>
+        <p><spring:message code="ui.personal.disclosure"/></p>
+    </div>
+    <form id="personalNote" hidden>
+        <textarea required rows="2" maxlength="4096" placeholder="<spring:message code='ui.personal.note'/>" aria-label="<spring:message code='ui.personal.note'/>"></textarea>
+        <button class="primary" type="submit"><spring:message code="ui.personal.keep"/></button>
+    </form>
+    <button class="link" id="readAll" type="button" hidden><spring:message code="ui.personal.read"/></button>
+    <div id="personalItems"></div>
+    <button class="link" id="moreSaved" type="button" hidden><spring:message code="ui.direct.more"/></button>
+    <p role="status" id="personalStatus"></p>
+</dialog>
+<script src="/js/personal.js"></script>
 <script defer src="/js/pwa.js"></script>
 <script defer src="/js/contact-requests.js"></script>
 <script defer src="/js/reports.js"></script>

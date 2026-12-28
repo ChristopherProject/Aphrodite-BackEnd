@@ -41,7 +41,7 @@ jobs:
         with:
           node-version: '22'
       - name: Browser logic
-        run: node --test src/test/js/*.test.js
+        run: node --test src/test/js/*.test.js ops/devices/devices.test.mjs
       - name: Unit and service integration tests
         env:
           APHRODITE_INTEGRATION: "true"
@@ -56,6 +56,22 @@ jobs:
           grep 'SSE_LOAD connections=' "$RUNNER_TEMP/sse-load.log" >> "$GITHUB_STEP_SUMMARY"
       - name: Package WAR
         run: mvn -B -ntp -DskipTests package
+
+  recovery:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Restore a disposable database, media and configuration snapshot
+        run: bash ops/backup/drill.sh
+      - name: Render redundant deployment and verify alert delivery
+        if: ${{ !cancelled() }}
+        run: sh ops/ha/verify.sh
+      - name: Elect new MongoDB and Redis primaries with disposable replicas
+        if: ${{ !cancelled() }}
+        run: sh ops/ha/data-drill.sh
 
   compose:
     # Keep the OS aligned with the Playwright browser build.
@@ -90,7 +106,7 @@ jobs:
         id: chromium
         if: matrix.topology == 'scaled'
         run: |
-          npm install --prefix ops --no-save --package-lock=false --ignore-scripts --no-audit --no-fund playwright@1.56.1
+          npm install --prefix ops --no-save --package-lock=false --ignore-scripts --no-audit --no-fund playwright@1.56.1 otpauth@9.4.0
           ops/node_modules/.bin/playwright install --with-deps chromium --only-shell
       - name: Audio and video across two replicas
         if: matrix.topology == 'scaled'
@@ -120,6 +136,18 @@ jobs:
         if: ${{ !cancelled() && matrix.topology == 'scaled' && steps.chromium.outcome == 'success' }}
         shell: bash
         run: node ops/browser-extras.mjs | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: Passkey and authenticator enrollment across replicas
+        if: ${{ !cancelled() && matrix.topology == 'scaled' && steps.chromium.outcome == 'success' }}
+        shell: bash
+        run: node ops/browser-factors.mjs | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: Private notes, shared pins, offline reader and distributed secret chat
+        if: ${{ !cancelled() && matrix.topology == 'scaled' && steps.chromium.outcome == 'success' }}
+        shell: bash
+        run: node ops/browser-personal.mjs | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: Room collaboration, invitations and administrator roles
+        if: ${{ !cancelled() && matrix.topology == 'scaled' && steps.chromium.outcome == 'success' }}
+        shell: bash
+        run: node ops/browser-rooms.mjs | tee -a "$GITHUB_STEP_SUMMARY"
       - name: Mixed application workload through Nginx
         if: ${{ !cancelled() && matrix.topology == 'scaled' && steps.chromium.outcome == 'success' }}
         shell: bash
@@ -145,6 +173,10 @@ jobs:
         if: ${{ !cancelled() && matrix.topology == 'scaled' && steps.chromium.outcome == 'success' }}
         shell: bash
         run: sh ops/test-turn.sh | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: LiveKit group call with screen sharing
+        if: ${{ !cancelled() && matrix.topology == 'scaled' && steps.chromium.outcome == 'success' }}
+        shell: bash
+        run: sh ops/test-sfu.sh | tee -a "$GITHUB_STEP_SUMMARY"
       - name: Report container state
         if: failure()
         run: |

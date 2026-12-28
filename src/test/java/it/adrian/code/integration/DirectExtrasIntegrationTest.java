@@ -16,6 +16,9 @@ import it.adrian.code.service.DirectDocumentService;
 import it.adrian.code.service.MediaService;
 import it.adrian.code.service.MessageCryptoService;
 import it.adrian.code.service.PrivacyService;
+import it.adrian.code.service.PersonalService;
+import it.adrian.code.service.RoomMention;
+import it.adrian.code.service.WebPushService;
 import it.adrian.code.service.RestrictionService;
 import it.adrian.code.service.SocialService;
 import it.adrian.code.service.StorageService;
@@ -53,6 +56,7 @@ class DirectExtrasIntegrationTest {
     private DirectDeliveryService second;
     private DirectStateRepository state;
     private DirectDocumentService files;
+    private PersonalService personal;
 
     @BeforeEach
     void connect() {
@@ -74,6 +78,7 @@ class DirectExtrasIntegrationTest {
         messages = new MessageRepository(db, beans.getBeanProvider(MessageCryptoService.class), new GroupRepository(db));
         chat = new ChatService(messages, users, restrictions, privacy, events);
         state = new DirectStateRepository(db, crypto);
+        personal = new PersonalService(db, messages, users, events, state, crypto);
         first = new DirectDeliveryService(db, messages, chat, crypto, events);
         second = new DirectDeliveryService(db, messages, chat, crypto, events);
         var media = new MediaService(mock(StorageService.class), messages, events, privacy, restrictions);
@@ -174,6 +179,48 @@ class DirectExtrasIntegrationTest {
         assertTrue(chat.delete(id, "a"));
         assertThrows(ApiException.class, () -> files.download("b", id));
         assertEquals(0, db.getCollection("direct_documents").countDocuments());
+    }
+
+    @Test
+    void privateBookmarksAndSharedPinsFollowCurrentAccessAndContent() {
+        var msg = first.submit("a", "b", clientId, "Before", null, null, 0).message_id();
+        personal.save("b", msg, true);
+        personal.note("b", "Only Bob");
+        personal.pin("b", msg, true);
+        assertEquals(2, personal.saved("b", null).items().size());
+        assertTrue(personal.saved("a", null).items().isEmpty());
+        assertEquals("Before", personal.pinned("a", "b").get(0).text());
+        assertThrows(ApiException.class, () -> personal.save("c", msg, true));
+        assertTrue(chat.edit(msg, "a", "After"));
+        assertEquals("After", personal.saved("b", null).items().get(1).text());
+        var temporary = first.submit("a", "b", UUID.randomUUID().toString(), "Temporary", null, null, 60);
+        assertThrows(ApiException.class, () -> personal.pin("a", temporary.message_id(), true));
+        assertThrows(ApiException.class, () -> personal.save("b", temporary.message_id(), true));
+        assertTrue(chat.delete(msg, "a"));
+        assertTrue(personal.pinned("b", "a").isEmpty());
+        assertEquals(List.of("Only Bob"), personal.saved("b", null).items().stream().map(PersonalService.Item::text).toList());
+        PersonalService.eraseUser(db, "b");
+        assertEquals(0, db.getCollection("personal_marks").countDocuments());
+    }
+
+    @Test
+    void notificationsAreScopedAndMentionsDisappearOnLeaving() {
+        personal.direct(new WebPushService.DirectMessage("a", "b"));
+        var old = personal.alerts("a").get(0);
+        personal.direct(new WebPushService.DirectMessage("a", "b"));
+        personal.seen("a", List.of(old.id()));
+        var recent = personal.alerts("a").get(0);
+        assertFalse(recent.seen());
+        personal.seen("c", List.of(recent.id()));
+        assertFalse(personal.alerts("a").get(0).seen());
+        personal.seen("a", List.of(recent.id()));
+        assertTrue(personal.alerts("a").get(0).seen());
+        db.getCollection(CollectionNames.GROUPS).insertOne(new Document("_id", "r").append("members", List.of("a", "b")));
+        personal.mention(new RoomMention("a", "b", "r", "m", false));
+        assertEquals(2, personal.alerts("a").size());
+        assertTrue(personal.alerts("b").isEmpty());
+        db.getCollection(CollectionNames.GROUPS).deleteOne(eq("_id", "r"));
+        assertEquals(1, personal.alerts("a").size());
     }
 
     @Test
