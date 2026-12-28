@@ -12,14 +12,19 @@ with this same HTTPS host. Start with a verified off-host backup.
 1. Set up an admin account, hosts and moderators before restricting new
    registrations. Reserve enough spaces for people coming alone in week one.
    Check the [release worksheet](single/GARDEN-RELEASE.md) on staging.
-   The invitation panel shows upcoming dates with free seats in the next seven
-   days, distinct hosts, available seats, the subset held for solo guests and
-   pending invitations. It warns if outstanding invitations already cover the
-   supply. These totals do not guarantee that each time, location or activity
-   works for each participant. Confirm availability with the hosting groups.
-2. To admit only invited participants, set `GARDEN_PILOT_SEATS=100` in the
-   private `site.env` and restart using the single-host guide. Values 1–300
-   restrict both web and API registration. Zero keeps public registration.
+   The pilot results panel shows upcoming dates with free seats in the next
+   seven days, distinct hosts, available seats and the subset held for solo
+   guests. The overview and separate counts for Online, Milano and Bergamo
+   remain available in public mode. A host in two areas counts once overall.
+   An area button prepares a new date for that area for review before posting.
+   Zero supply and outstanding invitations that cover the remaining supply
+   trigger warnings. Reopen the panel to refresh counts. Confirm availability
+   with hosts and arrange moderator coverage before recruiting participants.
+2. Complete the [operator notice](public-beta.md). To admit only invited
+   participants set `APHRODITE_BETA_MODE=pilot` and `GARDEN_PILOT_SEATS=100`
+   in the private `site.env` and recreate the app. Values 1–300 restrict
+   both web and API registration. Public mode requires zero and the
+   explicit setting `APHRODITE_BETA_MODE=public`.
    Existing accounts retain access. The flag limits new registrations,
    so use a dedicated pilot database from the beginning for a closed cohort.
 3. In **Open Garden → Pilot results**, issue a code and deliver it privately
@@ -65,6 +70,40 @@ with this same HTTPS host. Start with a verified off-host backup.
    decision. Participants receive a cancellation notice. Other dates and
    the group's existing chat remain available. Dismissing a case or marking
    it resolved on its own does not cancel anything.
+
+## First visit
+
+The optional **How to join** guide is always reachable from the Garden banner
+or `/garden?view=guide`. It explains booking visibility, check-in, contact by
+mutual choice and reporting. Browsing the guide needs no tracking flag.
+The brief welcome is based on the visible booking and watch data. A person
+can explore without setting interests or enabling alerts.
+
+An empty result offers one-filter changes with counts from the viewer's own
+event list, including full dates with waitlists. A new search never changes
+an active Tonight alert. Its shortcut focuses the controls without subscribing.
+An editable draft uses the selected topic, first saved interest or gaming and
+the chosen area or Online. Four places include one for a solo guest. Only
+**Publish** creates an actual event. No demonstration accounts or dates appear.
+
+### Moderated first-use check
+
+Use an isolated staging build and invite consenting adults unfamiliar with
+the app. Give each person space to explore independently before offering help.
+
+1. Begin with no dates. Ask the person to prepare an activity, leave without
+   publishing and explain whether anyone was contacted. Confirm the calendar
+   stays empty and no alert was activated. Have them find the guide again.
+2. Ask a real test host to schedule a meeting with a solo place. Check the
+   week summary, switch to a different area or topic on the participant's
+   phone, then recover the meeting by clearing just one filter.
+3. Before booking, ask who will see their name. Check they can reserve,
+   cancel, return from Calendar and find the report action without coaching.
+   Repeat with keyboard navigation. Include the signed mobile clients and
+   their embedded Web screen.
+4. Record only aggregate completion counts, voluntary feedback and steps
+   where help was needed. Resolve any surprise booking, disclosure or alert
+   before expanding access. Remove test accounts and dates afterwards.
 
 ## Tonight, waitlists and meeting people
 

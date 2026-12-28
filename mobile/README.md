@@ -138,6 +138,11 @@ audio, VoIP and remote notifications. For development keep
 For distribution use `APHRODITE_APS=production` and disable sandbox on the
 matching backend. Keep the APNs signing key on the server.
 
+## Distribution preparation
+
+See the [local release guide](RELEASE.md) for offline preflight, Android
+bundles, iOS archives and the public support and deletion links.
+
 ## Verification
 
 Run `node --test mobile/test/*.test.mjs` from the repository root. Tests use

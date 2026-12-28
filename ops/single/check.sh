@@ -3,6 +3,7 @@
 set -eu
 umask 077
 root=$(CDPATH= cd -- "$(dirname "$0")/../.." && pwd)
+bash "$root/ops/single/test-operations.sh"
 VPS_HOME=$(mktemp -d)
 export VPS_HOME
 project=aphrodite_check_$(openssl rand -hex 8)
@@ -78,7 +79,12 @@ openssl rand -hex 32 > "$VPS_HOME/backup-password"
 isolated sh "$root/ops/single/compose.sh" -f "$root/ops/single/backup.yaml" config --quiet
 test "$(stack config --services | sort | tr '\n' ' ')" = "app mongo turn web "
 stack up -d --build --wait --wait-timeout 240
+test "$(isolated docker inspect --format '{{index .Config.Labels "it.adrian.aphrodite.registration-policy"}}' "$(stack ps -q app)")" = beta-v1
+isolated docker inspect --format '{{.Image}}' "$(stack ps -q app)" | sed 's/^sha256://' > "$VPS_HOME/app.pin"
+isolated sh "$root/ops/single/compose.sh" config --quiet
+rm "$VPS_HOME/app.pin"
 stack exec -T web nginx -T > "$VPS_HOME/nginx"
+grep -Fq 'APHRODITE_HTTP $status' "$VPS_HOME/nginx"
 grep -Eq '^ +ssl_protocols TLSv1[.]2 TLSv1[.]3;$' "$VPS_HOME/nginx"
 grep -Eq '^ +ssl_session_tickets off;$' "$VPS_HOME/nginx"
 grep -Eq '^ +ssl_ciphers ECDHE-(RSA|ECDSA)-(AES128-GCM-SHA256|AES256-GCM-SHA384|CHACHA20-POLY1305)(:ECDHE-(RSA|ECDSA)-(AES128-GCM-SHA256|AES256-GCM-SHA384|CHACHA20-POLY1305))*;$' "$VPS_HOME/nginx"
@@ -91,9 +97,28 @@ login() {
 }
 login --tlsv1.2 --tls-max 1.2 --ciphers ECDHE-RSA-AES128-GCM-SHA256
 login --tlsv1.3
+local_page() {
+    curl --noproxy '*' --cacert "$VPS_HOME/tls/fullchain.pem" --resolve chat.example.org:18443:127.0.0.1 \
+        -sS --max-time 10 -o "$VPS_HOME/page" -w '%{http_code}' "https://chat.example.org:18443/$1"
+}
+test "$(local_page web/beta)" = 200
+grep -Eq '"mode"[[:space:]]*:[[:space:]]*"paused"' "$VPS_HOME/page"
+test "$(local_page beta)" = 200
+grep -Eq '<main|<h1' "$VPS_HOME/page"
+echo 'VPS_BETA_OK paused public_information'
 timeout 5 bash -c 'exec 3<>/dev/tcp/127.0.0.1/13478'
 # Exercise the packaged offline command against only this empty, disposable database.
 stack stop app
+case $(local_page login) in 5??) ;; *) exit 1 ;; esac
+# Nginx counts the outage even while the JVM cannot record metrics.
+web=$(stack ps -q web)
+for attempt in 1 2 3 4 5; do
+    counts=$(isolated docker logs --tail 200 "$web" 2>/dev/null | awk -f "$root/ops/single/http-counts.awk") || :
+    if printf '%s\n' "$counts" | awk -F '[ =]' '$2 >= 5 && $4 >= 1 {ok=1} END {exit !ok}'; then break; fi
+    sleep 1
+done
+printf '%s\n' "$counts" | awk -F '[ =]' '$2 >= 5 && $4 >= 1 {ok=1} END {exit !ok}'
+echo 'VPS_MONITOR_OK nginx_status_only'
 mkdir -m 755 "$VPS_HOME/export"
 stack run --rm --no-deps -v "$VPS_HOME/export:/import:ro" -e OFFLINE_IMPORT=yes \
     -e LEGACY_MEDIA_BASE=https://media.example.org/ app --import-local-media > "$VPS_HOME/result"

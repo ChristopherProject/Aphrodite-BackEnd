@@ -170,18 +170,34 @@ test('release check joins revision, single-host measurements, phone results and 
     const review = {revision,maxRehearsalMs:54000,maxP95Ms:300,independentReview:'CR-12',moderatorReview:'MOD-22',
         capacityReview:'OPS-15',staticKeyLimitsAccepted:true,cleanupConfirmed:true};
     const phones = ['A','B','C'].map(role => ({...report(role),revision}));
-    const run = (log, ratings, devices = phones) => {
+    const run = (log, ratings, devices = phones, notice) => {
         const paths = [log, ratings, ...devices].map((value, i) => {
             const path = join(dir,String(i));
             writeFileSync(path, i === 0 ? value : JSON.stringify(value));
             return path;
         });
+        if (notice !== undefined) {
+            const file = join(dir,'notice.json');
+            writeFileSync(file,JSON.stringify(notice));
+            paths.unshift('--public',file);
+        }
         return spawnSync(process.execPath,[fileURLToPath(new URL('../single/release.mjs',import.meta.url)),...paths],{encoding:'utf8'});
     };
     try {
         const pass = run(summary,review);
         assert.equal(pass.status,0);
         assert.deepEqual(JSON.parse(pass.stdout),{complete:true,gaps:[]});
+        const notice = {managed:true,mode:'paused',operator:'Fixture',version:'R1',contact:'support@localhost.local',
+            basis:'Fixture',recipients:'Fixture',retention:'Fixture'};
+        const signed = {...review,noticeReview:'POL-1',staffCoverage:'OP-1',alertDelivery:'OP-2',rollbackRehearsal:'OP-3',
+            offHostRecovery:'OP-4',newcomerTrial:'UX-1',meetingSupply:'OP-5',signedBuilds:'APP-1',noticeVersion:'R1',
+            week:{hosts:2,free:6,solo:2,expectedGuests:6}};
+        assert.equal(run(summary,signed,phones,notice).status,0);
+        const missing = run(summary,{...signed,noticeVersion:'R2',week:{...signed.week,free:5},staffCoverage:null},phones,notice);
+        assert.equal(missing.status,1);
+        assert.deepEqual(JSON.parse(missing.stdout).gaps,['public/staffCoverage','public/notice','public/week']);
+        assert.equal(run(summary,signed,phones,{...notice,contact:'test@example.test'}).status,1);
+        assert.equal(run(summary,review,phones,notice).status,1);
         const incomplete = run(summary.replace('conflicts=6','conflicts=5').replace('STAGING_COMPLETE',''),{
             ...review,revision:'b'.repeat(40),maxP95Ms:299,maxRehearsalMs:53999,independentReview:null,
             moderatorReview:null,capacityReview:'invalid',staticKeyLimitsAccepted:false,cleanupConfirmed:false});

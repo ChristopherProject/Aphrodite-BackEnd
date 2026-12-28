@@ -1,0 +1,13 @@
+[Unit]
+Description=Aphrodite one-host health, HTTP error and recovery checks
+After=docker.service
+
+[Service]
+Type=oneshot
+Environment=HOME=/root
+WorkingDirectory=/opt/aphrodite
+ExecStart=/bin/bash /opt/aphrodite/ops/single/monitor.sh
+TimeoutStartSec=50
+UMask=0077
+PrivateTmp=true
+NoNewPrivileges=true

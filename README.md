@@ -12,6 +12,15 @@ touch. [Native notifications and call setup](ops/native-push.md) are optional. S
 upgrade guide](ops/open-garden.md), [Android and iOS clients](mobile/README.md)
 and [release worksheet](ops/single/GARDEN-RELEASE.md).
 
+## Public beta
+
+Production starts with new registrations paused, including upgrades without
+the beta settings. Existing users keep access. Follow the [admission and
+release guide](ops/public-beta.md) to publish reviewed terms and privacy
+information, configure the [support queue](ops/support.md), test [mobile
+builds](mobile/RELEASE.md) and rehearse [monitoring and rollback](ops/single/operations.md).
+The beta guide and deletion instructions are public at `/beta` and `/delete-account`.
+
 ## Single-server deployment
 
 Use the [single VPS guide](ops/single/README.md) to prepare DNS, TLS, SMTP

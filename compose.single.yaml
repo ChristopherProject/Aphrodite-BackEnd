@@ -30,6 +30,13 @@ services:
       APHRODITE_PORT: "8080"
       APHRODITE_STORAGE: gridfs
       GARDEN_PILOT_SEATS: "${GARDEN_PILOT_SEATS:-0}"
+      APHRODITE_BETA_MODE: "${APHRODITE_BETA_MODE:-paused}"
+      APHRODITE_BETA_VERSION: "${APHRODITE_BETA_VERSION:-}"
+      APHRODITE_BETA_OPERATOR: "${APHRODITE_BETA_OPERATOR:-}"
+      APHRODITE_BETA_CONTACT: "${APHRODITE_BETA_CONTACT:-}"
+      APHRODITE_BETA_BASIS: "${APHRODITE_BETA_BASIS:-}"
+      APHRODITE_BETA_RECIPIENTS: "${APHRODITE_BETA_RECIPIENTS:-}"
+      APHRODITE_BETA_RETENTION: "${APHRODITE_BETA_RETENTION:-}"
       APHRODITE_JWT_SECRET: ${VPS_JWT:?missing key}
       APHRODITE_TOTP_KEY: ${VPS_TOTP:?missing TOTP key}
       APHRODITE_ALLOWED_HOSTS: ${SITE_NAME:?set the public hostname}
@@ -69,6 +76,7 @@ services:
 
   web:
     image: nginx:1.28.0-alpine
+    logging: {driver: "local", options: {max-size: "5m", max-file: "3"}}
     restart: unless-stopped
     depends_on:
       app: {condition: service_healthy}

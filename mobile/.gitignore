@@ -7,3 +7,12 @@ DerivedData/
 *.xcuserstate
 local.properties
 google-services.json
+*.aab
+*.apk
+*.ipa
+*.xcarchive/
+*.p8
+*.p12
+*.mobileprovision
+*.jks
+*.keystore

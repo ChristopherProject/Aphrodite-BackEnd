@@ -1,0 +1,5 @@
+# Applied by compose.sh only after an operator selects a local release image.
+services:
+  app:
+    image: aphrodite-local:${VPS_APP_PIN:?missing pinned image}
+    pull_policy: never
