@@ -39,6 +39,21 @@ test('a follow-up uses the next reachable meeting in the same series, never an u
     assert.equal(following(list, list[4], now), null);
 });
 
+test('area and today are independent filters and never hide booked dates from the calendar', () => {
+    const list = [meeting('remote',40),meeting('local',50,{area:'milano'}),
+        meeting('next',1440,{area:'milano',joined:true}),meeting('other',20,{area:'bergamo'})];
+    const ids = (area,today,calendar=false) => visible(list,[], '',calendar,now,area,today).map(e => e.id);
+    assert.deepEqual(ids('online',true),['remote']);
+    assert.deepEqual(ids('milano',true),['local']);
+    assert.deepEqual(ids('milano',false),['local','next']);
+    assert.deepEqual(ids('bergamo',true,true),['next']);
+    const live = meeting('late',-8,{start:+new Date(2027,0,14,23,55)});
+    assert.equal(visible([live],[], '',false,+new Date(2027,0,15,0,2),'',true).length,1);
+    const file = area => calendarFile({...list[1],area},'https://example.test/garden',now);
+    assert.ok(file('milano').includes('LOCATION:Milano\r\n'));
+    assert.ok(!file('street').includes('LOCATION:'));
+});
+
 test('local form time round trips and calendar downloads preserve times, multiline text and characters', () => {
     const start = +new Date('2027-01-21T20:45:00Z');
     assert.equal(+new Date(localStamp(new Date(start))), start);

@@ -15,7 +15,7 @@ a failed check. Record the same revision across all rows.
 | Evidence | Status | Measurement or issue |
 |---|---|---|
 | Disposable production-profile rehearsal via `sh ops/single/check.sh` | Pending | VPS_OK |
-| Single JVM with `sh ops/single/garden-check.sh` | Pending | GARDEN_SINGLE_OK, journey_ms and STACK_LOAD (one replica) |
+| Single JVM with `sh ops/single/garden-check.sh` | Pending | GARDEN_SINGLE_OK, journey_ms, STACK_LOAD (one replica) and GARDEN_BOOKINGS (5 accepted, 6 conflicts, 5 released) |
 | Three [physical phone checks](../devices/README.md), Android and iOS, including independent repeat booking | Pending | Offline checker gap count |
 | Consent off and on for chat and group, confirmed by staging moderator | Pending | Only selected excerpts visible |
 | History restored on a new profile, original session revoked, new messages received | Pending | Text and photo checks |

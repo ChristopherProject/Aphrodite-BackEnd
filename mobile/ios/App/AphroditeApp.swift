@@ -1,3 +1,5 @@
+import EventKit
+import EventKitUI
 import SwiftUI
 import WebKit
 
@@ -86,10 +88,10 @@ private struct GardenHome: View {
                     Spacer()
                     Button("Interessi") { session.open("/garden?view=preferences") }
                     Spacer()
-                    Button("Organizza", systemImage: "plus") { session.open("/garden") }
+                    Button("Organizza", systemImage: "plus") { session.open("/garden?view=create") }
                 }.buttonStyle(.bordered)
                 if session.checkIn {
-                    Button("Racconta com’è andata · Facoltativo") { session.open("/garden") }
+                    Button("Racconta com’è andata · Facoltativo") { session.open("/garden?view=survey") }
                 }
                 if session.meetings.isEmpty {
                     ContentUnavailableView(
@@ -111,6 +113,8 @@ private struct MeetingCard: View {
     let page: Session.Page
     let event: Meeting
     @State private var leave = false
+    @State private var solo = false
+    @State private var editCalendar = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -119,9 +123,20 @@ private struct MeetingCard: View {
             Text(event.task).fixedSize(horizontal: false, vertical: true)
             Label(event.timing, systemImage: "clock").font(.subheadline)
             Text(event.extra + "  ·  " + event.status).font(.footnote.weight(.medium)).foregroundStyle(.secondary)
-            if event.canBook {
-                Button("Prenota un posto") { session.load(page, "join", id: event.id) }
-                    .buttonStyle(.borderedProminent)
+            if let next = event.next {
+                Text(next).font(.subheadline.bold()).foregroundStyle(.indigo)
+            }
+            if let booking = event.booking {
+                if booking.onlySolo {
+                    Label("Solo per chi viene da solo", systemImage: "person")
+                } else if booking.soloAvailable {
+                    Toggle("Vengo da solo", isOn: $solo)
+                }
+                let action = event.next == nil ? "Prenota un posto" : "Prenota il prossimo incontro"
+                Button(booking.onlySolo ? action + " come singolo" : action) {
+                    let single = booking.onlySolo || (booking.soloAvailable && solo)
+                    session.load(page, single ? "joinSolo" : "join", id: booking.id)
+                }.buttonStyle(.borderedProminent)
             }
             if event.canAttend {
                 Button("Entra nel gruppo") { session.load(page, "attend", id: event.id) }
@@ -131,15 +146,21 @@ private struct MeetingCard: View {
                 Button(event.remind ? "Disattiva promemoria" : "Attiva promemoria") {
                     session.load(page, "reminder", id: event.id, enabled: !event.remind)
                 }.buttonStyle(.bordered)
-                if !event.host {
-                    Button("Libera il posto", role: .destructive) { leave = true }
-                        .confirmationDialog("Vuoi lasciare l’incontro?", isPresented: $leave, titleVisibility: .visible) {
-                            Button("Lascia", role: .destructive) { session.load(page, "leave", id: event.id) }
-                            Button("Resta", role: .cancel) {}
+                if let dates = event.calendar {
+                    Button("Aggiungi al calendario", systemImage: "calendar.badge.plus") { editCalendar = true }
+                        .sheet(isPresented: $editCalendar) {
+                            CalendarEditor(title: event.title, dates: dates)
                         }
                 }
             }
-            Button("Dettagli e partecipanti", systemImage: "person.2") {
+            if event.joined && event.active && !event.host {
+                Button("Libera il posto", role: .destructive) { leave = true }
+                    .confirmationDialog("Vuoi lasciare l’incontro?", isPresented: $leave, titleVisibility: .visible) {
+                        Button("Lascia", role: .destructive) { session.load(page, "leave", id: event.id) }
+                        Button("Resta", role: .cancel) {}
+                    }
+            }
+            Button(event.details, systemImage: "person.2") {
                 session.open("/garden?event=" + event.id)
             }
         }
@@ -148,4 +169,39 @@ private struct MeetingCard: View {
         .padding(18)
         .background(Color(uiColor: .secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 20))
     }
+}
+
+// The iOS 17 editor handles calendar selection and saving. The app never reads
+// calendars and passes only the public title, broad area and times.
+private struct CalendarEditor: UIViewControllerRepresentable {
+    let title: String
+    let dates: Meeting.Dates
+    @Environment(\.dismiss) private var dismiss
+
+    final class Coordinator: NSObject, EKEventEditViewDelegate {
+        let dismiss: DismissAction
+        init(_ dismiss: DismissAction) { self.dismiss = dismiss }
+        func eventEditViewController(_ controller: EKEventEditViewController,
+                                     didCompleteWith action: EKEventEditViewAction) {
+            dismiss()
+        }
+    }
+
+    func makeCoordinator() -> Coordinator { Coordinator(dismiss) }
+
+    func makeUIViewController(context: Context) -> EKEventEditViewController {
+        let editor = EKEventEditViewController()
+        let store = EKEventStore()
+        let event = EKEvent(eventStore: store)
+        event.title = title
+        event.location = dates.area
+        event.startDate = Date(timeIntervalSince1970: dates.start / 1000)
+        event.endDate = Date(timeIntervalSince1970: dates.end / 1000)
+        editor.eventStore = store
+        editor.event = event
+        editor.editViewDelegate = context.coordinator
+        return editor
+    }
+
+    func updateUIViewController(_ controller: EKEventEditViewController, context: Context) {}
 }

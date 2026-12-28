@@ -199,6 +199,10 @@
         sync();
     });
     for (const event of ['aphrodite-activity','aphrodite-connected','visibilitychange']) document.addEventListener(event, sync);
+    document.addEventListener('chat-history-restored', () => {
+        refreshPin();
+        if (dialog.open && space === 'saved') saved();
+    });
     document.addEventListener('aphrodite-message-changed', e => {
         if (pin && pin.id === e.detail.message_id) refreshPin();
         if (dialog.open && space === 'saved') saved();

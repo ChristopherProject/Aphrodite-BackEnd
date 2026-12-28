@@ -52,6 +52,52 @@ function summarize(samples) {
         + ' p99_ms=' + percentile(0.99);
 }
 
+// Exercise the actual Garden controller on the disposable single-JVM stack.
+// The same twelve synthetic people share one event. Three ordinary guests and
+// two solo guests can join the host, irrespective of HTTP completion order.
+async function bookings(users) {
+    const [host, ...guests] = users;
+    for (const user of users) assert.ok(['http://127.0.0.1:8080', 'http://127.0.0.1:8081'].includes(user.origin));
+    const api = async (user, path, body) => user.page.evaluate(async ({ path, body }) => {
+        const start = performance.now();
+        const response = await fetch('/web/garden' + path, {
+            redirect:'error', cache:'no-store', signal:AbortSignal.timeout(10000),
+            ...(body === undefined ? {} : {method:'POST', headers:{'Content-Type':'application/json'},
+                body:JSON.stringify(body)})
+        });
+        const data = await response.json();
+        return {status:response.status, data, ms:performance.now()-start};
+    }, {path, body});
+    const created = await api(host, '/events', {title:'Garden booking check',task:'Reserve a seat',
+        interest:'gaming',area:'online',start:Date.now()+600000,zone:'Europe/Rome',
+        duration:30,capacity:6,soloSeats:2,micOptional:true,weeks:1});
+    assert.equal(created.status,200);
+    const id = created.data.id;
+    assert.ok(id);
+    const path = '/events/' + encodeURIComponent(id);
+    const attempts = await Promise.all(guests.map((user, i) => api(user,path+'/join',{solo:i < 2})));
+    const winners = guests.filter((_,i) => attempts[i].status === 200 && attempts[i].data.ok);
+    assert.equal(winners.length,5);
+    assert.ok(winners.includes(guests[0]) && winners.includes(guests[1]));
+    assert.equal(attempts.filter(result => result.status === 409).length,6);
+    const read = async () => {
+        const result = await api(host,'');
+        assert.equal(result.status,200);
+        return result.data.events.find(event => event.id === id);
+    };
+    const full = await read();
+    assert.equal(full.remaining,0);
+    assert.equal(full.soloRemaining,0);
+    assert.deepEqual(full.people.map(peer => peer.id).sort(),[host,...winners].map(user => user.id).sort());
+    const releases = await Promise.all(winners.map(user => api(user,path+'/leave',{})));
+    assert.ok(releases.every(result => result.status === 200 && result.data.ok));
+    const free = await read();
+    assert.equal(free.remaining,5);
+    assert.equal(free.soloRemaining,2);
+    assert.equal((await api(host,path+'/cancel',{})).status,200);
+    console.log('GARDEN_BOOKINGS users=12 accepted=5 solo=2 conflicts=6 released=5 %s',summarize(attempts));
+}
+
 const browser = await chromium.launch();
 try {
     const pairs = [];
@@ -83,6 +129,7 @@ try {
     for (const name of new Set(all.map(s => s.op))) {
         console.log('STACK_OP %s %s', name, summarize(all.filter(s => s.op === name)));
     }
+    if (single) await bookings(pairs.flatMap(({alice,bob}) => [alice,bob]));
 } finally {
     await browser.close();
 }

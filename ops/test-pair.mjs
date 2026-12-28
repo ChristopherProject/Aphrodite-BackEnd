@@ -106,8 +106,12 @@ export async function makePair(browser, useBalancer = false, addFriends = true) 
     if (!addFriends) return { alice, bob };
     await Promise.all([addContact(alice, bob), addContact(bob, alice)]);
     await Promise.all([alice, bob].map(async user => {
+        // Record the stream opened by the normal contact-list refresh. Reopening
+        // just to learn its upstream leaves an extra call destination until detach.
+        const stream = useBalancer && user.page.waitForResponse(r => r.url().endsWith('/web/events') && r.ok());
         await user.page.reload({ waitUntil: 'domcontentloaded' });
         await ready(user.page);
+        if (stream) user.upstream = (await stream).headers()['x-aphrodite-upstream']?.split(', ').at(-1);
         await user.page.locator('#chatList .contact').first().waitFor({ state: 'attached' });
     }));
     return { alice, bob };

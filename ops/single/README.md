@@ -184,5 +184,10 @@ on this same JVM. Save the STACK_LOAD and STACK_OP lines with the host
 specification. The script compares both ends of all 120 acknowledged
 messages. The reported throughput includes browser encryption and UI route
 latency on loopback. It is a regression baseline, never a user limit.
+The same users then share one six-person activity. Eleven
+concurrent guests compete for five free seats including two reserved for
+solo guests. Record the `GARDEN_BOOKINGS` line. The runner verifies the
+five winners, six expected conflicts, exact roster and seat counts after
+the five guests leave. This exercise runs only on the disposable local stack.
 Use the separate single-host rehearsal above and phone checks for their
 respective scope.

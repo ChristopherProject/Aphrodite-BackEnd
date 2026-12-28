@@ -125,9 +125,15 @@
                 }
             } catch { subject.textContent = t('unavailable'); }
         }));
-        for (const decision of ['resolved','dismissed']) controls.append(action(t(decision), async () => {
+        const decisions = row.kind === 'garden' ? ['cancelEvent','resolved','dismissed'] : ['resolved','dismissed'];
+        for (const decision of decisions) controls.append(action(t(decision), async () => {
+            if (decision === 'cancelEvent' && !window.confirm(t('cancelEventPrompt'))) return;
             try {
                 const res = await fetch(path, {method:'POST',body:new URLSearchParams({decision})});
+                if (res.status === 404 && decision === 'cancelEvent') {
+                    status.textContent = t('unavailable');
+                    return;
+                }
                 if (!res.ok) throw new Error();
                 await load();
             } catch { status.textContent = window.t('ui.error.generic'); }

@@ -195,6 +195,10 @@
         connected = false;
         scheduleRecovery();
     });
+    document.addEventListener('chat-history-restored', () => {
+        direct?.refresh();
+        panel?.schedule();
+    });
     document.addEventListener('visibilitychange', () => {
         restartRecovery();
         if (!document.hidden) loadMessages();

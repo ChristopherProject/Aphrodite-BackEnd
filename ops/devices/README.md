@@ -77,8 +77,11 @@ to the staging app follow its own operational logging and retention settings.
    application's TURN credentials. Restore the original staging policy
    afterward. SFU media is a separate check covered in [calls.md](../calls.md).
 7. All three testers use **Open Garden**. A schedules two weekly dates
-   with three seats, starting 20 minutes from now. B and C reserve the
-   first date. Verify the seat count, local calendar time and reminder.
+   with three seats including one held for a solo guest, starting 20 minutes
+   from now. Choose Bergamo. B reserves an ordinary seat, then C books the
+   last seat as a solo guest. Verify seat counts, city, local calendar time
+   and reminder. Open the Android and iPhone calendar editors and verify
+   the proposed entry before saving or cancelling it.
    Check in when the 15-minute window opens. C uses text without a mic,
    refuses A's contact request and books again independently. Verify
    the private contact was not established and repeat participation works.

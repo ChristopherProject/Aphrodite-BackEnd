@@ -55,6 +55,17 @@
 }
 #gardenFilters [aria-pressed=true] { color: var(--surface); background: var(--text); }
 #gardenFilters button:hover { border-color: var(--accent); }
+.garden-where, .garden-where label, .garden-dialog .garden-solo {
+    display: flex; align-items: center; flex-wrap: wrap; gap: 8px; font-size: 14px;
+}
+.garden-where { margin: 4px 0 16px; color: var(--garden-ink); }
+.garden-where select {
+    border: 1px solid var(--border); background: var(--surface); color: var(--text);
+    border-radius: 12px; min-height: 42px; font-size: 16px; padding: 6px 10px;
+}
+.garden-where .garden-line, .garden-dialog .garden-solo { cursor: pointer; min-height: 42px; }
+.garden-dialog .garden-solo { margin-top: 12px; background: var(--garden-soft); border-radius: 12px; padding: 10px; }
+#gardenMore { display: flex; margin: 18px auto 0; }
 .garden-section { margin: 18px 0 14px; font-size: 19px; letter-spacing: -.025em; }
 #gardenStatus:empty, .garden-dialog [role=status]:empty { display: none; }
 #gardenStatus { font-size: 14px; margin: 14px 0; color: var(--garden-ink); }

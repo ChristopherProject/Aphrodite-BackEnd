@@ -8,6 +8,20 @@ window.ChatArchive = (owner, t, recover) => {
     const limit = 50000;
     let cached;
 
+    // Settings can import in another tab after chat has cached an empty archive.
+    // Send only a wake-up signal. Each reader reopens its own IndexedDB record.
+    let channel;
+    function invalidate() {
+        cached = null;
+        document.dispatchEvent(new Event('chat-history-restored'));
+    }
+    try {
+        if (window.BroadcastChannel) channel = new window.BroadcastChannel(name);
+    } catch { /* Local key lookup also works without cross-tab messaging. */ }
+    if (channel) channel.onmessage = event => { if (event.data === 'imported') invalidate(); };
+    else window.addEventListener('focus', () => { cached = null; });
+    window.addEventListener('pageshow', event => { if (event.persisted) invalidate(); });
+
     // "Forget this device" erases both kinds of key. The local copy uses its own
     // non-exportable key. Imports merge atomically, including across simultaneous tabs.
     function record(replacement, expected) {
@@ -62,7 +76,7 @@ window.ChatArchive = (owner, t, recover) => {
         return value && C.importRawKey(value);
     }
 
-    async function merge(body, code) {
+    async function merge(body, code, signal) {
         if (!validKey(code)) throw Error();
         const incoming = await unpack(body, await C.importRawKey(code));
         const old = await record();
@@ -72,8 +86,11 @@ window.ChatArchive = (owner, t, recover) => {
             merged.set(id, value);
         }
         const key = await crypto.subtle.generateKey({name:'AES-GCM', length:256}, false, ['encrypt','decrypt']);
-        await record({...await pack(merged, key), key, revision:crypto.randomUUID()}, old?.revision);
+        const next = {...await pack(merged, key), key, revision:crypto.randomUUID()};
+        if (signal.aborted) return;
+        await record(next, old?.revision);
         cached = null;
+        channel?.postMessage('imported');
         return incoming.size;
     }
 
@@ -115,6 +132,8 @@ window.ChatArchive = (owner, t, recover) => {
         'Храните файл и код отдельно. Для импорта нужны оба и тот же аккаунт. Повторите экспорт для новых сообщений.'));
     const save = add(box, 'button', t('Esporta chiavi', 'Export keys', 'Экспорт ключей'),
         {id:'chatExport', type:'button', className:'primary'});
+    const download = add(box, 'a', t('Scarica di nuovo lo stesso file', 'Download the same file again',
+        'Скачать тот же файл ещё раз'), {id:'chatDownload', className:'link', hidden:true, download:'aphrodite-history-keys.json'});
     const codeLabel = add(box, 'label', t('Codice di recupero', 'Recovery code', 'Код восстановления'), {hidden:true});
     const code = add(codeLabel, 'input', '', {readOnly:true, id:'chatExportCode', autocomplete:'off', dir:'ltr'});
     code.onclick = () => code.select();
@@ -132,6 +151,11 @@ window.ChatArchive = (owner, t, recover) => {
         active?.abort();
         code.value = secret.value = file.value = status.textContent = '';
         codeLabel.hidden = true;
+        if (!download.hidden) {
+            URL.revokeObjectURL(download.href);
+            download.removeAttribute('href');
+            download.hidden = true;
+        }
     };
     panel.ontoggle = () => { if (!panel.open) wipe(); };
     window.addEventListener('pagehide', wipe);
@@ -184,15 +208,14 @@ window.ChatArchive = (owner, t, recover) => {
             const body = await pack(keys, key);
             const recovery = await C.exportRawKey(key);
             if (signal.aborted) return;
-            const url = URL.createObjectURL(new Blob([JSON.stringify(body)], {type:'application/json'}));
-            const link = Object.assign(document.createElement('a'), {href:url, download:'aphrodite-history-keys.json'});
-            document.body.append(link);
-            link.click();
-            link.remove();
-            setTimeout(() => URL.revokeObjectURL(url), 30000);
+            // Some browsers require a fresh tap after the asynchronous export.
+            // Keep the identical file paired with its code until the panel closes.
+            download.href = URL.createObjectURL(new Blob([JSON.stringify(body)], {type:'application/json'}));
+            download.hidden = false;
             code.value = recovery;
             codeLabel.hidden = false;
             status.textContent = exported + ' · ' + keys.size + (unavailable ? ' · ' + skipped + ' ' + unavailable : '');
+            download.click();
         } catch { if (!signal.aborted) showError(errorText); }
         finally { finish(); }
     };
@@ -203,7 +226,7 @@ window.ChatArchive = (owner, t, recover) => {
             if (!source || source.size > 8 * 1024 * 1024) throw Error();
             const data = JSON.parse(await source.text());
             if (signal.aborted) return;
-            const count = await merge(data, secret.value.trim());
+            const count = await merge(data, secret.value.trim(), signal);
             if (!signal.aborted) status.textContent = restored + ' (' + count + ')';
         } catch { if (!signal.aborted) showError(invalid); }
         finally { file.value = secret.value = ''; finish(); }

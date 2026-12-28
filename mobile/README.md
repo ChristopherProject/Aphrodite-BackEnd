@@ -2,10 +2,23 @@
 
 The two pilot clients use Android Views with Kotlin and SwiftUI on iOS. The
 native screens are **Esplora** and **Agenda**. Both show activity, host, timing
-in the phone's local zone, capacity, task and microphone expectations. A member
-can book, release a place, opt in to an in-app reminder and enter the room
-during check-in. **Interessi**, **Organizza**, **Dettagli e partecipanti** and
-the optional survey lead into the same site's complete Open Garden forms.
+in the phone's local zone, area (Online, Milano or Bergamo), seat availability,
+task and microphone expectations. Esplora puts open check-ins first and
+prioritizes interests within today's and later invitations. A member can
+book, specify that they are coming alone, release a place, opt in to an
+in-app reminder and enter the room during check-in.
+
+After an event, Agenda offers the next available date in its series or
+shows an existing reservation. Booking that date sends no contact request.
+The participant button opens the site's event details, including voluntary
+requests for people who checked in together. **Interessi**, **Organizza**
+and the optional survey open their respective forms on the same site.
+The **Web** tab gives access to all the site's other screens.
+
+**Aggiungi al calendario** opens the phone's calendar editor for a future
+reservation. The editor receives the event title, broad area and times.
+Choose a calendar and save or dismiss the editor. The clients do not read
+calendar data. The saved copy does not sync cancellations or booking changes.
 
 Authentication, chat, encrypted history and calls run inside one Android
 WebView or WKWebView bound to the configured site for navigation. Each app
@@ -68,20 +81,26 @@ changes.
 ## Verification
 
 Run `node --test mobile/test/*.test.mjs` from the repository root. Tests use
-synthetic data for booking, attendance, time boundaries, reminders, private
-survey fields and lock transitions. The mobile workflow builds an Android
+synthetic data for discovery, solo and repeat booking, attendance, time
+boundaries, calendar data, reminders, private survey fields and lock
+transitions. The mobile workflow builds an Android
 debug package and unsigned iOS simulator app and checks that each bundles
 the tested JavaScript unchanged. It does not publish binaries or contact the VPS.
 
 On staging, use two consenting test accounts on different phones.
 
-1. Sign in, open **Web** and choose interests. Create an activity starting
-   in ten minutes. Verify the second account can find it in **Esplora**.
-2. Reserve the last place and check the host's roster after refresh. Release
-   and rebook it. Enable the reminder in **Agenda** and verify its arrival in
-   the web activity center. Check in on both phones and exchange a message.
+1. Sign in and choose interests. In **Organizza**, create two weekly dates
+   starting in ten minutes with a place reserved for someone coming alone.
+   Verify the second account can see the area and available place in **Esplora**.
+2. Reserve the last solo place and check the host's roster after refresh.
+   Release and rebook it. From **Agenda**, open the phone's calendar editor
+   and check local times. Dismiss it, enable the reminder and verify its
+   arrival in the web activity center. Check in on both phones and exchange
+   a message.
 3. Return to the event details. Send one voluntary contact request. Decline
    from the other account and confirm that the group is still available.
+   After the first meeting ends, refresh **Agenda** and book its next date
+   from the finished meeting. Verify that no new contact request appears.
 4. Configure a short local screen lock and leave the native agenda idle.
    Confirm that the lock takes over and a tap on **Esplora** cannot reveal
    the previous list. Sign out and check the same flow again.

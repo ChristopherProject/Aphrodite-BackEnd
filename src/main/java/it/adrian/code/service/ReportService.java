@@ -25,6 +25,7 @@ import static com.mongodb.client.model.Filters.*;
 @Service
 public class ReportService {
     private final MessageCryptoService storage;
+    private final GardenService garden;
     public record Subject(String author, String text, String media, boolean encrypted, boolean supplied) {
         public Subject(String author, String text, String media) { this(author,text,media,false,false); }
     }
@@ -47,7 +48,8 @@ public class ReportService {
 
     public ReportService(MongoDatabase db, UserRepository users, MessageRepository messages, GroupRepository groups,
                          PostRepository posts, StoryRepository stories, AdminService admin, RateLimiter rate,
-                         AphroditeProperties props, MessageCryptoService storage) {
+                         AphroditeProperties props, MessageCryptoService storage, GardenService garden) {
+        this.garden = garden;
         this.storage = storage;
         this.users = users;
         this.messages = messages;
@@ -178,10 +180,32 @@ public class ReportService {
 
     public void close(AuthenticatedUser reviewer, String id, String decision) {
         admin.requireAdmin(reviewer);
+        if ("cancelEvent".equals(decision)) {
+            cancelEvent(reviewer, id);
+            return;
+        }
         if (!Set.of("resolved", "dismissed").contains(decision)) throw ApiException.badRequest("invalid decision");
-        var result = reports.updateOne(and(eq("_id", id), eq("status", "open")),
+        var result = reports.updateOne(and(eq("_id", id), eq("status", "open"), exists("cancelling",false)),
                 Updates.combine(Updates.unset("excerpt"), Updates.unset("excerptUntil"), Updates.set("status", decision), Updates.set("reviewedBy", reviewer.userId()),
                         Updates.set("reviewedAt", new Date())));
         if (result.getMatchedCount() == 0) throw missing();
+    }
+
+    private void cancelEvent(AuthenticatedUser reviewer, String id) {
+        // Claim the case before changing the room. A concurrent dismissal cannot win
+        // after the claim. Interrupted decisions are resumable with the same case ID.
+        var active = and(eq("_id",id),eq("status","open"),eq("kind","garden"));
+        var row = reports.findOneAndUpdate(active, Updates.set("cancelling",true));
+        if (row == null) throw missing();
+        try {
+            garden.cancelDate(row.getString("author"),row.getString("target"),id);
+        } catch (ApiException unavailable) {
+            reports.updateOne(active,Updates.unset("cancelling"));
+            throw unavailable;
+        }
+        reports.updateOne(and(active,eq("cancelling",true)), Updates.combine(
+                Updates.set("status","resolved"), Updates.set("action","cancelEvent"),
+                Updates.set("reviewedBy",reviewer.userId()), Updates.set("reviewedAt",new Date()),
+                Updates.unset("cancelling")));
     }
 }
