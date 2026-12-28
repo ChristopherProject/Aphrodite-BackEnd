@@ -12,6 +12,7 @@ COPY --from=video-client /sdk/node_modules/tweetnacl/nacl-fast.min.js /sdk/node_
 RUN --mount=type=cache,target=/root/.m2 mvn -B -ntp -DskipTests package
 
 FROM eclipse-temurin:17-jre-jammy
+LABEL it.adrian.aphrodite.registration-policy="beta-v1"
 RUN apt-get update && apt-get install -y --no-install-recommends curl \
     && rm -rf /var/lib/apt/lists/* \
     && useradd --system --uid 10001 --user-group --home-dir /app aphrodite \

@@ -43,6 +43,7 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
 
     private static final Set<String> PUBLIC_PATHS = Set.of(
             "/", "/login", "/register", "/login/qr",
+            "/beta", "/terms", "/privacy", "/rules", "/delete-account", "/web/beta",
             "/api/login", "/api/login/2fa", "/api/register", "/api/register/confirm",
             "/api/requestOTP", "/api/resetPassword",
             "/api/auth/refresh", "/api/auth/qr/start", "/api/auth/qr/status",
@@ -80,7 +81,7 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
         if (request.getAttribute(AuthenticatedUserArgumentResolver.ATTRIBUTE) == null
                 && "navigate".equals(request.getHeader("Sec-Fetch-Mode"))
                 && "GET".equals(request.getMethod())
-                && request.getServletPath().matches("/(chat|garden|settings|feed|profile|groups|channels|enemies|admin)(/.*)?")) {
+                && request.getServletPath().matches("/(chat|garden|support|settings|feed|profile|groups|channels|enemies|admin)(/.*)?")) {
             response.sendRedirect("/login");
             return;
         }

@@ -69,6 +69,20 @@
             .sort((a,b) => rank(a) - rank(b) || a.start - b.start);
     }
 
+    // Count only dates already visible to this viewer. Dropping one filter is
+    // always an explicit choice and does not change a saved Tonight watch.
+    function alternatives(events, topic, area, todayOnly, now) {
+        const options = [];
+        function tryWithout(action, filter, where, today) {
+            const count = visible(events, [], filter, false, now, where, today, true, false).length;
+            if (count) options.push({action,count});
+        }
+        if (todayOnly) tryWithout('allDates',topic,area,false);
+        if (topic) tryWithout('allTopics','',area,todayOnly);
+        if (area) tryWithout('allAreas',topic,'',todayOnly);
+        return options;
+    }
+
     function localStamp(date) {
         return new Date(+date - date.getTimezoneOffset() * minute).toISOString().slice(0, 16);
     }
@@ -96,7 +110,7 @@
             'URL:' + href, 'CLASS:PRIVATE', 'END:VEVENT','END:VCALENDAR',''].map(fold).join('\r\n');
     }
 
-    const model = Object.freeze({when, following, visible, experience, encounters, localStamp, calendarFile});
+    const model = Object.freeze({when, following, visible, alternatives, experience, encounters, localStamp, calendarFile});
     if (typeof module !== 'undefined') module.exports = model;
     else window.GardenModel = model;
 })();

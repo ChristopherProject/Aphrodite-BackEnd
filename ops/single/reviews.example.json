@@ -6,5 +6,20 @@
   "capacityReview": null,
   "moderatorReview": null,
   "staticKeyLimitsAccepted": false,
-  "cleanupConfirmed": false
+  "cleanupConfirmed": false,
+  "noticeVersion": "",
+  "noticeReview": null,
+  "staffCoverage": null,
+  "alertDelivery": null,
+  "rollbackRehearsal": null,
+  "offHostRecovery": null,
+  "newcomerTrial": null,
+  "meetingSupply": null,
+  "signedBuilds": null,
+  "week": {
+    "hosts": null,
+    "free": null,
+    "solo": null,
+    "expectedGuests": null
+  }
 }

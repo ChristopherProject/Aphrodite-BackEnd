@@ -172,6 +172,10 @@ public class UserRepository {
      * @return the generated unique user id stored as the document {@code _id}.
      */
     public String createUser(String username, String number, String hashedPassword) {
+        return createUser(username, number, hashedPassword, null);
+    }
+
+    public String createUser(String username, String number, String hashedPassword, Document receipt) {
         String userId;
         do {
             userId = IdGenerator.generateRandomId();
@@ -183,6 +187,7 @@ public class UserRepository {
                 .append("number", number)
                 .append("hash_password", hashedPassword)
                 .append("role", "user");
+        if (receipt != null) doc.append("beta_agreement",receipt);
         users.insertOne(doc);
         return userId;
     }

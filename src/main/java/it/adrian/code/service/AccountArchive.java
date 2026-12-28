@@ -34,7 +34,7 @@ public class AccountArchive {
     static Document profile(Document user) {
         Document result = new Document();
         for (String key : List.of("_id", "username", "number", "recovery_email", "biography", "profile_pic",
-                "last_seen", "friends", "enemies", "contact_requests", "garden_interests", "garden_intent", "garden_suggestions")) {
+                "last_seen", "friends", "enemies", "contact_requests", "garden_interests", "garden_intent", "beta_agreement", "garden_suggestions")) {
             if (user.containsKey(key)) result.put(key, user.get(key));
         }
         Document privacy = user.get("privacy", new Document());
@@ -72,6 +72,10 @@ public class AccountArchive {
             rows(out, "saved", "personal_marks", eq("owner", id), row -> {
                 if (row.containsKey("note")) row.put("note", crypto.decrypt(row.getString("note")));
             }, "note", "message", "peer", "timestamp", "pin");
+            rows(out, "support", SupportService.COLLECTION, and(eq("owner", id), gt("expires", new Date())), row -> {
+                row.put("text", crypto.decrypt(row.getString("text")));
+                if (row.containsKey("reply")) row.put("reply", crypto.decrypt(row.getString("reply")));
+            }, "category", "status", "created", "expires", "text", "reply");
             rows(out, "folders", "direct_folders", eq("_id", id), null,
                     "folders.id", "folders.name", "folders.peers");
             rows(out, "calls", CALLS, or(eq("from", id), eq("to", id)), null,

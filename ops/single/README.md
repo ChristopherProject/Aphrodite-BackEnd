@@ -5,6 +5,12 @@ MongoDB with GridFS, and coturn on one machine. Redis, LiveKit, a second app
 node, Kubernetes, R2, Mailpit and a separate monitoring stack are unnecessary.
 The existing development and multi-node Compose files remain independent.
 
+## Before installing or upgrading
+
+New registrations default to paused. Follow the [public beta guide](../public-beta.md)
+to choose the registration mode, publish the operator details, and check
+the release evidence. Existing users keep access when registration pauses.
+
 ## First start
 
 Prepare a Linux VPS with Docker Engine, Compose v2.24.4 or newer, OpenSSL 3,
@@ -32,7 +38,9 @@ for a password containing dollar signs. Keep optional Web Push settings
 empty until the VAPID deployment is ready. For a migration, read the section
 below **before** starting an empty site.
 
-Start or update the complete stack with one command.
+Start the complete stack with one command. For later beta updates, use the
+[monitoring and rollback guide](operations.md). The first-start script
+refuses to rebuild an image pinned by the rollout helper.
 
 ```sh
 sh ops/single/start.sh
@@ -131,8 +139,10 @@ sh ops/single/backup.sh check
 
 The optional backup container is transient. A save stops the JVM during the
 dump and encrypted upload, then starts it again on exit. This causes downtime.
-Allow enough encrypted local scratch space for a full database dump. Monitor
-backup exit status, service recovery and snapshot age. For a daily schedule
+Allow enough encrypted local scratch space for a full database dump. Install
+the [one-minute monitor](operations.md#health-and-error-monitoring) to check
+the status-only Nginx error count, service health, free resources and the
+last successful save and full repository check. For a daily schedule
 with a checkout at `/opt/aphrodite`, an example operator crontab entry is
 `15 2 * * * /bin/sh /opt/aphrodite/ops/single/backup.sh save`.
 
@@ -145,7 +155,8 @@ The recovery drill uses disposable targets and never replaces an existing site.
 
 ## Checks
 
-Run `sh ops/single/check.sh prepare` for certificate and keyring checks.
+Run `sh ops/single/check.sh prepare` for certificate, keyring and simulated
+monitoring and rollback checks.
 The full `sh ops/single/check.sh` uses test TLS, a unique Compose project and
 loopback-only listeners to verify startup, the login page, HTTPS headers,
 MongoDB authentication, the TURN listener, packaged offline import and

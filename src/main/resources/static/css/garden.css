@@ -215,3 +215,38 @@
     .garden-availability button, .garden-encounter button { width: 100%; }
     .garden-nav button { font-size: 14px; padding-inline: 8px; }
 }
+
+#gardenWelcome {
+    margin: -8px 0 16px; max-width: min(52%, 38ch); font-size: 15px; line-height: 1.45;
+    text-wrap: pretty; color: white;
+}
+#gardenGuideOpen { background: #312771; color: white; border-color: #b7acf9; }
+#gardenGuideOpen:hover { background: #251a68; }
+#gardenGuide ol { padding-left: 26px; margin: 0 0 18px; }
+#gardenGuide li { padding-left: 5px; }
+#gardenGuide li::marker { color: var(--accent-hover); font-weight: 700; }
+#gardenGuide h3 { margin-top: 16px; }
+#gardenGuide .garden-actions { margin-top: 20px; }
+#gardenDraftHint { background: var(--garden-soft); padding: 12px; border-radius: 12px; }
+.garden-empty .garden-actions { justify-content: center; }
+#gardenEvents { scroll-margin-block: 14px; }
+#gardenEvents:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; border-radius: 12px; }
+#gardenAreaSupply { list-style: none; padding: 0; }
+#gardenAreaSupply li {
+    padding: 10px 0; border-top: 1px solid var(--border); font-size: 14px; line-height: 1.5;
+    display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap;
+}
+#gardenShortage { font-weight: 650; }
+@media (max-width: 640px) {
+    #gardenWelcome { max-width: 100%; }
+    .garden-banner svg { opacity: .46; }
+    .garden-welcome { padding: 18px; }
+    .garden-welcome .garden-actions { display: grid; grid-template-columns: minmax(0, .85fr) minmax(0, 1.15fr); }
+    .garden-welcome .garden-button { font-size: 13px; padding: 6px 8px; min-height: 44px; height: 100%; }
+    .garden-availability { padding: 14px; gap: 8px; }
+    .garden-availability .garden-line { min-height: 44px; }
+    .garden-empty { padding-block: 24px; }
+}
+@media (max-width: 430px) {
+    .garden-empty .garden-button, #gardenGuide .garden-button { width: 100%; }
+}

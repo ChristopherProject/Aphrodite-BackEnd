@@ -94,6 +94,14 @@ invalid inputs. This offline tool checks consistency. It cannot authenticate
 reviewers, attest hardware, validate signatures or approve a launch. It has
 no deployment action. Keep the final decision with the release owner.
 
+## Public registration
+
+The command above checks pilot evidence. For public access also run the
+[public release check](../public-beta.md#decide-whether-to-open) with the
+approved notice snapshot, staffed moderation, off-host recovery, rollback,
+alert delivery, signed builds, observed first use, and actual week-one supply.
+Keep registration paused if the evidence is incomplete.
+
 ## Pilot follow-up
 
 Use only consenting adults in the pilot. Schedule hosts and a moderator, then

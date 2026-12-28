@@ -46,12 +46,7 @@ public class TwoFactorService {
         return totp.available();
     }
 
-    public boolean smsAvailable() {
-        var settings = props.getSms();
-        return "twilio".equalsIgnoreCase(settings.getProvider()) &&
-                !settings.getAccountSid().isBlank() && !settings.getAuthToken().isBlank() &&
-                !settings.getFromNumber().isBlank();
-    }
+    public boolean smsAvailable() { return sms.available(); }
 
     public int remaining(String owner) {
         return users.getTwoFactor(owner).getList("recovery", String.class, List.of()).size();

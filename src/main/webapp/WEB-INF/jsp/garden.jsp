@@ -28,7 +28,11 @@
             <div class="garden-welcome">
                 <strong>Open Garden</strong>
                 <h1><spring:message code="ui.garden.title"/></h1>
-                <button id="gardenHost" type="button" class="garden-button"><span aria-hidden="true">＋</span><spring:message code="ui.garden.host"/></button>
+                <p id="gardenWelcome" hidden><spring:message code="ui.garden.welcome"/></p>
+                <div class="garden-actions">
+                    <button id="gardenGuideOpen" type="button" class="garden-button" aria-haspopup="dialog" aria-controls="gardenGuide"><spring:message code="ui.garden.guide"/></button>
+                    <button id="gardenHost" type="button" class="garden-button" aria-haspopup="dialog"><span aria-hidden="true">＋</span><spring:message code="ui.garden.host"/></button>
+                </div>
             </div>
         </header>
         <section id="gardenCheck" hidden>
@@ -68,18 +72,22 @@
         </div>
         <p id="gardenStatus" role="status"><spring:message code="ui.feed.loading"/></p>
         <button id="gardenRetry" class="garden-button" type="button" hidden><spring:message code="ui.garden.refresh"/></button>
-        <div id="gardenEvents"></div>
+        <div id="gardenEvents" tabindex="-1"></div>
         <c:if test="${currentUser != null && currentUser.role() == 'admin'}">
             <details id="gardenTotals">
                 <summary><spring:message code="ui.garden.results"/></summary>
                 <p><spring:message code="ui.garden.goal"/></p>
                 <dl></dl>
+                <section id="gardenSupply" hidden>
+                    <h3><spring:message code="ui.garden.supply"/></h3>
+                    <p id="gardenWeek"></p>
+                    <ul id="gardenAreaSupply"></ul>
+                    <p id="gardenShortage" hidden></p>
+                </section>
                 <section id="gardenInvitations" hidden>
                     <h3><spring:message code="ui.garden.invitations"/></h3>
                     <p><spring:message code="ui.garden.manual"/></p>
                     <p id="gardenSeats"></p>
-                    <p id="gardenWeek"></p>
-                    <p id="gardenShortage" hidden><spring:message code="ui.garden.shortage"/></p>
                     <button class="garden-button" type="button" id="gardenIssue"><spring:message code="ui.garden.issue"/></button>
                     <output id="gardenCode" aria-live="polite"></output>
                     <ul id="gardenPending"></ul>
@@ -90,6 +98,23 @@
     </div>
 </main>
 
+<dialog id="gardenGuide" class="garden-dialog" aria-labelledby="gardenGuideTitle">
+    <header>
+        <h2 id="gardenGuideTitle"><spring:message code="ui.garden.guide"/></h2>
+        <button type="button" data-close aria-label="<spring:message code='ui.action.cancel'/>">×</button>
+    </header>
+    <ol>
+        <li><h3><spring:message code="ui.garden.pick"/></h3><p class="garden-note"><spring:message code="ui.garden.pickHint"/></p></li>
+        <li><h3><spring:message code="ui.garden.arrive"/></h3><p class="garden-note"><spring:message code="ui.garden.arriveHint"/></p></li>
+        <li><h3><spring:message code="ui.garden.contactChoice"/></h3><p class="garden-note"><spring:message code="ui.garden.contactHint"/></p></li>
+    </ol>
+    <p class="garden-note"><spring:message code="ui.garden.safety"/> <a href="/beta#rules"><spring:message code="ui.garden.rules"/></a></p>
+    <div class="garden-actions">
+        <button type="button" class="primary" id="gardenBrowse"><spring:message code="ui.garden.explore"/></button>
+        <button type="button" class="garden-button" id="gardenChoose" disabled><spring:message code="ui.garden.profile"/></button>
+    </div>
+</dialog>
+
 <dialog id="gardenNew" class="garden-dialog" aria-labelledby="gardenNewTitle">
     <header>
         <h2 id="gardenNewTitle"><spring:message code="ui.garden.host"/></h2>
@@ -97,6 +122,7 @@
     </header>
     <form id="gardenCreate">
         <p class="garden-note"><spring:message code="ui.garden.createHint"/></p>
+        <p id="gardenDraftHint" class="garden-note" hidden><spring:message code="ui.garden.draftHint"/></p>
         <label><spring:message code="ui.garden.name"/>
             <input name="title" maxlength="100" required placeholder="<spring:message code='ui.garden.example'/>">
         </label>

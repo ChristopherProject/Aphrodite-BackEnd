@@ -32,6 +32,9 @@
     <link rel="stylesheet" href="/css/session-security.css">
     <link rel="stylesheet" href="/css/device.css">
     <c:set var="gardenPath" value="${requestScope['jakarta.servlet.forward.request_uri']}"/>
+    <c:if test="${gardenPath == '/beta' || gardenPath == '/register' || gardenPath == '/login'}">
+        <link rel="stylesheet" href="/css/beta.css">
+    </c:if>
     <c:if test="${gardenPath == '/garden' || gardenPath == '/register' || gardenPath.startsWith('/profile')}">
         <link rel="stylesheet" href="/css/garden.css">
     </c:if>

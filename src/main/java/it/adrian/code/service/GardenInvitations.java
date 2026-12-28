@@ -16,7 +16,9 @@ import java.security.NoSuchAlgorithmException;
 import java.util.Date;
 import java.util.HexFormat;
 import java.util.HashSet;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.TimeUnit;
 
@@ -33,7 +35,7 @@ public class GardenInvitations {
     public record Ticket(int slot, String code) {}
     public record Pending(int slot, String ref, long expires) {}
     public record Week(int hosts, int meetings, int free, int solo) {}
-    public record Status(int capacity, long used, List<Pending> pending, Week week) {}
+    public record Status(int capacity, long used, List<Pending> pending, Week week, Map<String,Week> areas) {}
 
     public GardenInvitations(MongoDatabase db, @Value("${aphrodite.registration.pilot-seats:0}") int capacity) {
         if (capacity < 0 || capacity > 300) throw new IllegalArgumentException("Expected 0 to 300 pilot seats");
@@ -50,28 +52,45 @@ public class GardenInvitations {
                 .projection(include("ref","expires")).sort(Indexes.ascending("_id"))
                 .map(d -> new Pending(d.getInteger("_id"),d.getString("ref"),d.getDate("expires").getTime()))
                 .into(new java.util.ArrayList<Pending>());
-        return new Status(seats,slots.countDocuments(eq("used",true)),list,
-                active() ? week(System.currentTimeMillis()) : null);
+        return statusForWeek(System.currentTimeMillis(),list);
     }
 
-    // A planning aid for hosts. Report capacity without returning attendees.
-    private Week week(long now) {
-        var hosts = new HashSet<String>();
-        int meetings = 0, free = 0, solo = 0;
+    private static final class Supply {
+        private final HashSet<String> hosts = new HashSet<>();
+        private int meetings, free, solo;
+
+        void add(String host, int available, int reserved) {
+            hosts.add(host);
+            meetings++;
+            free += available;
+            solo += reserved;
+        }
+
+        Week totals() { return new Week(hosts.size(),meetings,free,solo); }
+    }
+
+    // Keep launch planning available when invitations are switched off.
+    // Count each host once overall even if they host dates in multiple areas.
+    private Status statusForWeek(long now, List<Pending> pending) {
+        var all = new Supply();
+        var regions = new HashMap<String,Supply>();
+        for (String area : GardenService.AREAS) regions.put(area,new Supply());
         var dates = and(gt("garden.start",now),lte("garden.start",now + 7 * GardenService.DAY),
                 ne("garden.cancelled",true));
         for (var room : rooms.find(dates).projection(include("owner_id","members","garden.capacity",
-                "garden.soloSeats","garden.solo"))) {
+                "garden.area","garden.soloSeats","garden.solo"))) {
             var data = room.get("garden",Document.class);
             var members = GardenService.ids(room,"members");
             int remaining = data.getInteger("capacity") - members.size();
-            if (remaining <= 0) continue;
-            hosts.add(room.getString("owner_id"));
-            meetings++;
-            free += remaining;
-            solo += GardenService.soloRemaining(data, members, remaining);
+            var region = regions.get(data.get("area","online"));
+            if (remaining <= 0 || region == null) continue;
+            int reserved = GardenService.soloRemaining(data,members,remaining);
+            all.add(room.getString("owner_id"),remaining,reserved);
+            region.add(room.getString("owner_id"),remaining,reserved);
         }
-        return new Week(hosts.size(),meetings,free,solo);
+        var areas = new HashMap<String,Week>();
+        regions.forEach((name,region) -> areas.put(name,region.totals()));
+        return new Status(seats,slots.countDocuments(eq("used",true)),pending,all.totals(),areas);
     }
 
     private static String digest(String code) {

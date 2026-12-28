@@ -46,6 +46,11 @@ public class PendingRegistrationRepository {
      */
     public String create(String username, String hashedPassword, String number,
                          String email, String hashedOtp, long ttlSeconds) {
+        return create(username,hashedPassword,number,email,hashedOtp,ttlSeconds,null);
+    }
+
+    public String create(String username, String hashedPassword, String number, String email,
+                         String hashedOtp, long ttlSeconds, Document receipt) {
         String id;
         do {
             id = IdGenerator.generateRandomId();
@@ -59,6 +64,7 @@ public class PendingRegistrationRepository {
                 .append("email", email)
                 .append("otp_hash", hashedOtp)
                 .append("expires_at", new java.util.Date(expires * 1000));
+        if (receipt != null) doc.append("beta_agreement",receipt);
         pending.insertOne(doc);
         return id;
     }

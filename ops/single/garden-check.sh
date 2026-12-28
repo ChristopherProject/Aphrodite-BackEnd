@@ -28,6 +28,7 @@ test "$(local_docker port "$(stack ps -q app)" 8080/tcp | sort | tr '\n' ' ')" =
 test "$(stack port mailpit 8025)" = "127.0.0.1:8025"
 test "$(stack ps --services --status running | sort | tr '\n' ' ')" = "app mailpit mongo "
 # The existing test expects these two loopback origins. Both lead to the same JVM here.
+env -i PATH="$PATH" HOME="$HOME" node ops/browser-beta.mjs
 # Measure a single functional journey, including browser startup and synthetic signups.
 start=$(date +%s%3N)
 env -i PATH="$PATH" HOME="$HOME" node ops/browser-garden.mjs

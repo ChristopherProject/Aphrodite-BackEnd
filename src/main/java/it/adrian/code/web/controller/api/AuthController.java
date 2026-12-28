@@ -88,7 +88,8 @@ public class AuthController {
     public ResponseEntity<Map<String, Object>> registerStart(@Valid @RequestBody RegisterStartRequest body) {
         String challenge = registration.start(
                 body.username(), body.password(), body.country_code(), body.number(),
-                body.email(), OtpChannel.from(body.channel()), body.invitation());
+                body.email(), OtpChannel.from(body.channel()), body.invitation(),
+                body.beta_version(), body.adult(), body.terms());
         Map<String, Object> response = new LinkedHashMap<>();
         response.put("state", "pending");
         response.put("challenge_id", challenge);

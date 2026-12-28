@@ -34,3 +34,15 @@
 #loginPasskey { display: block; min-height: 44px; margin-inline: auto; font-weight: 600; }
 #passkeyCard strong { overflow-wrap: anywhere; }
 #passkeyCard output:not(:empty) { margin-top: 12px; }
+
+#support .panel-header .link { font-size: 15px; letter-spacing: normal; }
+#support :is(.link, .danger) { min-height: 40px; }
+#support :is(.profile-form, #supportList, #supportStatus:not(:empty)) { margin-top: 16px; }
+#support small { line-height: 1.5; color: var(--text-secondary); }
+#supportList summary { display: list-item; line-height: 1.7; }
+#supportList summary small { display: block; font-weight: normal; }
+#supportList .support-body { white-space: pre-wrap; overflow-wrap: anywhere; padding: 14px; background: var(--bg); border-radius: 12px; }
+#supportList .support-reply { border-inline-start: 4px solid var(--accent); }
+#supportList .security-actions { margin-top: 10px; }
+#supportList details[open] > summary { margin-bottom: 14px; }
+#supportList details[open] > summary small { display: inline-block; margin-inline-start: 6px; }

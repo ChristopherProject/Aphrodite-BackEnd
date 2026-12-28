@@ -22,6 +22,13 @@ public class SmsService {
 
     private final AphroditeProperties props;
 
+    public boolean available() {
+        var settings = props.getSms();
+        return "twilio".equalsIgnoreCase(settings.getProvider()) &&
+                !settings.getAccountSid().isBlank() && !settings.getAuthToken().isBlank() &&
+                !settings.getFromNumber().isBlank();
+    }
+
     @PostConstruct
     void init() {
         if ("twilio".equalsIgnoreCase(props.getSms().getProvider())) {

@@ -59,6 +59,10 @@ export async function account(browser, origin, garden = false) {
         number: String(randomInt(1000000000, 10000000000))
     })) await form.locator('[name="' + name + '"]').fill(value);
     await form.locator('select').selectOption('email');
+    if (await form.locator('[name=beta_version]').count()) {
+        await form.locator('[name=adult]').check();
+        await form.locator('[name=terms]').check();
+    }
     if (garden) {
         await form.locator('details.garden-signup > summary').click();
         await form.locator('input[name=interests][value=gaming]').check();
