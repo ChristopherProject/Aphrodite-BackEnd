@@ -1,0 +1,97 @@
+# Production profile for one Linux VPS. Use ops/single/start.sh to prepare the keyring.
+name: aphrodite_vps
+services:
+  mongo:
+    image: mongo:7.0.16
+    restart: unless-stopped
+    environment:
+      MONGO_INITDB_ROOT_USERNAME: administrator
+      MONGO_INITDB_ROOT_PASSWORD: ${DB_ADMIN_PASSWORD:?missing database credentials}
+      APP_DB_PASSWORD: ${APP_DB_PASSWORD:?missing app credentials}
+    volumes:
+      - database:/data/db
+      - ./ops/single/mongo-init.js:/docker-entrypoint-initdb.d/10-application.js:ro
+    networks: [data]
+    healthcheck:
+      test: ["CMD", "mongosh", "--quiet", "--norc", "--eval", "const app=db.getSiblingDB('aphrodite'); app.auth('aphrodite', process.env.APP_DB_PASSWORD); quit(app.getCollection('userData').countDocuments({}, {limit:1}) >= 0 ? 0 : 1)"]
+      interval: 8s
+      timeout: 6s
+      retries: 15
+      start_period: 16s
+
+  app:
+    build: .
+    restart: unless-stopped
+    stop_grace_period: 40s
+    depends_on:
+      mongo: {condition: service_healthy}
+    environment:
+      SPRING_PROFILES_ACTIVE: prod
+      APHRODITE_PORT: "8080"
+      APHRODITE_STORAGE: gridfs
+      APHRODITE_JWT_SECRET: ${VPS_JWT:?missing key}
+      APHRODITE_TOTP_KEY: ${VPS_TOTP:?missing TOTP key}
+      APHRODITE_ALLOWED_HOSTS: ${SITE_NAME:?set the public hostname}
+      APHRODITE_PASSKEY_ORIGIN: https://${SITE_NAME}
+      APHRODITE_PASSKEY_RP_ID: ${SITE_NAME}
+      APHRODITE_WS_ORIGINS: https://${SITE_NAME}
+      MONGO_URI: mongodb://aphrodite:${APP_DB_PASSWORD}@mongo:27017/aphrodite?authSource=aphrodite
+      MONGO_DATABASE: aphrodite
+      APHRODITE_CALLS_REDIS_ENABLED: "false"
+      APHRODITE_CHAT_REDIS_ENABLED: "false"
+      APHRODITE_STUN_URLS: ""
+      APHRODITE_TURN_URLS: turn:${TURN_IPV4:?set public relay address}:3478?transport=udp,turn:${TURN_IPV4}:3478?transport=tcp
+      APHRODITE_TURN_SECRET: ${VPS_TURN:?missing relay key}
+      APHRODITE_ICE_TRANSPORT_POLICY: ${VPS_ICE_POLICY:-relay}
+      SMTP_HOST: ${SMTP_HOST:?set the SMTP server}
+      SMTP_PORT: ${SMTP_PORT:-587}
+      SMTP_EMAIL: ${SMTP_EMAIL:?set the SMTP sender}
+      SMTP_PASSWORD: ${SMTP_PASSWORD:?set the SMTP password}
+      SPRING_MAIL_PROPERTIES_MAIL_SMTP_STARTTLS_REQUIRED: "true"
+      SPRING_MAIL_PROPERTIES_MAIL_SMTP_SSL_CHECKSERVERIDENTITY: "true"
+      APHRODITE_PUSH_SUBJECT: "${APHRODITE_PUSH_SUBJECT:-}"
+      APHRODITE_PUSH_PUBLIC_KEY: "${APHRODITE_PUSH_PUBLIC_KEY:-}"
+      APHRODITE_PUSH_PRIVATE_KEY: "${APHRODITE_PUSH_PRIVATE_KEY:-}"
+    networks: [edge, data]
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "--max-time", "4", "-H", "Host: ${SITE_NAME}", "-H", "X-Forwarded-Proto: https", "http://127.0.0.1:9091/internal/health/readiness"]
+      interval: 5s
+      timeout: 6s
+      start_period: 30s
+      retries: 20
+
+  web:
+    image: nginx:1.28.0-alpine
+    restart: unless-stopped
+    depends_on:
+      app: {condition: service_healthy}
+    environment:
+      SITE_NAME: ${SITE_NAME}
+      NGINX_ENVSUBST_FILTER: "^SITE_NAME$$"
+    volumes:
+      - ./ops/single/site.conf.template:/etc/nginx/templates/default.conf.template:ro
+      - ${VPS_HOME:?use start.sh}/tls:/etc/aphrodite/tls:ro
+    networks: [edge]
+    ports:
+      - "80:80"
+      - "443:443"
+
+  turn:
+    image: coturn/coturn:4.6.3
+    restart: unless-stopped
+    command: ["-c", "/etc/vps-turn.conf", "--external-ip=${TURN_IPV4}", "--realm=${SITE_NAME}"]
+    volumes:
+      - ${VPS_HOME}/keys/turn.conf:/etc/vps-turn.conf:ro
+    networks: [media]
+    ports:
+      - "3478:3478/udp"
+      - "3478:3478/tcp"
+      - "49160-49259:49160-49259/udp"
+    logging: {driver: "none"}
+
+networks:
+  data: {internal: true}
+  edge: {}
+  media: {}
+volumes:
+  database: {}

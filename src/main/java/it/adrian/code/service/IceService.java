@@ -52,14 +52,23 @@ public class IceService {
         this.policy = policy;
     }
 
+    public boolean available() { return turnKey != null; }
+    public boolean required() { return "relay".equals(policy); }
+
     public Configuration configuration(String userId, long nowSeconds) {
+        return configuration(userId, nowSeconds, false);
+    }
+
+    public Configuration configuration(String userId, long nowSeconds, boolean personalRelay) {
+        boolean relay = required() || personalRelay;
+        if (relay && !available()) throw it.adrian.code.web.exception.ApiException.badRequest("TURN unavailable");
         var servers = new ArrayList<Server>(2);
-        if (!stun.isEmpty() && !"relay".equals(policy)) servers.add(new Server(stun, null, null));
+        if (!stun.isEmpty() && !relay) servers.add(new Server(stun, null, null));
         if (turnKey != null) {
             String username = (nowSeconds + ttlSeconds) + ":" + userId;
             servers.add(new Server(turn, username, credential(username)));
         }
-        return new Configuration(List.copyOf(servers), policy);
+        return new Configuration(List.copyOf(servers), relay ? "relay" : "all");
     }
 
     private String credential(String username) {

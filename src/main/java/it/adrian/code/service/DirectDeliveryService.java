@@ -148,10 +148,12 @@ public class DirectDeliveryService {
         String owner = id.getString("owner"), peer = job.getString("peer"), messageId = job.getString("messageId");
         Bson lease = and(eq("_id", id), eq("lease", job.getString("lease")));
         int lifetime = job.getInteger("ttlSeconds");
-        Date expires = lifetime == 0 ? null : new Date(job.getDate("firstAttempt").getTime() + lifetime * 1000L);
         try {
             // Enforce current permissions, even if the schedule was accepted months ago.
-            if (users.find(and(eq("_id", owner), ne("banned", true))).projection(new Document("_id", 1)).first() == null) {
+            Document sender = users.find(and(eq("_id", owner), ne("banned", true)))
+                    .projection(new Document("retention", 1)).first();
+            Date expires = DataRetention.expiry(sender, job.getDate("firstAttempt"), lifetime);
+            if (sender == null) {
                 throw ApiException.forbidden("sender unavailable");
             }
             chat.requireDelivery(owner, peer);
@@ -179,7 +181,7 @@ public class DirectDeliveryService {
                 deliver(job);
             } catch (RuntimeException unavailable) {
                 // A failed worker releases this job automatically when its lease expires.
-                log.warn("Direct delivery interrupted, will retry after lease expiry", unavailable);
+                log.warn("Direct delivery interrupted, will retry after lease expiry");
                 break;
             }
         }

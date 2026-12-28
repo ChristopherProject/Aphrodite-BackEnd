@@ -65,15 +65,22 @@
                 row.continue();
             };
         });
+        await cleanStore('aphrodite_secret_keys', ['identity'], tx =>
+            tx.objectStore('identity').delete('box.' + owner));
+        for (const key of Object.keys(localStorage)) {
+            if (key.startsWith('aphrodite.trust.' + owner + '.') || key === 'aphrodite.guard.' + owner)
+                localStorage.removeItem(key);
+        }
         if (cleaned && !shared) {
             localStorage.removeItem('aphrodite_secret_backup_version');
-            await cleanStore('aphrodite_secret_keys', ['identity'], tx => tx.objectStore('identity').clear());
+            await cleanStore('aphrodite_secret_keys', ['identity'], tx => tx.objectStore('identity').delete('private'));
         }
     }
 
     let leaving = false, checking = false;
     function clear() {
         try {
+            window.DevicePrivacy?.clear?.();
             window.AphroditeLocal?.purge();
             window.AphroditeRequestAuth?.clearChain();
             sessionStorage.removeItem('aphrodite_refresh_token');
@@ -99,6 +106,7 @@
     document.addEventListener('visibilitychange', check);
     document.addEventListener('aphrodite-disconnected', check);
     window.aphroditeSession = {
+        forgetLocal: () => cleanLocal(window.APHRODITE.meId),
         async deleted() {
             leaving = true;
             clear();

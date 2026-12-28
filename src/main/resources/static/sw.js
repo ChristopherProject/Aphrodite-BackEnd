@@ -1,5 +1,5 @@
 // Cache only the offline notice and brand icon. Never cache authenticated HTML or API data.
-const offlineCache = 'aphrodite-offline-v2';
+const offlineCache = 'aphrodite-offline-v3';
 const reader = '/js/local-history.js';
 const icon = '/images/aphrodite-192.png';
 self.addEventListener('install', event => {
@@ -25,9 +25,9 @@ self.addEventListener('fetch', event => {
     }
 });
 const labels = {
-    it: ['Nuovo messaggio', 'Chiamata in arrivo', 'Nuova richiesta di contatto'],
-    en: ['New message', 'Incoming call', 'New contact request'],
-    ru: ['Новое сообщение', 'Входящий звонок', 'Новый запрос на добавление']
+    it: ['Nuovo messaggio', 'Chiamata in arrivo', 'Nuova richiesta di contatto', 'Nuovo accesso al tuo account'],
+    en: ['New message', 'Incoming call', 'New contact request', 'New sign-in to your account'],
+    ru: ['Новое сообщение', 'Входящий звонок', 'Новый запрос на добавление', 'Новый вход в аккаунт']
 };
 self.addEventListener('push', event => {
     event.waitUntil((async () => {
@@ -37,6 +37,13 @@ self.addEventListener('push', event => {
         const request = data?.kind === 'request';
         const peer = String(data?.peer || '');
         const lang = Object.hasOwn(labels, data?.lang) ? data.lang : 'it';
+        if (data?.kind === 'login') {
+            await self.registration.showNotification('Aphrodite', {
+                body: labels[lang][3], icon, tag: 'login', renotify: true,
+                data: { target: '/settings#signInHistory' }
+            });
+            return;
+        }
         const target = call ? '/chat#calls' : request ? '/chat#requests' : '/chat?peer=' + encodeURIComponent(peer);
         await self.registration.showNotification('Aphrodite', {
             body: labels[lang][call ? 1 : request ? 2 : 0], icon,
@@ -50,6 +57,10 @@ self.addEventListener('notificationclick', event => {
     event.waitUntil((async () => {
         const { target, call } = event.notification.data || {};
         const path = new URL(target || '/chat', self.location.origin);
+        if (target === '/settings#signInHistory') {
+            await self.clients.openWindow(path.href);
+            return;
+        }
         if (path.origin !== self.location.origin || path.pathname !== '/chat') return;
         const windows = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
         const chat = windows.find(client => new URL(client.url).pathname === '/chat');

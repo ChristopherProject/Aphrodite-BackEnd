@@ -34,7 +34,7 @@ public class SearchController {
     @GetMapping("/getUserById")
     public ResponseEntity<Map<String, Object>> findById(@AuthUser AuthenticatedUser caller,
                                                         @RequestParam("user_id") String userId) {
-        return ResponseEntity.ok(users.findById(userId)
+        return ResponseEntity.ok(users.searchById(caller.userId(), userId)
                 .orElseThrow(() -> ApiException.notFound("user not found invalid user_id")));
     }
 
@@ -42,13 +42,13 @@ public class SearchController {
      *
      * @param caller authenticated user (auth gate)
      * @param username target username
-     * @return public profile + phone number.
+     * @return discoverable public profile.
      * @throws ApiException 404 when the user does not exist.
      */
     @GetMapping("/getUserByName")
     public ResponseEntity<Map<String, Object>> findByName(@AuthUser AuthenticatedUser caller,
                                                           @RequestParam("username") String username) {
-        return ResponseEntity.ok(users.findByUsername(username)
+        return ResponseEntity.ok(users.search(caller.userId(), username)
                 .orElseThrow(() -> ApiException.notFound("user not found invalid username")));
     }
 }

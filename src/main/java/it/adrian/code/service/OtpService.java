@@ -60,7 +60,7 @@ public class OtpService {
             users.saveOtp(user.getString("_id"), passwords.hash(code), java.util.Date.from(java.time.Instant.now()
                     .plusSeconds(props.getRegistration().getOtpTtlSeconds())));
         } catch (MessagingException e) {
-            log.error("OTP email failed", e);
+            log.error("OTP email failed");
             throw ApiException.internal("Cannot send OTP email, please check the provided email address.");
         }
     }

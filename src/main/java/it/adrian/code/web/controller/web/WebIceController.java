@@ -15,10 +15,12 @@ import org.springframework.web.bind.annotation.RestController;
 @RequiredArgsConstructor
 public class WebIceController {
     private final IceService ice;
+    private final it.adrian.code.repository.UserRepository users;
 
     @GetMapping(value = "/web/call/ice", produces = MediaType.APPLICATION_JSON_VALUE)
     public ResponseEntity<IceService.Configuration> ice(@AuthUser AuthenticatedUser caller) {
         return ResponseEntity.ok().cacheControl(CacheControl.noStore())
-                .body(ice.configuration(caller.userId(), TimeUtil.nowSeconds()));
+                .body(ice.configuration(caller.userId(), TimeUtil.nowSeconds(),
+                        users.getPrivacy(caller.userId()).getBoolean("relay_only", false)));
     }
 }

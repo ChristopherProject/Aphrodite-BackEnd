@@ -110,6 +110,7 @@ aphrodite:
   mongo:
     uri: ${MONGO_URI:mongodb://localhost:27017}
     database: ${MONGO_DATABASE:aphrodite}
+  storage: ${APHRODITE_STORAGE:r2}
   r2:
     endpoint: ${R2_ENDPOINT:}
     account-id: ${R2_ACCOUNT_ID:}

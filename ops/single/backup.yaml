@@ -1,0 +1,17 @@
+# Add to compose.single.yaml only for backup operations.
+services:
+  backup:
+    build: ./ops/backup
+    networks: [data, backup_transport]
+    env_file: ${VPS_HOME}/backup.env
+    environment:
+      DATABASE: aphrodite
+      MEDIA_BUCKET: "@gridfs"
+      MONGO_CONFIG: /vault/keys/mongo.json
+      KEY_DIRECTORY: /vault/keys
+      RESTIC_PASSWORD_FILE: /vault/password
+    volumes:
+      - ${VPS_HOME}/keys:/vault/keys:ro
+      - ${VPS_HOME}/backup-password:/vault/password:ro
+networks:
+  backup_transport: {}

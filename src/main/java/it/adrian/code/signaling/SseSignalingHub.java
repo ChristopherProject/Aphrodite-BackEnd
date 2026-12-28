@@ -153,7 +153,8 @@ public class SseSignalingHub implements MeterBinder {
 
     private boolean isSharedUpdate(ObjectNode event) {
         String type = event.path("type").asText();
-        return "room-changed".equals(type) || "contact-requests".equals(type) || "activity".equals(type);
+        return "room-changed".equals(type) || "contact-requests".equals(type) || "activity".equals(type)
+                || "login-change".equals(type);
     }
 
     private boolean push(String userId, SseEmitter emitter, ObjectNode event) {
@@ -170,7 +171,7 @@ public class SseSignalingHub implements MeterBinder {
             return true;
         } catch (IOException | RuntimeException e) {
             failed.increment();
-            log.debug("signaling SSE push failed for {}", userId, e);
+            log.debug("Signaling SSE push failed");
             detach(userId, emitter);
             complete(emitter);
             return false;

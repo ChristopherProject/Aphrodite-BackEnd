@@ -116,6 +116,10 @@
     get('personalClose').onclick = () => dialog.close();
     get('openActivity').onclick = () => open('activity');
     more.onclick = () => saved(true);
+    if (window.DevicePrivacy?.shared) {
+        get('keepOffline').disabled = true;
+        get('personalOffline').querySelector('p').textContent = window.DevicePrivacy.notice;
+    }
     get('keepOffline').onchange = e => {
         if (!window.AphroditeLocal.enable(e.target.checked)) { e.target.checked = false; failure(); }
         else status.textContent = t(e.target.checked ? 'on' : 'off');

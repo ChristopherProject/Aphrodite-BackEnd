@@ -79,7 +79,7 @@ public class RedisSecretRelay {
                         pending.owner = destination;
                         ObjectNode post = frame(id, "push", to, deadline).put("from", verified.path("from").asText());
                         var payload = post.putObject("payload");
-                        for (String key : new String[]{"id", "timestamp", "iv", "ciphertext"}) {
+                        for (String key : new String[]{"id", "v", "timestamp", "iv", "ciphertext"}) {
                             if (verified.path("payload").has(key)) payload.set(key, verified.path("payload").get(key));
                         }
                         return redis.convertAndSend(discovery + ":" + destination, post.toString())

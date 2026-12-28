@@ -1,0 +1,29 @@
+#signInNotice {
+    position: fixed;
+    top: max(10px, env(safe-area-inset-top));
+    left: 50%;
+    transform: translateX(-50%);
+    width: min(440px, calc(100vw - 32px));
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    z-index: 45;
+    border-radius: 16px;
+    border: 1px solid var(--border);
+    padding: 8px 10px 8px 18px;
+    background: var(--surface);
+    box-shadow: 0 8px 24px #15163029;
+}
+#signInNotice a { font-size: .9rem; line-height: 1.4; color: var(--accent); }
+#signInNotice button { border: 0; background: transparent; color: var(--text); min-width: 40px; min-height: 40px; font-size: 24px; }
+#signInHistory { scroll-margin-block: 120px; }
+#signIns { list-style: none; padding: 0; max-height: 230px; overflow-y: auto; }
+#signIns li { border-top: 1px solid var(--border); padding-block: 12px; }
+#signIns small { display: block; color: var(--text-secondary); margin-top: 4px; }
+#signIns strong { margin-left: 10px; color: var(--success); font-size: .85rem; }
+#sessionList strong, #revokeLabel { overflow-wrap: anywhere; }
+#sessionList > li > div, #renameDevice :is(label, select) { max-width: 100%; min-width: 0; }
+#recoveryValues { padding: 14px 8px; border-radius: 10px; background: var(--bg); font-size: clamp(11px, 3.2vw, 15px); line-height: 1.8; overflow: auto; user-select: all; }
+:is(.auth-card, .security-card) .recovery-switch { display: flex; flex-direction: row; align-items: center; gap: 10px; cursor: pointer; }
+:is(.auth-card, .security-card) .recovery-switch input { width: 18px; height: 18px; min-height: 18px; flex-shrink: 0; accent-color: var(--accent); }

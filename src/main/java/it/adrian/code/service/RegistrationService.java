@@ -67,7 +67,7 @@ public class RegistrationService {
                 mail.sendOtp(email, username, otp);
             }
         } catch (MessagingException | ApiException e) {
-            log.error("registration OTP delivery failed via {}", channel, e);
+            log.error("Registration OTP delivery failed");
             pending.consume(challengeId);
             throw e instanceof ApiException ae ? ae
                     : ApiException.internal("Cannot send registration OTP, please verify the contact you provided.");

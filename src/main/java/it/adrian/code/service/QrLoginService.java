@@ -2,6 +2,7 @@ package it.adrian.code.service;
 
 import it.adrian.code.config.AphroditeProperties;
 import it.adrian.code.repository.QrChallengeRepository;
+import it.adrian.code.repository.RefreshTokenRepository;
 import it.adrian.code.repository.UserRepository;
 import it.adrian.code.web.exception.ApiException;
 import lombok.RequiredArgsConstructor;
@@ -27,6 +28,8 @@ public class QrLoginService {
     private final QrChallengeRepository challenges;
     private final UserRepository users;
     private final RefreshTokenService refreshTokens;
+    private final RefreshTokenRepository linkedDevices;
+    private final AccountSecurity security;
     private final AphroditeProperties props;
 
     /***
@@ -50,11 +53,17 @@ public class QrLoginService {
      * @param challengeId challenge id from the scanned QR
      * @param nonce nonce from the scanned QR (must match the stored one)
      * @param approverUserId authenticated user approving the login
+     * @param session device session that approved the login
+     * @param password current password when recent proof has expired
      * @throws ApiException 400 if challenge missing/expired/already used or
      *         the nonce is wrong.
      */
-    public void approve(String challengeId, String nonce, String approverUserId) {
-        if (!challenges.approve(challengeId, nonce, approverUserId)) {
+    public void approve(String challengeId, String nonce, String approverUserId, String session, String password) {
+        if (!linkedDevices.recentlySignedIn(approverUserId, session)) {
+            if (password == null) throw ApiException.forbidden("password required");
+            security.confirm(approverUserId, password);
+        }
+        if (!challenges.approve(challengeId, nonce, approverUserId, session)) {
             throw ApiException.badRequest("challenge not found, expired or already approved");
         }
     }
@@ -75,15 +84,18 @@ public class QrLoginService {
         String status = doc.getString("status");
         out.put("status", status);
         if (QrChallengeRepository.STATUS_APPROVED.equals(status)) {
-            String userId = doc.getString("approved_user_id");
+            var claimed = challenges.claim(challengeId).orElse(null);
+            if (claimed == null || !linkedDevices.active(claimed.getString("approved_user_id"),
+                    claimed.getString("approved_session"))) {
+                out.put("status", "expired");
+                return out;
+            }
+            String userId = claimed.getString("approved_user_id");
             Document user = users.findById(userId)
                     .orElseThrow(() -> ApiException.unauthorized("approver no longer exists"));
             String role = user.getString("role") == null ? "user" : user.getString("role");
             AuthTokens tokens = refreshTokens.issueNew(user.getString("username"), userId,
                     user.getString("hash_password"), role);
-            // Single-use: delete the challenge so the same approval cannot
-            // hand out tokens twice.
-            challenges.delete(challengeId);
             out.put("authToken", tokens.authToken());
             out.put("refreshToken", tokens.refreshToken());
         }

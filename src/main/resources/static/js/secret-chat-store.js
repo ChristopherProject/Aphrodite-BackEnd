@@ -3,6 +3,11 @@
     'use strict';
 
     const IDB_NAME = 'aphrodite_secret_messages';
+    const owner = String(global.APHRODITE.meId);
+    function belongs(row) {
+        return row && (row.mine ? row.from === owner : row.to === owner) &&
+            row.peer === peerKey(row.from, row.to) && row.peerId === (row.mine ? row.to : row.from);
+    }
     const MSG_STORE = 'messages';
     const OUTBOX_STORE = 'outbox';
 
@@ -50,7 +55,7 @@
             const idx = tx.objectStore(MSG_STORE).index('peer');
             const req = idx.getAll(key);
             req.onsuccess = () => {
-                const list = (req.result || []).sort((a, b) => (a.timestamp || '').localeCompare(b.timestamp || ''));
+                const list = (req.result || []).filter(belongs).sort((a, b) => (a.timestamp || '').localeCompare(b.timestamp || ''));
                 resolve(list);
             };
             req.onerror = () => reject(req.error);
@@ -62,7 +67,7 @@
         return new Promise((resolve, reject) => {
             const tx = db.transaction(MSG_STORE, 'readonly');
             const req = tx.objectStore(MSG_STORE).getAll();
-            req.onsuccess = () => resolve(req.result || []);
+            req.onsuccess = () => resolve((req.result || []).filter(belongs));
             req.onerror = () => reject(req.error);
         });
     }
@@ -75,7 +80,7 @@
             const store = tx.objectStore(MSG_STORE);
             let merged = 0;
             records.forEach(r => {
-                if (r && r.id) {
+                if (belongs(r) && typeof r.id === 'string' && typeof r.plaintext === 'string' && typeof r.timestamp === 'string') {
                     store.put(r);
                     merged += 1;
                 }
@@ -94,7 +99,7 @@
         const db = await openDb();
         return new Promise((resolve, reject) => {
             const tx = db.transaction(OUTBOX_STORE, 'readwrite');
-            tx.objectStore(OUTBOX_STORE).put(entry);
+            tx.objectStore(OUTBOX_STORE).put({...entry, owner});
             tx.oncomplete = () => resolve();
             tx.onerror = () => reject(tx.error);
         });
@@ -106,7 +111,7 @@
             const tx = db.transaction(OUTBOX_STORE, 'readonly');
             const req = tx.objectStore(OUTBOX_STORE).getAll();
             req.onsuccess = () => {
-                resolve((req.result || []).filter(m => String(m.to) === String(peerId)));
+                resolve((req.result || []).filter(m => m.owner === owner && String(m.to) === String(peerId)));
             };
             req.onerror = () => reject(req.error);
         });

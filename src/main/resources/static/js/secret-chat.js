@@ -1,52 +1,17 @@
-// secret-chat.js — E2E secret chat: WS relay only, history in IndexedDB + encrypted backup.
+// One active secret-chat identity per account. Only public keys and opaque envelopes leave this device.
 (function (global) {
     'use strict';
 
-    const sessionKeys = new Map();
+    const C = global.SecretChatCrypto;
     const mediaUrlCache = new Map();
-    let initialized = false;
-
-    async function init(userId) {
-        if (initialized) return;
-        const { privateKey, publicKey } = await SecretChatCrypto.ensureIdentityKeyPair();
-        const spki = await SecretChatCrypto.exportPublicKeySpki(publicKey);
-        await fetch('/web/secret-chat/keys', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ publicKey: spki })
-        });
-        initialized = true;
-        if (userId) {
-            await SecretChatBackup.autoSetup();
-        }
-        return { privateKey, publicKey };
-    }
-
-    async function sessionKeyForPeer(meId, peerId, privateKey) {
-        if (sessionKeys.has(peerId)) return sessionKeys.get(peerId);
-        const res = await fetch(`/web/secret-chat/keys/${peerId}`);
-        if (!res.ok) throw new Error('peer E2E key unavailable');
-        const json = await res.json();
-        const peerPub = await SecretChatCrypto.importPeerPublicKeySpki(json.public_key);
-        const aes = await SecretChatCrypto.deriveAesKey(privateKey, peerPub);
-        sessionKeys.set(peerId, aes);
-        return aes;
-    }
-
-    function uuid() {
-        return crypto.randomUUID ? crypto.randomUUID()
-            : 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, c => {
-                const r = Math.random() * 16 | 0;
-                return (c === 'x' ? r : (r & 0x3 | 0x8)).toString(16);
-            });
-    }
+    const {init, checked} = global.SecretIdentity;
 
     async function sendSecretMessage(meId, peerId, plaintext, privateKey) {
-        const aes = await sessionKeyForPeer(meId, peerId, privateKey);
-        const { iv, ciphertext } = await SecretChatCrypto.encryptMessage(aes, plaintext);
-        const id = uuid();
+        const state = await checked(peerId);
+        const id = crypto.randomUUID();
         const timestamp = new Date().toISOString();
-        const payload = { id, iv, ciphertext, timestamp };
+        const encrypted = C.seal(privateKey, state.publicKey, {id, timestamp, from:meId, to:peerId, plaintext});
+        const payload = {id, v:2, ...encrypted};
         const envelope = { type: 'secret-message', to: peerId, payload };
 
         const record = {
@@ -63,12 +28,10 @@
         if (global.APHRODITE_SIGNALING && await global.APHRODITE_SIGNALING.send(envelope)) {
             record.delivered = true;
             await SecretChatStore.saveMessage(meId, peerId, record);
-            SecretChatBackup.scheduleSync();
             return record;
         }
 
-        await SecretChatStore.queueOutbox(Object.assign({ id: payload.id, to: peerId }, envelope));
-        SecretChatBackup.scheduleSync();
+        await SecretChatStore.queueOutbox({id, code:state.code, ...envelope});
         return record;
     }
 
@@ -79,14 +42,15 @@
             ? new Uint8Array(fileOrBlob)
             : new Uint8Array(await fileOrBlob.arrayBuffer());
 
+        await checked(peerId);
         const fileKey = await SecretChatCrypto.generateAesKey();
         const encrypted = await SecretChatCrypto.encryptBinary(fileKey, bytes);
         const encBytes = SecretChatCrypto.base64ToBytes(encrypted.ciphertext);
         const blob = new Blob([encBytes], { type: 'application/octet-stream' });
         const fd = new FormData();
-        fd.append('file', blob, name + '.enc');
+        fd.append('file', blob, 'file.enc');
 
-        const up = await fetch('/web/secret-chat/media', { method: 'POST', body: fd });
+        const up = await fetch('/web/secret-chat/media?peerId=' + encodeURIComponent(peerId), { method: 'POST', body: fd });
         if (!up.ok) throw new Error('encrypted media upload failed');
         const { url } = await up.json();
 
@@ -102,18 +66,20 @@
     }
 
     async function decryptIncoming(meId, peerId, payload, privateKey) {
-        const aes = await sessionKeyForPeer(meId, peerId, privateKey);
-        const plaintext = await SecretChatCrypto.decryptMessage(aes, payload.iv, payload.ciphertext);
+        if (payload.v !== 2) throw new Error('Unsupported envelope');
+        const state = await checked(peerId);
+        const data = C.open(privateKey, state.publicKey, payload);
+        if (data.id !== payload.id || data.from !== peerId || data.to !== meId ||
+            typeof data.plaintext !== 'string' || typeof data.timestamp !== 'string') throw new Error('Invalid message');
         const record = {
             id: payload.id,
             from: peerId,
             to: meId,
-            plaintext,
-            timestamp: payload.timestamp || new Date().toISOString(),
+            plaintext:data.plaintext,
+            timestamp:data.timestamp,
             mine: false
         };
         await SecretChatStore.saveMessage(meId, peerId, record);
-        SecretChatBackup.scheduleSync();
         return record;
     }
 
@@ -124,8 +90,12 @@
     async function flushOutbox(meId, peerId, privateKey) {
         if (!global.APHRODITE_SIGNALING) return;
         const pending = await SecretChatStore.listOutbox(peerId);
+        if (!pending.length) return;
+        const state = await checked(peerId);
         for (const item of pending) {
-            if (await global.APHRODITE_SIGNALING.send(item)) {
+            if (item.code !== state.code) continue;
+            const {type, to, payload} = item;
+            if (await global.APHRODITE_SIGNALING.send({type, to, payload})) {
                 await SecretChatStore.removeOutbox(item.id);
             }
         }
@@ -135,7 +105,9 @@
         const cacheKey = meta.url + ':' + meta.fileIv;
         if (mediaUrlCache.has(cacheKey)) return mediaUrlCache.get(cacheKey);
 
-        const res = await fetch(meta.url);
+        const location = new URL(meta.url, global.location.origin);
+        if (location.origin !== global.location.origin && location.protocol !== 'https:') throw new Error('Invalid source');
+        const res = await fetch(location, {referrerPolicy:'no-referrer', credentials:'same-origin'});
         if (!res.ok) throw new Error('media fetch failed');
         const encBytes = new Uint8Array(await res.arrayBuffer());
         const fileKey = await SecretChatCrypto.importRawKey(meta.fileKey);
@@ -163,6 +135,9 @@
         flushOutbox,
         decryptMediaBlob,
         parsePayload,
-        clearSessionCache: () => sessionKeys.clear()
+        clearSessionCache() {
+            for (const url of mediaUrlCache.values()) URL.revokeObjectURL(url);
+            mediaUrlCache.clear();
+        }
     };
 })(typeof window !== 'undefined' ? window : globalThis);

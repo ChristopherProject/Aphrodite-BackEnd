@@ -39,9 +39,13 @@ public class AccountArchive {
         }
         Document privacy = user.get("privacy", new Document());
         var policy = new Document();
-        for (String key : List.of("messages", "calls", "last_seen")) {
+        for (String key : it.adrian.code.util.PrivacyRules.FIELDS) {
             if (privacy.containsKey(key)) policy.put(key, privacy.getString(key));
+            for (String prefix : List.of("allow_", "deny_")) {
+                if (privacy.containsKey(prefix + key)) policy.put(prefix + key, privacy.getList(prefix + key, String.class));
+            }
         }
+        if (privacy.containsKey("relay_only")) policy.put("relay_only", privacy.getBoolean("relay_only"));
         return result.append("privacy", policy);
     }
 

@@ -32,7 +32,7 @@ function loadCall({ capture, deliver, ringSeconds, ...extra } = {}) {
     const constraints = [];
     let events, peer;
     class Peer extends EventTarget {
-        constructor() { super(); peer = this; }
+        constructor(config) { super(); peer = this; this.config = config; }
         addTrack(track) { this.track = track; }
         createOffer() { return { type: 'offer' }; }
         createAnswer() { return { type: 'answer' }; }
@@ -128,6 +128,37 @@ test('early ICE candidates wait for the offer and each preceding delivery', asyn
         frames.shift();
         pending.shift()();
     }
+});
+
+test('a remote privacy preference forces TURN before creating either peer connection', async () => {
+    for (const incoming of [false, true]) {
+        const user = loadCall({async fetch(url) {
+            if (url === '/web/call/ice') return Response.json({iceServers: [
+                {urls: ['stun:stun.example.test']}, {urls: ['turn:relay.example.test'], username: 'ephemeral'}
+            ], iceTransportPolicy: 'all'});
+            return Response.json({ok: true, call_id: '1', relayOnly: true, delivered: true});
+        }});
+        if (incoming) {
+            user.signal(offer);
+            user.find('#acceptBtn').click();
+        } else user.body.click();
+        await settle();
+        assert.equal(user.peer.config.iceTransportPolicy, 'relay');
+        assert.equal(user.peer.config.iceServers.length, 1);
+        assert.equal(user.peer.config.iceServers[0].username, 'ephemeral');
+        assert.equal(user.peer.config.iceServers[0].urls[0], 'turn:relay.example.test');
+    }
+});
+
+test('TURN-only never silently opens a direct connection when the relay is missing', async () => {
+    const user = loadCall({async fetch(url) {
+        if (url === '/web/call/ice') return Response.json({iceServers: [{urls: ['stun:stun.example.test']}]});
+        return Response.json({ok: true, call_id: '1', relayOnly: true});
+    }});
+    user.body.click();
+    await settle();
+    assert.equal(user.peer, undefined);
+    assert.ok(user.mic.stopped);
 });
 
 test('a voice call sends only the mic, toggles mute and ignores unrelated hangups', async () => {

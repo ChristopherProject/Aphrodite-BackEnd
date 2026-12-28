@@ -72,6 +72,9 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
                 AuthenticatedUser auth = new AuthenticatedUser(payload.get().path("user_id").asText(),
                         username, role, payload.get().path("sid").asText());
                 request.setAttribute(AuthenticatedUserArgumentResolver.ATTRIBUTE, auth);
+                if (request.getServletPath().startsWith("/api/") || "navigate".equals(request.getHeader("Sec-Fetch-Mode"))) {
+                    jwtService.recordActivity(auth.userId(), auth.sessionId());
+                }
             }
         }
         if (request.getAttribute(AuthenticatedUserArgumentResolver.ATTRIBUTE) == null

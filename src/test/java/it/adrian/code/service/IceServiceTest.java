@@ -26,7 +26,9 @@ class IceServiceTest {
         var service = new IceService(STUN, "", "", 3600, "all");
         var props = new AphroditeProperties();
         props.setUserAgent("Aphrodite");
-        var mvc = MockMvcBuilders.standaloneSetup(new WebIceController(service))
+        var users = org.mockito.Mockito.mock(it.adrian.code.repository.UserRepository.class);
+        org.mockito.Mockito.when(users.getPrivacy("42")).thenReturn(new org.bson.Document());
+        var mvc = MockMvcBuilders.standaloneSetup(new WebIceController(service, users))
                 .setCustomArgumentResolvers(new AuthenticatedUserArgumentResolver())
                 .setControllerAdvice(new GlobalExceptionHandler(props))
                 .build();
@@ -40,6 +42,17 @@ class IceServiceTest {
                 .andExpect(jsonPath("$.iceServers[0].urls[0]").value(STUN))
                 .andExpect(jsonPath("$.iceServers[0].username").doesNotExist())
                 .andExpect(jsonPath("$.iceServers[0].credential").doesNotExist());
+    }
+
+    @Test
+    void personalRelayExcludesStunAndNeverFallsBackWhenUnavailable() {
+        var service = new IceService(STUN, TURN, TEST_SECRET, 3600, "all");
+        var options = service.configuration("test", 42, true);
+        assertEquals("relay", options.iceTransportPolicy());
+        assertEquals(1, options.iceServers().size());
+        assertEquals(List.of(TURN), options.iceServers().get(0).urls());
+        var unavailable = new IceService(STUN, "", "", 3600, "all");
+        assertThrows(it.adrian.code.web.exception.ApiException.class, () -> unavailable.configuration("test", 42, true));
     }
 
     @Test

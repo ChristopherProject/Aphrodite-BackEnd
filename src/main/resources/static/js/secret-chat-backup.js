@@ -1,90 +1,32 @@
-// secret-chat-backup.js — automatic encrypted backup (server issues key, user does nothing).
-(function (global) {
-    'use strict';
-
-    const VERSION_KEY = 'aphrodite_secret_backup_version';
-    let cachedBackupKey = null;
-    let syncTimer = null;
-
-    async function fetchBackupKey() {
-        if (cachedBackupKey) return cachedBackupKey;
-        const res = await fetch('/web/secret-chat/backup-key');
-        if (!res.ok) throw new Error('backup key unavailable');
-        const json = await res.json();
-        if (!json.ok || !json.backupKey) throw new Error('backup key missing');
-        cachedBackupKey = await SecretChatCrypto.importRawKey(json.backupKey);
-        return cachedBackupKey;
+// User-triggered snapshots. A recovery key is never submitted with a new backup.
+window.SecretChatBackup = (() => {
+    const C = window.SecretChatCrypto;
+    const owner = window.APHRODITE.meId;
+    const path = '/web/secret-chat/backup';
+    async function request(url, options) {
+        const response = await fetch(url, {cache:'no-store', ...options});
+        if (!response.ok) throw new Error('Snapshot not available');
+        return response.json();
     }
-
-    async function remoteBackupMeta() {
-        const res = await fetch('/web/secret-chat/backup');
-        if (!res.ok) return { ok: false };
-        return res.json();
+    const meta = () => request(path);
+    const generate = async () => C.exportRawKey(await C.generateAesKey());
+    async function save(key, expected) {
+        const messages = await SecretChatStore.exportAllMessages();
+        if (!messages.length) throw new Error('Empty snapshot');
+        const version = Math.max(expected + 1, Date.now());
+        const snapshot = await C.encryptJson(await C.importRawKey(key), {owner, version, messages});
+        await request(path, {method:'PUT', headers:{'Content-Type':'application/json'},
+            body:JSON.stringify({...snapshot, format:2, version, expected})});
     }
-
-    async function pushBackup() {
-        const backupKey = await fetchBackupKey();
-        const remote = await remoteBackupMeta();
-        const localVersion = Number(localStorage.getItem(VERSION_KEY) || '0');
-        if (remote.ok && remote.version > localVersion) {
-            const localCount = await SecretChatStore.countMessages();
-            if (localCount === 0) {
-                await pullBackup(backupKey, remote);
-                return { ok: true, pulled: true };
-            }
-        }
-        const payload = {
-            messages: await SecretChatStore.exportAllMessages(),
-            exportedAt: new Date().toISOString()
-        };
-        const { iv, ciphertext } = await SecretChatCrypto.encryptJson(backupKey, payload);
-        const version = Date.now();
-        const res = await fetch('/web/secret-chat/backup', {
-            method: 'PUT',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ iv, ciphertext, version })
-        });
-        if (!res.ok) return { ok: false };
-        localStorage.setItem(VERSION_KEY, String(version));
-        return { ok: true, version, count: payload.messages.length };
+    async function restore(key, row) {
+        if (!row.ok || ![1,2].includes(row.format)) throw new Error('Snapshot not available');
+        if (row.format === 1) key = (await request('/web/secret-chat/legacy-recovery', {method:'POST'})).backupKey;
+        const data = await C.decryptJson(await C.importRawKey(key), row.iv, row.ciphertext);
+        if (!Array.isArray(data.messages) || (row.format === 2 &&
+            (data.owner !== owner || data.version !== row.version))) throw new Error('Invalid snapshot');
+        await SecretChatStore.importMessages(data.messages);
+        document.dispatchEvent(new Event('secret-restored'));
     }
-
-    async function pullBackup(backupKey, remote) {
-        const meta = remote || await remoteBackupMeta();
-        if (!meta.ok) return { ok: false, reason: 'no_backup' };
-        const key = backupKey || await fetchBackupKey();
-        const data = await SecretChatCrypto.decryptJson(key, meta.iv, meta.ciphertext);
-        const merged = await SecretChatStore.importMessages(data.messages || []);
-        localStorage.setItem(VERSION_KEY, String(meta.version || Date.now()));
-        return { ok: true, merged, version: meta.version };
-    }
-
-    /** Called once after login — restores cloud history when this device is empty. */
-    async function autoSetup() {
-        try {
-            const backupKey = await fetchBackupKey();
-            const remote = await remoteBackupMeta();
-            const localVersion = Number(localStorage.getItem(VERSION_KEY) || '0');
-            const localCount = await SecretChatStore.countMessages();
-            if (remote.ok && (localCount === 0 || remote.version > localVersion)) {
-                await pullBackup(backupKey, remote);
-            } else if (localCount > 0) {
-                await pushBackup();
-            }
-        } catch (e) {
-            console.warn('secret backup auto-setup skipped', e);
-        }
-    }
-
-    function scheduleSync() {
-        if (syncTimer) clearTimeout(syncTimer);
-        syncTimer = setTimeout(() => {
-            pushBackup().catch(e => console.warn('backup sync failed', e));
-        }, 3000);
-    }
-
-    global.SecretChatBackup = {
-        autoSetup,
-        scheduleSync
-    };
-})(typeof window !== 'undefined' ? window : globalThis);
+    const remove = version => request(path + '?version=' + encodeURIComponent(version), {method:'DELETE'});
+    return {meta, generate, save, restore, remove};
+})();

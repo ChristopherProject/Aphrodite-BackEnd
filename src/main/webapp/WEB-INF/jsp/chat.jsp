@@ -83,6 +83,7 @@
                 </div>
             </details>
         </header>
+        <button id="safetyCheck" class="safety-bar" type="button" hidden></button>
         <section id="messageSearch" hidden>
             <form>
                 <svg class="icon" aria-hidden="true"><use href="#i-search"/></svg>
@@ -177,10 +178,15 @@
         </div>
     </form>
 </dialog>
+<script src="/js/nacl-fast.min.js"></script>
+<script src="/js/qrcode.js"></script>
+<script src="/js/jsQR.js"></script>
 <script src="/js/secret-chat-crypto.js"></script>
 <script src="/js/secret-chat-store.js"></script>
 <script src="/js/secret-chat-backup.js"></script>
+<script src="/js/secret-identity.js"></script>
 <script src="/js/secret-chat.js"></script>
+<script src="/js/secret-ui.js"></script>
 <script src="/js/chat-history.js"></script>
 <script src="/js/people.js"></script>
 <script src="/js/inbox.js"></script>

@@ -83,7 +83,7 @@ public class AuthService {
             String challengeId = twoFactor.startChallenge(user);
             out.put("state", "2fa_required");
             out.put("challenge_id", challengeId);
-            out.put("channel", twoFactor.method(userId));
+            out.put("channel", twoFactor.challengeChannel(challengeId, userId));
             return out;
         }
         AuthTokens tokens = refreshTokens.issueNew(username, userId, user.getString("hash_password"), role);

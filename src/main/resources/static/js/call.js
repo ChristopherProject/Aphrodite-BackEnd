@@ -191,6 +191,7 @@
                 break;
             case 'room-changed':
             case 'activity':
+            case 'login-change':
             case 'contact-requests':
             case 'chat-state':
             case 'chat-typing':
@@ -312,6 +313,15 @@
         return document.querySelector('#voiceBtn')?.classList.contains('recording');
     }
 
+    function applyRelayPolicy(call, result) {
+        if (!result.relayOnly && call.config.iceTransportPolicy !== 'relay') return;
+        const iceServers = call.config.iceServers.map(server => ({
+            ...server, urls: [server.urls].flat().filter(url => /^turns?:/i.test(url))
+        })).filter(server => server.urls.length);
+        if (!iceServers.length) throw new Error('TURN required');
+        call.config = { iceServers, iceTransportPolicy: 'relay' };
+    }
+
     async function startCall(peerId, mode, profile = null) {
         if (active || window.AphroditeRoomVideo?.active()) return;
         if (recordingNote()) return notify('recording');
@@ -322,6 +332,7 @@
             if (!data.ok || !data.call_id) return fail(call, 'unavailable');
             call.id = data.call_id;
             if (active !== call) return endRemote(call);
+            applyRelayPolicy(call, data);
             armDeadline(call, (data.ring_seconds || RING_SECONDS) * 1000);
             show(call, 'outgoing');
             await connectMedia(call);
@@ -352,6 +363,7 @@
             // A losing tab must never hang up the winner's connection.
             if (!result.ok) return cleanup(call);
             call.accepted = true;
+            applyRelayPolicy(call, result);
             tabs?.postMessage({ type: 'dismiss-ring', callId: call.id });
             if (active !== call) return endRemote(call);
             await connectMedia(call);

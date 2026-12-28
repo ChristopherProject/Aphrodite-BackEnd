@@ -103,7 +103,7 @@ public class FeedService {
         List<Document> raw = posts.page(authorId, cursor, cursorId, pageSize + 1);
         boolean hasMore = raw.size() > pageSize;
         List<Document> visible = raw.subList(0, Math.min(pageSize, raw.size()));
-        var authors = authorsOf(visible);
+        var authors = authorsOf(viewerId, visible);
         List<Map<String, Object>> items = new ArrayList<>(visible.size());
         for (Document post : visible) {
             items.add(toView(post, viewerId, authors));
@@ -118,13 +118,13 @@ public class FeedService {
     public record CommentsPage(List<Map<String, Object>> items, int total, Integer nextBefore) {}
 
     /** Newest first. Pass nextBefore to retrieve older comments, stopping at null. */
-    public CommentsPage comments(String postId, Integer before, Integer limit) {
+    public CommentsPage comments(String viewerId, String postId, Integer before, Integer limit) {
         if (before != null && before < 1) {
             throw ApiException.badRequest("before must be positive");
         }
         var slice = posts.comments(postId, before, pageSize(limit))
                 .orElseThrow(() -> ApiException.notFound("post not found"));
-        var authors = authorsOf(slice.items());
+        var authors = authorsOf(viewerId, slice.items());
         List<Map<String, Object>> items = new ArrayList<>(slice.items().size());
         for (Document comment : slice.items()) {
             var item = authoredContent(comment, authors);
@@ -187,13 +187,13 @@ public class FeedService {
         return limit == null ? DEFAULT_PAGE_SIZE : Math.min(MAX_PAGE_SIZE, Math.max(1, limit));
     }
 
-    private Map<String, UserService.AuthorProfile> authorsOf(List<Document> items) {
+    private Map<String, UserService.AuthorProfile> authorsOf(String viewerId, List<Document> items) {
         Set<String> ids = new LinkedHashSet<>();
         for (Document item : items) {
             String id = item.getString("author_id");
             if (id != null) ids.add(id);
         }
-        return ids.isEmpty() ? Map.of() : users.authorProfiles(ids);
+        return ids.isEmpty() ? Map.of() : users.authorProfiles(viewerId, ids);
     }
 
     private Map<String, Object> authoredContent(Document d, Map<String, UserService.AuthorProfile> authors) {

@@ -1,0 +1,28 @@
+#privacyRows .privacy-row {
+    border-bottom: 1px solid var(--border);
+    padding-block: 14px;
+}
+#privacyRows label, #privacyForm .relay-choice:not([hidden]) {
+    display: flex;
+    flex-flow: row wrap;
+    justify-content: space-between;
+    align-items: center;
+    gap: 8px;
+    margin: 0;
+}
+#privacyRows label span { min-width: 9em; flex: 1; overflow-wrap: anywhere; }
+#privacyRows select { width: min(100%, 12rem); height: 40px; padding: 6px 12px; }
+#privacyRows details { font-size: .88rem; margin-top: 6px; }
+#privacyRows summary { width: fit-content; color: var(--accent); cursor: pointer; padding: 6px 0; }
+#privacyRows .exception-list { max-height: 232px; overflow-y: auto; }
+#privacyRows .exception-list label { padding: 6px 4px; }
+#privacyRows p { margin: 6px 0; line-height: 1.5; }
+#privacyForm .relay-choice { justify-content: start; }
+#privacyForm .relay-choice[hidden] { display: none; }
+#privacyForm .relay-choice input { width: 20px; min-height: 20px; height: 20px; accent-color: var(--accent); }
+#privacyForm .relay-choice span { flex: 1; }
+#privacyForm small { line-height: 1.5; }
+#privacyForm output[data-error=true] { color: var(--danger); }
+@media (max-width: 520px) {
+    #privacyRows label span, #privacyRows select { width: 100%; flex: 1 1 100%; }
+}

@@ -29,4 +29,6 @@
     <link rel="stylesheet" href="/css/account.css">
     <link rel="stylesheet" href="/css/appearance.css">
     <link rel="stylesheet" href="/css/personal.css">
+    <link rel="stylesheet" href="/css/session-security.css">
+    <link rel="stylesheet" href="/css/device.css">
 </head>

@@ -311,7 +311,9 @@ when the browser registers them again.
 
 ### Refresh and revocation
 
-The defaults are 15 minutes for access and seven days for refresh. Rotation
+[Device policy](ops/security-controls.md) applies independent idle and absolute
+deadlines of seven and thirty days by default. Access tokens default to 15
+minutes and refresh tokens to seven days. Rotation
 conditionally replaces the live token in the same family. Consumed values
 remain marked revoked until their original expiry. Reusing one revokes its
 family. Clients should serialize refresh requests across tabs.
@@ -556,7 +558,7 @@ These routes act on the authenticated account. POST bodies use form fields.
 | `POST /web/settings/2fa/confirm` | `challenge_id`, `otp_code`. Returns the saved `enabled` state. |
 | `GET /web/account/current` | Current `userId`, used to detect a changed session in another tab. |
 | `GET /web/account/sessions` | Active devices with opaque family ID, coarse browser/platform label, sign-in, refresh and expiry times in epoch seconds, and a `current` flag. |
-| `POST /web/account/sessions/revoke` | `id` from the device list. Use `/web/logout` for the current session. |
+| `POST /web/account/sessions/revoke` | `id` from the device list. After five minutes provide the current password. Use `/web/logout` for the current session. |
 | `POST /web/account/export` | `password`. Streams a private, non-cacheable JSON attachment. |
 | `POST /web/account/delete` | `password` and `confirmation` matching the exact username. Ends all sessions and clears browser cookies. |
 
@@ -867,10 +869,10 @@ Keep the shared secret on the servers.
 
 ## Privacy
 
-`PrivacyService` enforces 3 fields (`everyone`/`friends`/`nobody`, default `friends`):
-- `last_seen` — `UserService.getStatus` masks to `"private"` when not allowed
-- `calls` — `CallService.initiate` returns empty Optional
-- `messages` — `ChatService.send` returns empty Optional
+[Privacy settings](ops/privacy.md) define nine audience controls with per-contact
+exceptions. The browser reads and saves them through `/web/settings/privacy`.
+`GET` and `POST /web/account/retention` control expiry of new direct text messages
+and the lifetime of personal activity and sign-in events.
 
 **Bidirectional block** (`SocialService.eitherBlocked`): if A blocked B or B blocked A, neither can DM, call, send media, or see the other's stories.
 
@@ -890,7 +892,12 @@ Token list on `userData.restrictions`. `RestrictionService.assertAllowed(userId,
 
 ---
 
-## Ghost mode (admin · T&S)
+## Optional admin inspection
+
+Account and conversation inspection is disabled by default, including the REST
+endpoints. Moderators can still review individual reports. See [policy and
+deployment settings](ops/privacy.md). Only if explicitly enabled, these pages
+are available to administrators.
 
 - `GET /admin/inspect/{userId}` — 360° user view (profile, friends, enemies, restrictions)
 - `GET /web/admin/inspect/{userId}/conversation/{peerId}` — chat history of any pair
@@ -905,9 +912,10 @@ For regular direct and group chat, `MessageCryptoService` wraps `CryptoService`
 (AES-CBC + Base64). The server holds the key and can read message bodies,
 quoted excerpts and threaded replies for history, search and moderation.
 Ciphertext carries the `enc:` marker. Unmarked rows remain readable as plaintext.
-The current service also falls back to plaintext if encryption fails. Reactions,
+New encrypted writes fail closed if encryption fails. Reactions,
 participant IDs, timestamps and receipt positions are stored as metadata.
-Secret chat uses a separate client-side flow.
+Secret chat uses a [separate client-side flow](ops/device-privacy.md).
+Single-host deployments keep binary objects in private GridFS with live access checks.
 
 ---
 
@@ -949,4 +957,4 @@ mvn spring-boot:run
 - Session and refresh cookies are HTTP-only, with `SameSite=Strict` by default.
   Production checks require `APHRODITE_COOKIE_SECURE=true` and `APHRODITE_REQUIRE_TLS=true`.
 - [Session revocation](#refresh-and-revocation) invalidates access before the JWT expires.
-- Admin actions (ban / restrict / ghost) are **audit-logged** at WARN level for compliance.
+- Optional broad admin inspection records audit events at WARN level.

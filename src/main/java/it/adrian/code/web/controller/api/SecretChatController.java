@@ -53,16 +53,18 @@ public class SecretChatController {
         return ResponseEntity.ok(out);
     }
 
-    @GetMapping("/backup-key")
-    public ResponseEntity<Map<String, Object>> backupKey(@AuthUser AuthenticatedUser caller) {
-        return ResponseEntity.ok(secretChat.backupKeyForUser(caller.userId()));
+    @org.springframework.web.bind.annotation.DeleteMapping("/backup")
+    public Map<String, Object> delete(@AuthUser AuthenticatedUser caller, @RequestParam long version) {
+        secretChat.deleteBackup(caller.userId(), version);
+        return Map.of("ok", true);
     }
 
     @PutMapping("/backup")
     public ResponseEntity<Map<String, Object>> saveBackup(@AuthUser AuthenticatedUser caller,
                                                             @RequestBody Map<String, Object> body) {
         secretChat.saveBackup(caller.userId(),
-                str(body, "iv"), str(body, "ciphertext"), num(body, "version"));
+                str(body, "iv"), str(body, "ciphertext"), num(body, "version"),
+                num(body, "expected"), num(body, "format"));
         return ResponseEntity.ok(Map.of("ok", true));
     }
 
@@ -79,9 +81,10 @@ public class SecretChatController {
 
     @PostMapping("/media")
     public ResponseEntity<Map<String, Object>> uploadMedia(@AuthUser AuthenticatedUser caller,
-                                                             @RequestParam("file") MultipartFile file)
+                                                             @org.springframework.web.bind.annotation.RequestParam(value = "peerId", required = false) String peerId,
+                                           @org.springframework.web.bind.annotation.RequestParam("file") MultipartFile file)
             throws IOException {
-        String url = secretChat.uploadEncryptedMedia(file.getInputStream(), caller.userId());
+        String url = secretChat.uploadEncryptedMedia(file.getInputStream(), caller.userId(), peerId);
         Map<String, Object> out = new LinkedHashMap<>();
         out.put("ok", true);
         out.put("url", url);

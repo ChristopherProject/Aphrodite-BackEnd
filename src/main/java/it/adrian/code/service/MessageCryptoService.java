@@ -10,11 +10,8 @@ import org.springframework.stereotype.Service;
  * plaintext rows in the database remain readable: any value not starting with
  * the marker is returned verbatim.
  *
- * <p><strong>Important:</strong> this is encryption-at-rest with admin
- * override (the server holds the key and decrypts on read), NOT real
- * end-to-end encryption. Admin {@code /admin/inspect/.../conversation/...}
- * passes through the same decoder and sees plaintext — by design, for
- * moderation. Documented in {@code DOCUMENTATION.md} under "Note sicurezza".
+ * The server can read regular chats. Optional admin inspection is disabled
+ * by default. Secret chat skips this service and uses separate client keys.
  */
 @Slf4j
 @Service
@@ -36,8 +33,7 @@ public class MessageCryptoService {
         try {
             return MARKER + crypto.sign(plain);
         } catch (Exception e) {
-            log.warn("encrypt failed, storing plaintext", e);
-            return plain;
+            throw it.adrian.code.web.exception.ApiException.internal("message encryption unavailable");
         }
     }
 
@@ -52,8 +48,8 @@ public class MessageCryptoService {
         try {
             return crypto.read(stored.substring(MARKER.length()));
         } catch (Exception e) {
-            log.warn("decrypt failed, returning marker payload as-is", e);
-            return stored;
+            log.warn("Stored message could not be decoded");
+            return "[unavailable]";
         }
     }
 }

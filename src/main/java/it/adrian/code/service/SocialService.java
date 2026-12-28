@@ -92,7 +92,7 @@ public class SocialService {
      * @return public profile of every friend.
      */
     public List<Map<String, Object>> friendsOf(String userId) {
-        return userService.publicProfiles(users.getFriends(userId));
+        return userService.publicProfiles(userId, users.getFriends(userId));
     }
 
     /***
@@ -101,7 +101,7 @@ public class SocialService {
      * @return public profile of every blocked user (a.k.a. enemy).
      */
     public List<Map<String, Object>> blockedOf(String userId) {
-        return userService.publicProfiles(users.getBlocked(userId));
+        return userService.publicProfiles(userId, users.getBlocked(userId));
     }
 
     /***

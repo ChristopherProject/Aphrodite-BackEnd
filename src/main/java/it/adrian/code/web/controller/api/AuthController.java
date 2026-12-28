@@ -191,7 +191,7 @@ public class AuthController {
         String id = body.get("challenge_id");
         String nonce = body.get("nonce");
         if (id == null || nonce == null) throw ApiException.badRequest("challenge_id and nonce required");
-        qrLogin.approve(id, nonce, caller.userId());
+        qrLogin.approve(id, nonce, caller.userId(), caller.sessionId(), body.get("password"));
         Map<String, Object> response = new LinkedHashMap<>();
         response.put("success", "approved");
         return ResponseEntity.ok(response);

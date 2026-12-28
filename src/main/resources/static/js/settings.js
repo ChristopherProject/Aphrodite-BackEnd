@@ -48,7 +48,6 @@
             } finally { btn.disabled = false; }
         });
     }
-    submit('privacyForm', '/web/settings/privacy', (_, output) => notice(output, t('saved')));
     const factor = byId('twofactorForm');
     const verify = byId('factorCode');
     function hideSeed() {
@@ -154,7 +153,11 @@
         li.dataset.current = String(device.current);
         const info = document.createElement('div');
         if (device.current) info.append(element('small', t('current')));
-        info.append(element('strong', device.label), element('small', t('started', when(device.created))));
+        info.append(element('strong', device.alias || device.label));
+        if (device.alias) info.append(element('small', device.label));
+        info.append(element('small', t('started', when(device.created))));
+        info.append(element('small', window.t('ui.sec.active', when(device.activeAt))));
+        info.append(element('small', window.t('ui.sec.expires', when(device.expires))));
         if (device.refreshed > device.created) info.append(element('small', t('refreshed', when(device.refreshed))));
         li.append(info);
         if (!device.current) {
@@ -165,10 +168,16 @@
                 revoke.disabled = true;
                 try {
                     await request('/web/account/sessions/revoke', { id: device.id });
-                    li.remove();
+                    await loadSessions();
                     notice(sessionStatus, t('revoked'));
                 } catch (e) {
-                    notice(sessionStatus, failure(e), true);
+                    if (e.status !== 403) return notice(sessionStatus, failure(e), true);
+                    const proof = byId('revokeProof');
+                    proof.reset();
+                    proof.elements.id.value = device.id;
+                    byId('revokeLabel').textContent = device.alias || device.label;
+                    proof.hidden = false;
+                    proof.elements.password.focus();
                 } finally { revoke.disabled = false; }
             });
             li.append(revoke);
@@ -182,12 +191,27 @@
         try {
             const list = await request('/web/account/sessions');
             devices.replaceChildren(...list.map(row));
+            window.AphroditeDeviceList.devices = list;
+            document.dispatchEvent(new Event('devices-loaded'));
             notice(sessionStatus);
         } catch (e) {
             notice(sessionStatus, failure(e), true);
         } finally { refresh.disabled = false; }
     }
     refresh.addEventListener('click', loadSessions);
+    window.AphroditeDeviceList = { refresh: loadSessions };
+    const proof = byId('revokeProof');
+    function hideProof() {
+        proof.reset();
+        proof.hidden = true;
+        notice(proof.querySelector('output'));
+    }
+    proof.querySelector('button[type=button]').addEventListener('click', hideProof);
+    submit('revokeProof', '/web/account/sessions/revoke', async () => {
+        hideProof();
+        await loadSessions();
+        notice(sessionStatus, t('revoked'));
+    });
     if (window.aphroditeI18nReady) loadSessions();
     else document.addEventListener('i18n-ready', loadSessions, { once: true });
 

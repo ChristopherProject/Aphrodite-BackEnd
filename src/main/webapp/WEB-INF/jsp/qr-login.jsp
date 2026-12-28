@@ -9,7 +9,7 @@
     <p class="muted" id="qrStatus" role="status"><spring:message code="ui.login.qr_waiting"/></p>
     <p class="muted"><a href="/login"><spring:message code="ui.action.cancel"/></a></p>
 </main>
-<script src="https://cdn.jsdelivr.net/npm/qrcode@1.5.3/build/qrcode.min.js"></script>
+<script src="/js/qrcode.js"></script>
 <script src="/js/qr-login.js"></script>
 </body>
 </html>

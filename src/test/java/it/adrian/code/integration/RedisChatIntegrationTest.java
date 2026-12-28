@@ -57,7 +57,7 @@ class RedisChatIntegrationTest {
             await().atMost(Duration.ofSeconds(10)).until(() ->
                     Long.valueOf(2).equals(redis.convertAndSend(secretChannel, "{}").block(Duration.ofSeconds(2))));
             var sealed = mapper.createObjectNode().put("type", "secret-message").put("from", "alice").put("to", "bob");
-            sealed.putObject("payload").put("id", "sample").put("iv", "sample").put("ciphertext", "opaque");
+            sealed.putObject("payload").put("id", "sample").put("v", 2).put("iv", "sample").put("ciphertext", "opaque");
             when(right.hasChat("bob")).thenReturn(true);
             when(right.pushToUser("bob", sealed)).thenReturn(true);
             org.junit.jupiter.api.Assertions.assertTrue(a.getBean(RedisSecretRelay.class)

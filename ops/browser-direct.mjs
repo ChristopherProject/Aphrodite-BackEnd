@@ -76,7 +76,9 @@ try {
     const manifest = await a.request.get(alice.origin + '/manifest.webmanifest');
     assert.equal((await manifest.json()).display, 'standalone');
     const cachedPaths = await a.evaluate(async () => {
-        const cache = await caches.open('aphrodite-offline-v2');
+        const versions = (await caches.keys()).filter(name => /^aphrodite-offline-v\d+$/.test(name));
+        if (versions.length !== 1) throw new Error('Expected one active offline cache');
+        const cache = await caches.open(versions[0]);
         return (await cache.keys()).map(request => new URL(request.url).pathname).sort();
     });
     assert.deepEqual(cachedPaths, ['/images/aphrodite-192.png', '/js/local-history.js', '/offline.html']);

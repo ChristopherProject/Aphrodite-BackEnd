@@ -45,6 +45,18 @@ public class WebPasskeyController {
         return Map.of("ok", true);
     }
 
+    @PostMapping("/web/account/unlock/start")
+    public PasskeyService.Options unlockOptions(@AuthUser AuthenticatedUser caller, @RequestHeader("Origin") String origin) {
+        return passkeys.unlockOptions(origin, caller);
+    }
+
+    @PostMapping("/web/account/unlock/finish")
+    public Map<String, Boolean> unlock(@AuthUser AuthenticatedUser caller, @RequestHeader("Origin") String origin,
+                                        @RequestParam String challenge, @RequestParam String credential) {
+        passkeys.unlock(origin, caller, challenge, credential);
+        return Map.of("ok", true);
+    }
+
     private Cookie pending(String id, int age) {
         var cookie = new Cookie(PENDING, id);
         cookie.setPath("/web/login/passkey");

@@ -13,9 +13,7 @@ import java.util.Map;
 import java.util.Optional;
 
 /**
- * Secret (E2E) chat: the server stores only public keys and relays opaque
- * ciphertext envelopes over SSE/HTTP relay. Message bodies are never written to
- * MongoDB — history lives exclusively in the client's IndexedDB.
+ * A public key directory, opaque media store and opt-in encrypted snapshots.
  */
 @Service
 @RequiredArgsConstructor
@@ -34,7 +32,7 @@ public class SecretChatService {
 
     /***
      * @param userId    authenticated user
-     * @param publicKey SPKI Base64 ECDH P-256 public key
+     * @param publicKey versioned public encryption key
      */
     public void registerPublicKey(String userId, String publicKey) {
         if (publicKey == null || publicKey.isBlank() || publicKey.length() > MAX_PUBLIC_KEY_B64) {
@@ -84,29 +82,44 @@ public class SecretChatService {
     public boolean canRelay(String fromId, String toId) {
         try {
             assertCanCommunicate(fromId, toId);
-            return true;
+            return users.messageRelationship(fromId, toId).filter(pair -> !pair.blocked() && pair.mutual()
+                    && !PrivacyService.NOBODY.equals(pair.policy())).isPresent();
         } catch (ApiException e) {
             return false;
         }
     }
 
-    /***
-     * Returns the per-account backup key used for automatic multi-device sync.
-     * Only callable by the authenticated owner over TLS.
-     */
-    public Map<String, Object> backupKeyForUser(String userId) {
-        Map<String, Object> out = new LinkedHashMap<>();
-        out.put("ok", true);
-        out.put("backupKey", keys.getOrCreateBackupKey(userId));
-        return out;
+    // Explicit recovery for pre-upgrade data only. No new server-issued keys.
+    public Map<String, Object> legacyRecovery(String userId) {
+        backups.findByUserId(userId).filter(d -> !d.containsKey("format"))
+                .orElseThrow(() -> ApiException.notFound("no legacy snapshot"));
+        String key = keys.findByUserId(userId).map(row -> row.getString("backup_key"))
+                .orElseThrow(() -> ApiException.notFound("no legacy key"));
+        return Map.of("backupKey", key);
     }
 
-    /***
-     * Stores an encrypted backup blob (opaque on the wire/at rest for ops).
-     */
-    public void saveBackup(String userId, String iv, String ciphertext, long version) {
+    private static ApiException stale() {
+        return new ApiException(org.springframework.http.HttpStatus.CONFLICT, "snapshot changed");
+    }
+
+    public void deleteBackup(String userId, long version) {
+        if (version <= 0 || !backups.removeVersion(userId, version)) throw stale();
+        keys.retireLegacyKey(userId);
+    }
+
+    public void saveBackup(String userId, String iv, String ciphertext, long version, long expected, long format) {
         validateBackupFields(iv, ciphertext, version);
-        backups.upsert(userId, iv.trim(), ciphertext.trim(), version);
+        if (format != 2 || expected < 0 || version <= expected || version > 9007199254740991L)
+            throw ApiException.badRequest("invalid snapshot version");
+        try {
+            var decoder = java.util.Base64.getDecoder();
+            if (decoder.decode(iv).length != 12 || decoder.decode(ciphertext).length < 16)
+                throw ApiException.badRequest("invalid snapshot");
+        } catch (IllegalArgumentException invalid) {
+            throw ApiException.badRequest("invalid snapshot encoding");
+        }
+        if (!backups.replace(userId, iv, ciphertext, expected, version)) throw stale();
+        keys.retireLegacyKey(userId);
     }
 
     /***
@@ -116,6 +129,7 @@ public class SecretChatService {
     public Optional<Map<String, Object>> loadBackup(String userId) {
         return backups.findByUserId(userId).map(doc -> {
             Map<String, Object> out = new LinkedHashMap<>();
+            out.put("format", doc.getInteger("format", 1));
             out.put("iv", doc.getString("iv"));
             out.put("ciphertext", doc.getString("ciphertext"));
             out.put("version", doc.getLong("version"));
@@ -130,15 +144,18 @@ public class SecretChatService {
      *
      * @return public URL of the encrypted object
      */
-    public String uploadEncryptedMedia(java.io.InputStream input, String userId) {
+    public String uploadEncryptedMedia(java.io.InputStream input, String userId, String peerId) {
+        if (storage.isLocal() || peerId != null) {
+            if (peerId == null || peerId.isBlank()) throw ApiException.badRequest("missing peer");
+            assertCanCommunicate(userId, peerId);
+        }
         restrictions.assertAllowed(userId, RestrictionService.RESTRICT_MEDIA);
         try {
-            byte[] bytes = input.readAllBytes();
+            byte[] bytes = input.readNBytes((int) MAX_ENCRYPTED_MEDIA_BYTES + 1);
             if (bytes.length > MAX_ENCRYPTED_MEDIA_BYTES) {
                 throw ApiException.badRequest("encrypted media too large");
             }
-            return storage.upload(new java.io.ByteArrayInputStream(bytes), userId, "enc",
-                    "application/octet-stream", "secret-media");
+            return storage.uploadEncrypted(bytes, userId, peerId);
         } catch (java.io.IOException e) {
             throw ApiException.internal("encrypted media upload failed");
         }

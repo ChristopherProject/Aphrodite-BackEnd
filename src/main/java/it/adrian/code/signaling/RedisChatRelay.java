@@ -147,7 +147,8 @@ public class RedisChatRelay implements MeterBinder {
     private ObjectNode project(String target, JsonNode event) {
         if (target == null || target.isBlank()) return null;
         String type = event.path("type").textValue();
-        if ("contact-requests".equals(type) || "activity".equals(type)) return mapper.createObjectNode().put("type", type);
+        if ("contact-requests".equals(type) || "activity".equals(type) || "login-change".equals(type))
+            return mapper.createObjectNode().put("type", type);
         String from = event.path("from").textValue();
         String to = event.path("to").textValue();
         if (from == null || from.isBlank() || to == null || to.isBlank()

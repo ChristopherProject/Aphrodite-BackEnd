@@ -43,7 +43,8 @@ import static com.mongodb.client.model.Filters.*;
 public class WebPushService {
     public record DirectMessage(String recipientId, String senderId) {}
     public record ContactRequest(String recipientId, String senderId) {}
-    enum Kind { MESSAGE, CALL, REQUEST }
+    public record SignIn(String owner, String newFamily) {}
+    enum Kind { MESSAGE, CALL, REQUEST, LOGIN }
 
     private static final int MAX_DEVICES = 8;
     private static final Set<String> PROVIDERS = Set.of("fcm.googleapis.com", "updates.push.services.mozilla.com",
@@ -151,6 +152,19 @@ public class WebPushService {
         schedule(event.recipientId(), event.senderId(), Kind.REQUEST);
     }
 
+    @EventListener
+    public void signedIn(SignIn event) {
+        if (keys == null || workers.isShutdown()) return;
+        workers.execute(() -> {
+            try {
+                var previous = and(eq("owner", event.owner()), ne("family_id", event.newFamily()));
+                for (Document row : devices.find(previous).limit(MAX_DEVICES)) send(row, null, Kind.LOGIN);
+            } catch (RuntimeException unavailable) {
+                log.warn("Sign-in notification unavailable");
+            }
+        });
+    }
+
     public void call(String recipientId, String callerId, String callId) {
         schedule(recipientId, callerId, Kind.CALL);
     }
@@ -178,6 +192,7 @@ public class WebPushService {
     }
 
     static Map<String, String> payload(Kind kind, String peer, String lang) {
+        if (kind == Kind.LOGIN) return Map.of("kind", "login", "lang", lang);
         if (kind == Kind.REQUEST) return Map.of("kind", "request", "lang", lang);
         return Map.of("kind", kind == Kind.CALL ? "call" : "message", "peer", peer, "lang", lang);
     }
@@ -188,7 +203,7 @@ public class WebPushService {
         // A notification may still be queued after sign-out on another replica.
         String family = row.getString("family_id");
         if (family == null || sessions.find(and(eq("user_id", row.getString("owner")), eq("family_id", family),
-                eq("revoked", false), gt("expires_at", new Date()))).projection(new Document("_id", 1)).first() == null) {
+                it.adrian.code.repository.RefreshTokenRepository.live())).projection(new Document("_id", 1)).first() == null) {
             devices.deleteOne(and(eq("_id", endpoint), eq("updated", row.getDate("updated"))));
             return;
         }

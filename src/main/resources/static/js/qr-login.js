@@ -10,11 +10,13 @@
         if (!res.ok) { status.textContent = 'failed to start'; return; }
         const json = await res.json();
         challengeId = json.challenge_id;
-        QRCode.toCanvas(json.payload, { width: 240 }, (err, canvas) => {
-            if (err) { status.textContent = 'qr render failed'; return; }
-            box.innerHTML = '';
-            box.appendChild(canvas);
-        });
+        const qr = qrcode(0, 'M');
+        qr.addData(json.payload);
+        qr.make();
+        const image = new Image(240, 240);
+        image.alt = 'QR';
+        image.src = qr.createDataURL(6);
+        box.replaceChildren(image);
         pollTimer = setInterval(poll, 2000);
         // Auto-stop after the challenge would have expired anyway
         setTimeout(stop, (json.ttl_seconds || 60) * 1000 + 5000);

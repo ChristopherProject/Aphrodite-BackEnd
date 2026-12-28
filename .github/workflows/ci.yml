@@ -54,8 +54,20 @@ jobs:
           ulimit -Sn 8192
           mvn -B -ntp test -Dtest=SseLoadTest | tee "$RUNNER_TEMP/sse-load.log"
           grep 'SSE_LOAD connections=' "$RUNNER_TEMP/sse-load.log" >> "$GITHUB_STEP_SUMMARY"
+      - name: Include self-hosted browser libraries
+        run: sh ops/browser-libs.sh
       - name: Package WAR
         run: mvn -B -ntp -DskipTests package
+
+  single-vps:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Verify the single-host production stack on loopback with isolated volumes
+        run: sh ops/single/check.sh
 
   recovery:
     runs-on: ubuntu-24.04
@@ -76,7 +88,7 @@ jobs:
   compose:
     # Keep the OS aligned with the Playwright browser build.
     runs-on: ubuntu-24.04
-    timeout-minutes: 15
+    timeout-minutes: 22
     strategy:
       fail-fast: false
       matrix:
@@ -144,6 +156,10 @@ jobs:
         if: ${{ !cancelled() && matrix.topology == 'scaled' && steps.chromium.outcome == 'success' }}
         shell: bash
         run: node ops/browser-personal.mjs | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: Privacy controls across accounts
+        if: ${{ !cancelled() && matrix.topology == 'scaled' && steps.chromium.outcome == 'success' }}
+        shell: bash
+        run: node ops/browser-privacy.mjs | tee -a "$GITHUB_STEP_SUMMARY"
       - name: Room collaboration, invitations and administrator roles
         if: ${{ !cancelled() && matrix.topology == 'scaled' && steps.chromium.outcome == 'success' }}
         shell: bash

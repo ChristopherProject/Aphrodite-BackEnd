@@ -79,7 +79,7 @@ public class RealtimeNotifier implements ApplicationEventPublisherAware {
             events.publishEvent(event);
         } catch (RuntimeException error) {
             // Persistence succeeded. A notification failure must never prompt a duplicate send.
-            log.warn("Failed to enqueue a notification", error);
+            log.warn("Failed to enqueue a notification");
         }
     }
 
@@ -89,6 +89,15 @@ public class RealtimeNotifier implements ApplicationEventPublisherAware {
 
     public void activity(String user) {
         deliver(user, JsonNodeFactory.instance.objectNode().put("type", "activity"));
+    }
+
+    public void devicesChanged(String user) {
+        deliver(user, JsonNodeFactory.instance.objectNode().put("type", "login-change"));
+    }
+
+    public void loginChanged(String user, String newFamily) {
+        devicesChanged(user);
+        enqueue(new WebPushService.SignIn(user, newFamily));
     }
 
     public void notifyTyping(String from, String to, boolean typing) {

@@ -35,7 +35,7 @@ public class WebSearchController {
     public List<Map<String, Object>> search(@AuthUser AuthenticatedUser caller,
                                             @RequestParam("q") String query) {
         if (query.isBlank()) return List.of();
-        return users.findPublicByUsername(query.strip()).filter(user -> {
+        return users.search(caller.userId(), query.strip()).filter(user -> {
             String id = (String) user.get("user_id");
             return !caller.userId().equals(id) && !social.eitherBlocked(caller.userId(), id);
         }).stream().toList();

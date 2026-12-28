@@ -29,7 +29,7 @@ public class WebSecretChatController {
 
     /***
      * @param caller authenticated user
-     * @param body   {@code {publicKey}} SPKI Base64
+     * @param body   {@code {publicKey}} versioned public key
      * @return success ack.
      */
     @PostMapping("/web/secret-chat/keys")
@@ -72,14 +72,16 @@ public class WebSecretChatController {
         return out;
     }
 
-    /***
-     * @param caller authenticated user
-     * @return server-managed backup key for automatic sync (TLS + session gated).
-     */
-    @GetMapping("/web/secret-chat/backup-key")
-    @ResponseBody
-    public Map<String, Object> backupKey(@AuthUser AuthenticatedUser caller) {
-        return secretChat.backupKeyForUser(caller.userId());
+    @PostMapping("/web/secret-chat/legacy-recovery")
+    public Map<String, Object> legacy(@AuthUser AuthenticatedUser caller) {
+        return secretChat.legacyRecovery(caller.userId());
+    }
+
+    @org.springframework.web.bind.annotation.DeleteMapping("/web/secret-chat/backup")
+    public Map<String, Object> delete(@AuthUser AuthenticatedUser caller,
+            @org.springframework.web.bind.annotation.RequestParam long version) {
+        secretChat.deleteBackup(caller.userId(), version);
+        return Map.of("ok", true);
     }
 
     /***
@@ -94,7 +96,8 @@ public class WebSecretChatController {
         String iv = stringField(body, "iv");
         String ciphertext = stringField(body, "ciphertext");
         long version = longField(body, "version");
-        secretChat.saveBackup(caller.userId(), iv, ciphertext, version);
+        secretChat.saveBackup(caller.userId(), iv, ciphertext, version,
+                longField(body, "expected"), longField(body, "format"));
         return Map.of("ok", true);
     }
 
@@ -122,12 +125,13 @@ public class WebSecretChatController {
     @PostMapping("/web/secret-chat/media")
     @ResponseBody
     public Map<String, Object> uploadMedia(@AuthUser AuthenticatedUser caller,
+                                           @org.springframework.web.bind.annotation.RequestParam(value = "peerId", required = false) String peerId,
                                            @org.springframework.web.bind.annotation.RequestParam("file") MultipartFile file)
             throws IOException {
         if (file == null || file.isEmpty()) {
             throw it.adrian.code.web.exception.ApiException.badRequest("missing file");
         }
-        String url = secretChat.uploadEncryptedMedia(file.getInputStream(), caller.userId());
+        String url = secretChat.uploadEncryptedMedia(file.getInputStream(), caller.userId(), peerId);
         Map<String, Object> out = new LinkedHashMap<>();
         out.put("ok", true);
         out.put("url", url);

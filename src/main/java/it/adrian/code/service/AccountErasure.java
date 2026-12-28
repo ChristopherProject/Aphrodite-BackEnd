@@ -13,6 +13,7 @@ import it.adrian.code.web.exception.ApiException;
 import lombok.extern.slf4j.Slf4j;
 import org.bson.Document;
 import org.springframework.scheduling.annotation.Scheduled;
+import org.springframework.lang.Nullable;
 import org.springframework.stereotype.Service;
 import software.amazon.awssdk.services.s3.S3Client;
 
@@ -37,7 +38,7 @@ public class AccountErasure {
     private final String bucket;
     private final MongoCollection<Document> jobs;
 
-    public AccountErasure(MongoDatabase db, RefreshTokenService sessions, S3Client s3, AphroditeProperties props) {
+    public AccountErasure(MongoDatabase db, RefreshTokenService sessions, @Nullable S3Client s3, AphroditeProperties props) {
         this.db = db;
         this.sessions = sessions;
         this.s3 = s3;
@@ -94,7 +95,11 @@ public class AccountErasure {
 
     private void purgeObjects(String id, int start) {
         List<String> folders = List.of("profile_pic", "photo", "video", "audio", "story", "secret-media");
-        for (int i = start; i < folders.size(); i++) {
+        if (!LocalAssets.purgeBatch(db, id)) {
+            jobs.updateOne(eq("_id", id), set("retryAt", new Date()));
+            return;
+        }
+        for (int i = start; s3 != null && i < folders.size(); i++) {
             String prefix = folders.get(i) + "/" + id + "/";
             var page = s3.listObjectsV2(b -> b.bucket(bucket).prefix(prefix).maxKeys(50));
             for (var entry : page.contents()) {
@@ -112,6 +117,7 @@ public class AccountErasure {
 
     private void clearRecords(String id) {
         sessions.revokeAllForUser(id);
+        db.getCollection("account_signins").deleteMany(eq("owner", id));
         RoomContentService.eraseUser(db, id);
         PersonalService.eraseUser(db, id);
         db.getCollection("passkeys").deleteMany(eq("owner", id));
@@ -145,6 +151,13 @@ public class AccountErasure {
         var users = db.getCollection(USERS);
         users.updateMany(or(eq("friends", id), eq("enemies", id), eq("contact_requests", id)),
                 combine(pull("friends", id), pull("enemies", id), pull("contact_requests", id)));
+        var exceptionFields = new java.util.ArrayList<String>();
+        for (String field : it.adrian.code.util.PrivacyRules.FIELDS) {
+            exceptionFields.add("privacy.allow_" + field);
+            exceptionFields.add("privacy.deny_" + field);
+        }
+        users.updateMany(or(exceptionFields.stream().map(field -> eq(field, id)).toList()),
+                combine(exceptionFields.stream().map(field -> pull(field, id)).toList()));
         clearMemberships(id);
         Document account = users.find(and(eq("_id", id), exists("deleting")))
                 .projection(Projections.include("username", "number")).first();

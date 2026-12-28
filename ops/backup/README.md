@@ -2,7 +2,9 @@
 
 The backup covers a complete application MongoDB database, the current object
 bytes and paths in a dedicated S3 or Cloudflare R2 bucket, and a small set of
-configuration key files. [Restic](https://restic.readthedocs.io/) encrypts the
+configuration key files. For the [single VPS](../single/README.md) set the media
+bucket to `@gridfs` on both backup and restore. This skips rclone and uses the
+MongoDB archive for all file bytes. [Restic](https://restic.readthedocs.io/) encrypts the
 bundle as a single snapshot. Redis presence and signaling are transient.
 
 ## Rehearse on disposable data
@@ -19,9 +21,10 @@ mounts no host data and reads no application credentials. Initial image pulls
 require registry access. A temporary repository holds synthetic test data.
 
 The exercise checks a database message, indexes, the ordered bytes of multi-chunk
-`private_story` and `room_media` GridFS objects, an S3 photo, and generated key
+`private_story`, `local_assets` and `room_media` GridFS objects, an S3 photo, and generated key
 files. It checks the original data remains intact and tests refusal to reuse a
-bucket, database and key directory. Look for `RESTORE_DRILL_OK`. The wrapper
+bucket, database and key directory. The second pass runs without any remote
+media configuration. Look for `RESTORE_DRILL_OK` and `GRIDFS_RESTORE_OK`. The wrapper
 removes its own disposable project and volumes on exit.
 
 ## Configure an actual backup host
