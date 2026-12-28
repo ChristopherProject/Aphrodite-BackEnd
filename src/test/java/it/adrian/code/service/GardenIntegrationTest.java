@@ -172,10 +172,13 @@ class GardenIntegrationTest {
     }
 
     @Test void reservedSeatsAreIndependentAcrossDatesAndReturnOnDeparture() {
+        var pilot = new GardenInvitations(db,100);
         var plan = new GardenService.Plan("Playtest","Find the door","gaming",
                 now+300_000,30,3,true,2,"Europe/Rome","milano",1);
         String id = garden.create("a",plan);
+        assertEquals(new GardenInvitations.Week(1,1,2,1),pilot.status().week());
         garden.join("b",id);
+        assertEquals(new GardenInvitations.Week(1,1,1,1),pilot.status().week());
         var cards = garden.overview("c").events();
         assertEquals("milano",cards.get(0).area());
         assertEquals(1,cards.get(0).remaining());
@@ -186,6 +189,7 @@ class GardenIntegrationTest {
         garden.join("c",id,true);
         garden.join("c",id,true);
         assertThrows(ApiException.class, () -> garden.join("d",id,true));
+        assertEquals(new GardenInvitations.Week(0,0,0,0),pilot.status().week());
         garden.reminders();
         garden.leave("c",id);
         assertEquals(0,db.getCollection("activity").countDocuments(and(eq("owner","c"),eq("room",id))));
@@ -197,6 +201,7 @@ class GardenIntegrationTest {
         assertEquals(1,garden.overview("d").events().get(1).soloRemaining());
         garden.cancel("a",id);
         assertThrows(ApiException.class, () -> garden.join("d",id,true));
+        assertEquals(new GardenInvitations.Week(0,0,0,0),pilot.status().week());
         assertEquals(0,db.getCollection("activity").countDocuments(and(eq("kind","garden"),eq("room",id))));
     }
 

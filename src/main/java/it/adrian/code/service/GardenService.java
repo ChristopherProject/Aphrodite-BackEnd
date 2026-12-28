@@ -228,7 +228,7 @@ public class GardenService {
 
     // Unused reserved seats are part of the total. Count only current members and
     // never expose their individual choices in the event or the public roster.
-    private static int soloRemaining(Document data, List<String> members, int remaining) {
+    static int soloRemaining(Document data, List<String> members, int remaining) {
         int reserved = data.getInteger("soloSeats", 0);
         for (String id : ids(data, "solo")) if (members.contains(id)) reserved--;
         return Math.min(remaining, Math.max(0, reserved));
@@ -272,8 +272,19 @@ public class GardenService {
     }
 
     public void cancel(String me, String id) {
-        var before = rooms.findOneAndUpdate(and(joined(me,id), eq("owner_id",me),gt("garden.end",System.currentTimeMillis())),
-                combine(set("garden.cancelled",true),unset("garden.remind")));
+        cancelDate(me, id, null);
+    }
+
+    // Only the report service supplies a case ID, after an explicit admin decision.
+    // Matching the reported host avoids cancelling an occurrence after a handover.
+    void cancelDate(String host, String id, String report) {
+        var updates = new ArrayList<Bson>(List.of(set("garden.cancelled",true),unset("garden.remind")));
+        if (report != null) updates.add(set("garden.cancelledByReport",report));
+        var before = rooms.findOneAndUpdate(and(joined(host,id),eq("owner_id",host),gt("garden.end",System.currentTimeMillis())),
+                combine(updates));
+        // A previous attempt can have committed the date before updating the case.
+        if (before == null && report != null) before = rooms.find(and(eq("_id",id),
+                eq("garden.cancelledByReport",report),eq("garden.cancelled",true))).first();
         if (before == null) throw missing();
         activity.deleteMany(and(eq("kind","garden"),eq("room",id)));
         for (var user : ids(before,"members")) alert(before, user, "gardenCancelled");

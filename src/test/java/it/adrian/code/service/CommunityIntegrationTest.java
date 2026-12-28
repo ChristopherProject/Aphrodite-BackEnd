@@ -192,7 +192,37 @@ class CommunityIntegrationTest {
     private ReportService reports(MessageRepository messages) {
         var admin = new AdminService(users, mock(ChatService.class), social);
         return new ReportService(db, users, messages, groups, new PostRepository(db), stories,
-                admin, new RateLimiter(), props, new MessageCryptoService(new CryptoService(props)));
+                admin, new RateLimiter(), props, new MessageCryptoService(new CryptoService(props)),garden());
+    }
+
+    private GardenService garden() {
+        return new GardenService(db,groups,social,new RestrictionService(users),new RateLimiter(),
+                new RealtimeNotifier(hub,Optional.empty(),Optional.empty()),new GardenSurvey(db,new GardenInvitations(db,0)));
+    }
+
+    @Test
+    void moderatorCanCancelOnlyTheReportedDateAndNotifyItsMembers() {
+        var garden = garden();
+        var reports = reports(messages());
+        var id = garden.create("b",new GardenService.Plan("Session","Task","art",
+                System.currentTimeMillis()+300_000,30,4,true,2,"Europe/Rome"));
+        garden.join("a",id);
+        reports.submit("a","garden",id,"","spam","");
+        String report = reports.queue(ADMIN).get(0).getString("_id");
+        rejected(HttpStatus.UNAUTHORIZED, () -> reports.close(MEMBER,report,"cancelEvent"));
+        assertFalse(garden.overview("a").events().get(0).cancelled());
+        reports.close(ADMIN,report,"cancelEvent");
+        var dates = garden.overview("a").events();
+        assertTrue(dates.get(0).cancelled());
+        assertFalse(dates.get(1).cancelled());
+        assertTrue(reports.queue(ADMIN).isEmpty());
+        assertEquals(2,db.getCollection("activity").countDocuments(new Document("kind","gardenCancelled")
+                .append("room",id)));
+        assertEquals("cancelEvent",db.getCollection("moderation_reports").find(new Document("_id",report))
+                .first().getString("action"));
+        rejected(HttpStatus.NOT_FOUND, () -> reports.close(ADMIN,report,"cancelEvent"));
+        garden.join("a",dates.get(1).id());
+        assertTrue(groups.memberIds(dates.get(1).id()).contains("a"));
     }
 
     @Test

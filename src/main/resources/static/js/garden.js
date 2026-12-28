@@ -500,10 +500,12 @@
     const invitations = '/web/admin/garden/invitations';
     async function seats() {
         const panel = get('gardenInvitations');
-        const {capacity, used, pending} = await request(invitations);
+        const {capacity, used, pending, week} = await request(invitations);
         panel.hidden = !capacity;
         if (!capacity) return;
         get('gardenSeats').textContent = t('used') + ' ' + used + '/' + capacity;
+        get('gardenWeek').textContent = week ? t('weekSupply', week.hosts, week.meetings, week.free, week.solo, pending.length) : '';
+        get('gardenShortage').hidden = !week || week.free > pending.length || used + pending.length >= capacity;
         const list = get('gardenPending');
         list.replaceChildren();
         const issue = get('gardenIssue');

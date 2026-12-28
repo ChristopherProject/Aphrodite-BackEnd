@@ -15,6 +15,7 @@ import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.util.Date;
 import java.util.HexFormat;
+import java.util.HashSet;
 import java.util.List;
 import java.util.UUID;
 import java.util.concurrent.TimeUnit;
@@ -22,20 +23,23 @@ import java.util.concurrent.TimeUnit;
 import static com.mongodb.client.model.Filters.*;
 import static com.mongodb.client.model.Projections.include;
 import static com.mongodb.client.model.Updates.*;
+import static it.adrian.code.repository.CollectionNames.GROUPS;
 
 /** Optional admission to a manually curated pilot. No names or addresses in the invitation list. */
 @Service
 public class GardenInvitations {
-    private final MongoCollection<Document> slots;
+    private final MongoCollection<Document> slots, rooms;
     private final int seats;
     public record Ticket(int slot, String code) {}
     public record Pending(int slot, String ref, long expires) {}
-    public record Status(int capacity, long used, List<Pending> pending) {}
+    public record Week(int hosts, int meetings, int free, int solo) {}
+    public record Status(int capacity, long used, List<Pending> pending, Week week) {}
 
     public GardenInvitations(MongoDatabase db, @Value("${aphrodite.registration.pilot-seats:0}") int capacity) {
         if (capacity < 0 || capacity > 300) throw new IllegalArgumentException("Expected 0 to 300 pilot seats");
         seats = capacity;
         slots = db.getCollection("garden_invitations");
+        rooms = db.getCollection(GROUPS);
         if (active()) slots.createIndex(Indexes.ascending("expires"), new IndexOptions().expireAfter(0L,TimeUnit.SECONDS));
     }
 
@@ -46,7 +50,28 @@ public class GardenInvitations {
                 .projection(include("ref","expires")).sort(Indexes.ascending("_id"))
                 .map(d -> new Pending(d.getInteger("_id"),d.getString("ref"),d.getDate("expires").getTime()))
                 .into(new java.util.ArrayList<Pending>());
-        return new Status(seats,slots.countDocuments(eq("used",true)),list);
+        return new Status(seats,slots.countDocuments(eq("used",true)),list,
+                active() ? week(System.currentTimeMillis()) : null);
+    }
+
+    // A planning aid for hosts. Report capacity without returning attendees.
+    private Week week(long now) {
+        var hosts = new HashSet<String>();
+        int meetings = 0, free = 0, solo = 0;
+        var dates = and(gt("garden.start",now),lte("garden.start",now + 7 * GardenService.DAY),
+                ne("garden.cancelled",true));
+        for (var room : rooms.find(dates).projection(include("owner_id","members","garden.capacity",
+                "garden.soloSeats","garden.solo"))) {
+            var data = room.get("garden",Document.class);
+            var members = GardenService.ids(room,"members");
+            int remaining = data.getInteger("capacity") - members.size();
+            if (remaining <= 0) continue;
+            hosts.add(room.getString("owner_id"));
+            meetings++;
+            free += remaining;
+            solo += GardenService.soloRemaining(data, members, remaining);
+        }
+        return new Week(hosts.size(),meetings,free,solo);
     }
 
     private static String digest(String code) {

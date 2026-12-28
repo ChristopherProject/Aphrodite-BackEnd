@@ -68,6 +68,8 @@
                     <h3><spring:message code="ui.garden.invitations"/></h3>
                     <p><spring:message code="ui.garden.manual"/></p>
                     <p id="gardenSeats"></p>
+                    <p id="gardenWeek"></p>
+                    <p id="gardenShortage" hidden><spring:message code="ui.garden.shortage"/></p>
                     <button class="garden-button" type="button" id="gardenIssue"><spring:message code="ui.garden.issue"/></button>
                     <output id="gardenCode" aria-live="polite"></output>
                     <ul id="gardenPending"></ul>
