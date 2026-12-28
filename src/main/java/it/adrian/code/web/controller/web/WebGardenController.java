@@ -69,6 +69,23 @@ public class WebGardenController {
         return Map.of("ok",true,"id",garden.create(caller.userId(), plan));
     }
 
+    public record Watch(boolean enabled, boolean solo) {}
+
+    @PostMapping("/web/garden/tonight")
+    @ResponseBody
+    public Map<String,Boolean> tonight(@AuthUser AuthenticatedUser caller, @RequestBody GardenService.Tonight change) {
+        garden.tonight(caller.userId(),change);
+        return Map.of("ok",true);
+    }
+
+    @PostMapping("/web/garden/events/{id}/waitlist")
+    @ResponseBody
+    public Map<String,Boolean> waitlist(@AuthUser AuthenticatedUser caller, @PathVariable String id,
+                                        @RequestBody Watch change) {
+        garden.waitlist(caller.userId(),id,change.enabled(),change.solo());
+        return Map.of("ok",true);
+    }
+
     public record Booking(boolean solo) {}
 
     @PostMapping("/web/garden/events/{id}/join")

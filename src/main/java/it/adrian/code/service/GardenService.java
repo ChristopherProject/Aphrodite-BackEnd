@@ -37,6 +37,7 @@ public class GardenService {
     private final RateLimiter rate;
     private final RealtimeNotifier events;
     private final GardenSurvey surveys;
+    private final GardenWatches watches;
 
     public GardenService(MongoDatabase db, GroupRepository groups, SocialService social, RestrictionService restrictions,
                          RateLimiter rate, RealtimeNotifier events, GardenSurvey surveys) {
@@ -49,11 +50,15 @@ public class GardenService {
         this.rate = rate;
         this.events = events;
         this.surveys = surveys;
+        this.watches = new GardenWatches(db);
+        rooms.createIndex(Indexes.ascending("owner_id","garden.end"));
         rooms.createIndex(Indexes.ascending("garden.start", "garden.end"));
         rooms.createIndex(Indexes.ascending("members", "garden.end"));
     }
 
-    public record Profile(List<String> interests, String intent) {}
+    public record Profile(List<String> interests, String intent, Boolean suggestions) {
+        public Profile(List<String> interests, String intent) { this(interests,intent,null); }
+    }
     public record Plan(String title, String task, String interest, long start, int duration, int capacity,
                        boolean micOptional, int weeks, String zone, String area, int soloSeats) {
         public Plan {
@@ -69,8 +74,12 @@ public class GardenService {
     public record Event(String id, String title, String task, String interest, long start, int duration, int capacity,
                         int remaining, boolean micOptional, String series, String hostId, String host, boolean joined,
                         boolean attended, boolean remind, boolean cancelled, List<Person> people,
-                        String area, int soloRemaining, boolean onlySolo) {}
-    public record Overview(List<String> interests, String intent, List<Event> events, GardenSurvey.Question survey) {}
+                        String area, int soloRemaining, boolean onlySolo, boolean watching, boolean watchSolo, boolean opportunity, Reliability reliability) {}
+    public record Tonight(boolean enabled, String topic, String area, boolean solo, String zone) {}
+    public record Availability(String topic, String area, boolean solo, long expires) {}
+    public record Reliability(int confirmed, int dates) {}
+    public record Overview(List<String> interests, String intent, List<Event> events, GardenSurvey.Question survey,
+                           Availability tonight, boolean suggestions) {}
 
     static List<String> topics(List<String> values) {
         if (values == null || values.size() > TOPICS.size()
@@ -97,7 +106,7 @@ public class GardenService {
     private Map<String, Document> profiles(Set<String> ids) {
         var result = new HashMap<String, Document>();
         for (var user : users.find(and(in("_id", ids), ne("banned",true), exists("deleting",false)))
-                .projection(include("username","garden_intent","garden_interests","friends","enemies","contact_requests"))) {
+                .projection(include("username","garden_intent","garden_interests","garden_suggestions","friends","enemies","contact_requests"))) {
             result.put(user.getString("_id"), user);
         }
         return result;
@@ -113,11 +122,19 @@ public class GardenService {
     public void preferences(String me, Profile profile) {
         if (profile.intent() == null || !INTENTS.contains(profile.intent())) throw ApiException.badRequest("invalid intent");
         users.updateOne(eq("_id", me), combine(set("garden_intent", profile.intent()),
-                set("garden_interests", topics(profile.interests()))));
+                set("garden_interests", topics(profile.interests())),
+                set("garden_suggestions", !Boolean.FALSE.equals(profile.suggestions()))));
     }
 
     public Overview overview(String me) {
         long now = System.currentTimeMillis();
+        var subscriptions = watches.mine(me,now);
+        var all = subscriptions.remove("");
+        var alerts = new HashSet<String>();
+        for (var item : activity.find(and(eq("owner",me),eq("kind",GardenWatches.KIND))).projection(include("room")))
+            alerts.add(item.getString("room"));
+        var tonight = all == null ? null : new Availability(all.getString("topic"),all.getString("area"),
+                all.getBoolean("solo"),all.getDate("expires").getTime());
         var rows = new LinkedHashMap<String,Document>();
         for (var room : rooms.find(and(eq("members",me), gt("garden.end", now - 30 * DAY)))
                 .sort(Indexes.ascending("garden.start")).limit(500)) rows.put(room.getString("_id"), room);
@@ -125,8 +142,16 @@ public class GardenService {
                 ne("garden.removed",me));
         for (var room : rooms.find(available).sort(Indexes.ascending("garden.start")).limit(250))
             rows.put(room.getString("_id"), room);
+        // Keep watched dates accessible even if they fall beyond the discovery page.
+        var tracked = new HashSet<>(subscriptions.keySet());
+        tracked.addAll(alerts);
+        if (!tracked.isEmpty()) for (var room : rooms.find(and(available,in("_id",tracked))))
+            rows.put(room.getString("_id"),room);
         var keys = new HashSet<String>();
         keys.add(me);
+        var hosts = new HashSet<String>();
+        for (var room : rows.values()) hosts.add(room.getString("owner_id"));
+        var reliability = reliability(hosts,now);
         for (var room : rows.values()) keys.addAll(ids(room,"members"));
         var people = profiles(keys);
         var self = people.get(me);
@@ -149,15 +174,68 @@ public class GardenService {
             int capacity = data.getInteger("capacity");
             int remaining = Math.max(0, capacity - members.size());
             int solo = soloRemaining(data, members, remaining);
+            var watch = subscriptions.get(row.getString("_id"));
             cards.add(new Event(row.getString("_id"), row.getString("name"), row.getString("description"),
                     data.getString("interest"), data.getLong("start"), data.getInteger("duration"), capacity,
                     remaining, data.getBoolean("micOptional"), data.getString("series"),
                     owner, host.getString("username"), joined, joined && ids(data,"attended").contains(me),
                     joined && ids(data,"remind").contains(me), data.getBoolean("cancelled",false), roster,
-                    data.get("area", "online"), solo, solo > 0 && solo == remaining));
+                    data.get("area", "online"), solo, solo > 0 && solo == remaining,
+                    !joined && watch != null, !joined && watch != null && watch.getBoolean("solo"),
+                    !joined && remaining > 0 && alerts.contains(row.getString("_id")), reliability.get(owner)));
         }
         cards.sort(Comparator.comparingLong(Event::start));
-        return new Overview(ids(self,"garden_interests"), intent(self), cards, surveys.question(me, now));
+        return new Overview(ids(self,"garden_interests"), intent(self), cards, surveys.question(me, now), tonight,self.getBoolean("garden_suggestions",true));
+    }
+
+    // Only completed dates with a guest count. A host needs a second check-in for
+    // confirmation. Cancellations with bookings count in the denominator.
+    private Map<String,Reliability> reliability(Set<String> hosts, long now) {
+        var result = new HashMap<String,Reliability>();
+        if (hosts.isEmpty()) return result;
+        var past = and(in("owner_id",hosts),gt("garden.end",now-90*DAY),lte("garden.end",now),
+                exists("members.1"),ne("garden.transferred",true));
+        for (var room : rooms.find(past).projection(include("owner_id","garden.attended","garden.cancelled"))) {
+            var data = room.get("garden",Document.class);
+            var host = room.getString("owner_id");
+            var attendees = ids(data,"attended");
+            boolean confirmed = !data.getBoolean("cancelled",false) && attendees.contains(host) && attendees.size() > 1;
+            var old = result.getOrDefault(host,new Reliability(0,0));
+            result.put(host,new Reliability(old.confirmed() + (confirmed ? 1 : 0),old.dates() + 1));
+        }
+        result.values().removeIf(score -> score.dates() < 3);
+        return result;
+    }
+
+    private void limitWatches(String me) {
+        if (!rate.tryAcquire("garden-watch:"+me,30,3_600_000)) throw ApiException.tooMany("try again later");
+    }
+
+    public void tonight(String me, Tonight request) {
+        if (!request.enabled()) { watches.clear(me,""); return; }
+        if (request.topic() == null || request.area() == null ||
+                !request.topic().isEmpty() && !TOPICS.contains(request.topic()) ||
+                !request.area().isEmpty() && !AREAS.contains(request.area()))
+            throw ApiException.badRequest("invalid availability");
+        limitWatches(me);
+        watches.save(me,"",request.solo(),request.topic(),request.area(),
+                GardenWatches.midnight(System.currentTimeMillis(),request.zone()));
+    }
+
+    public void waitlist(String me, String id, boolean enabled, boolean solo) {
+        if (!enabled) { watches.clear(me,id); return; }
+        limitWatches(me);
+        var row = room(id);
+        var members = new HashSet<>(ids(row,"members"));
+        members.add(me);
+        if (!GardenWatches.visible(row,me,profiles(members),System.currentTimeMillis())) throw missing();
+        if (GardenWatches.available(row,solo)) throw conflict();
+        watches.save(me,id,solo,"","",new Date(row.get("garden",Document.class).getLong("end")));
+    }
+
+    @Scheduled(fixedDelay = 15000)
+    public void opportunities() {
+        watches.dispatch(System.currentTimeMillis(),(room,me) -> alert(room,me,GardenWatches.KIND));
     }
 
     private static String checked(String value, int limit) {
@@ -221,7 +299,7 @@ public class GardenService {
     public void join(String me, String id, boolean solo) {
         // A concurrent booking can change the roster while seats are still available.
         for (int attempt = 0; attempt < 12; attempt++) {
-            if (reserve(me,id,solo)) return;
+            if (reserve(me,id,solo)) { watches.clear(me,id); return; }
         }
         throw conflict();
     }
@@ -286,6 +364,7 @@ public class GardenService {
         if (before == null && report != null) before = rooms.find(and(eq("_id",id),
                 eq("garden.cancelledByReport",report),eq("garden.cancelled",true))).first();
         if (before == null) throw missing();
+        watches.cancel(id);
         activity.deleteMany(and(eq("kind","garden"),eq("room",id)));
         for (var user : ids(before,"members")) alert(before, user, "gardenCancelled");
         events.notifyRoom(id,true,null);
@@ -318,7 +397,7 @@ public class GardenService {
         var item = new Document(key).append("eventId",new ObjectId().toHexString())
                 .append("time",new Date()).append("channel",false).append("seen",false);
         if (activity.updateOne(eq("_id",key), new Document("$setOnInsert",item),
-                new UpdateOptions().upsert(true)).getUpsertedId() != null) events.activity(user);
+                new UpdateOptions().upsert(true)).getUpsertedId() != null) events.garden(user);
     }
 
     @Scheduled(fixedDelay = 30000)

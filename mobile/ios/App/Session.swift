@@ -6,13 +6,17 @@ struct Meeting: Decodable, Identifiable {
         let id: String
         let soloAvailable, onlySolo: Bool
     }
+    struct Wait: Decodable {
+        let watching, solo, onlySolo: Bool
+    }
     struct Dates: Decodable {
         let start, end: TimeInterval
         let area: String
     }
     let id, title, task, status, label, timing, extra, details: String
     let booking: Booking?
-    let next: String?
+    let next, reliability: String?
+    let wait: Wait?
     let calendar: Dates?
     let joined, host, active, remind, canAttend, upcoming: Bool
 }
@@ -22,6 +26,7 @@ private struct Response: Decodable {
     let roomId: String?
     let events: [Meeting]?
     let checkIn: Bool?
+    let tonight: String?
 }
 
 @MainActor
@@ -30,6 +35,7 @@ final class Session: NSObject, ObservableObject, WKNavigationDelegate, WKUIDeleg
     @Published var page: Page?
     @Published var waiting = false
     @Published var checkIn = false
+    @Published var tonight: String?
     @Published var notice: String?
     @Published var meetings: [Meeting] = []
     private(set) var version = 0
@@ -87,6 +93,7 @@ final class Session: NSObject, ObservableObject, WKNavigationDelegate, WKUIDeleg
         page = nil
         waiting = false
         checkIn = false
+        tonight = nil
         meetings = []
     }
 
@@ -119,6 +126,7 @@ final class Session: NSObject, ObservableObject, WKNavigationDelegate, WKUIDeleg
                 switch data.status {
                 case "ok":
                     self.checkIn = data.checkIn == true
+                    self.tonight = data.tonight
                     self.meetings = data.events ?? []
                     self.monitor(current)
                 case "room":

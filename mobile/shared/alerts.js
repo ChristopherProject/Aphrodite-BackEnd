@@ -1,9 +1,44 @@
-// Runs only in the authenticated document, using its request-signing hooks.
+// Phone actions run inside the configured site. Cookies and signing keys stay in the web view.
 (async function alerts(origin, action, provider, value, expires, mode) {
     if (location.origin !== origin || location.protocol !== 'https:') return 'web';
     const owner = window.APHRODITE?.meId;
-    if (!owner || !window.DevicePrivacy) return 'web';
     const key = 'aphrodite.native.owner';
+    if (!window.DevicePrivacy) return 'web';
+    if (!['fcm','apns','voip'].includes(provider)) return 'error';
+    if (action === 'answer' || action === 'decline') {
+        if (typeof value !== 'string' || !/^[\w-]{1,128}$/.test(value) || !['audio','video'].includes(mode)) return 'error';
+        if (!Number.isFinite(expires) || expires <= Date.now() || expires > Date.now() + 300000) return 'expired';
+        // A cold launch after the short access-cookie lifetime opens /login.
+        // Only a user action can resume an opted-in personal device. Use the
+        // ordinary refresh endpoint once and recheck the account on /chat.
+        if (!owner && location.pathname === '/login') {
+            try {
+                const expected = localStorage.getItem(key);
+                const permitted = () => expected && expected === localStorage.getItem(key)
+                    && !window.DevicePrivacy.shared && localStorage.getItem('aphrodite.shared') !== '1'
+                    && location.pathname === '/login' && expires > Date.now()
+                    && document.getElementById('loginForm')?.hidden === false
+                    && !document.querySelector('#loginForm input:not([type=hidden]):valid, #loginForm button:disabled');
+                if (!permitted() || window.__aphroditeNativeResume) return 'web';
+                window.__aphroditeNativeResume = true;
+                const resume = async () => {
+                    if (!permitted()) return;
+                    const response = await fetch('/web/auth/refresh', {
+                        method:'POST', cache:'no-store', credentials:'same-origin', redirect:'error',
+                        signal:AbortSignal.timeout(6000)
+                    });
+                    if (response.ok && (await response.json()).ok === true && permitted()) {
+                        sessionStorage.removeItem('aphrodite_chain');
+                        location.replace('/chat');
+                    }
+                };
+                if (navigator.locks) await navigator.locks.request('aphrodite-refresh', resume);
+                else await resume();
+            } catch { /* Leave manual sign-in available. */ }
+            return 'web';
+        }
+    }
+    if (!owner) return 'web';
     const allowed = () => window.APHRODITE?.meId === owner &&
         window.DevicePrivacy.locked === false && !window.DevicePrivacy.shared;
     const request = async (path, body) => {
@@ -16,8 +51,10 @@
         return response.json();
     };
     try {
-        if (!['fcm','apns','voip'].includes(provider)) return 'error';
-        if (action === 'unsubscribe') {
+        if (action === 'unsubscribe' || action === 'invalidate') {
+            // An invalidated provider token can be replaced while the user
+            // remains opted in. Explicit opt-out also revokes local consent.
+            if (action === 'unsubscribe') localStorage.removeItem(key);
             return (await request('/unsubscribe', {provider})).ok === true ? 'done' : 'error';
         }
         if (action === 'prepare') {
@@ -39,8 +76,6 @@
         }
         if (!/^[\w-]{1,128}$/.test(value) ||
             !['state','answer','decline','end','mute','unmute'].includes(action)) return 'error';
-        if (['answer','decline'].includes(action) &&
-            (!Number.isFinite(expires) || expires <= Date.now())) return 'expired';
         if (['answer','unmute'].includes(action) && !allowed()) return 'web';
         const result = window.APHRODITE_SIGNALING?.nativeCall?.(action, value, mode);
         if (action === 'decline' && (!result || result === 'waiting')) {

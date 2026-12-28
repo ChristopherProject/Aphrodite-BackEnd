@@ -264,4 +264,120 @@ class GardenIntegrationTest {
         assertEquals(3,survey.totals().enrolled());
         assertEquals(0,db.getCollection(GROUPS).countDocuments(eq("garden.attended","b")));
     }
+
+    @Test void tonightUsesLocalMidnightAndOnePrivateAlertWithoutBooking() {
+        var beforeDst = ZonedDateTime.parse("2027-03-28T00:15:00+01:00[Europe/Rome]");
+        assertEquals(Date.from(beforeDst.plusDays(1).withMinute(0).toInstant()),
+                GardenWatches.midnight(beforeDst.toInstant().toEpochMilli(),"Europe/Rome"));
+        assertThrows(ApiException.class,() -> GardenWatches.midnight(now,"nowhere"));
+        assertThrows(ApiException.class,() -> garden.tonight("c",new GardenService.Tonight(true,"???","",false,"UTC")));
+        // Use a zone with several hours left in the day regardless of when CI runs.
+        var zone = java.time.Instant.ofEpochMilli(now).atZone(java.time.ZoneOffset.UTC).getHour() < 12 ?
+                "UTC" : "Pacific/Honolulu";
+        var watch = new GardenService.Tonight(true,"gaming","bergamo",false,zone);
+        garden.tonight("c",watch);
+        assertNull(garden.overview("a").tonight());
+        assertEquals("bergamo",garden.overview("c").tonight().area());
+        create(3,1);
+        garden.opportunities();
+        assertNotNull(garden.overview("c").tonight());
+        String id = garden.create("a",new GardenService.Plan("Game","Task","gaming",
+                now+300_000,30,3,true,2,zone,"bergamo",0));
+        garden.opportunities();
+        garden.opportunities();
+        assertNull(garden.overview("c").tonight());
+        assertEquals(List.of("a"),groups.memberIds(id));
+        var alerts = db.getCollection("activity").find(eq("owner","c")).into(new ArrayList<>());
+        assertEquals(1,alerts.size());
+        assertEquals(id,alerts.get(0).getString("room"));
+        assertEquals(Set.of(id),GardenWatches.visibleAlerts(db,"c",alerts));
+        assertEquals(1,garden.overview("c").events().stream().filter(GardenService.Event::opportunity).count());
+        garden.join("b",id);
+        social.block("c","b");
+        assertTrue(GardenWatches.visibleAlerts(db,"c",alerts).isEmpty());
+        garden.tonight("c",watch);
+        garden.tonight("c",new GardenService.Tonight(false,null,null,false,null));
+        assertNull(garden.overview("c").tonight());
+    }
+
+    @Test void waitlistIsPrivateChecksSoloAndOnlyConsumesAnAvailableSeatAfterBooking() throws Exception {
+        String id = garden.create("a",new GardenService.Plan("Game","Task","gaming",
+                now+300_000,30,3,true,1,"UTC","online",1));
+        assertThrows(ApiException.class,() -> garden.waitlist("b",id,true,false));
+        garden.join("b",id);
+        garden.waitlist("c",id,true,false);
+        assertThrows(ApiException.class,() -> garden.waitlist("d",id,true,true));
+        assertFalse(garden.overview("a").events().get(0).watching());
+        assertTrue(garden.overview("c").events().get(0).watching());
+        garden.opportunities();
+        assertEquals(0,db.getCollection("activity").countDocuments(eq("kind",GardenWatches.KIND)));
+        garden.leave("b",id);
+        var pool = Executors.newFixedThreadPool(2);
+        try {
+            var a = pool.submit(garden::opportunities);
+            var b = pool.submit(garden::opportunities);
+            a.get();
+            b.get();
+        } finally { pool.shutdownNow(); }
+        assertEquals(1,db.getCollection("activity").countDocuments(eq("owner","c")));
+        assertFalse(garden.overview("c").events().get(0).watching());
+        assertEquals(2,garden.overview("c").events().get(0).remaining());
+        garden.join("c",id);
+        assertEquals(0,db.getCollection("activity").countDocuments(eq("owner","c")));
+        garden.join("b",id,true);
+        garden.waitlist("d",id,true,true);
+        assertTrue(garden.overview("d").events().get(0).watchSolo());
+        garden.leave("b",id);
+        garden.opportunities();
+        assertEquals(1,db.getCollection("activity").countDocuments(eq("owner","d")));
+        garden.cancel("a",id);
+        assertEquals(0,db.getCollection("activity").countDocuments(eq("owner","d")));
+    }
+
+    @Test void expiredRemovedBlockedAndWithdrawnWatchesDoNotNotify() {
+        String id = create(2,1);
+        garden.join("b",id);
+        garden.waitlist("c",id,true,false);
+        garden.waitlist("c",id,false,false);
+        garden.waitlist("d",id,true,false);
+        social.block("d","a");
+        garden.leave("b",id);
+        garden.opportunities();
+        assertEquals(0,db.getCollection(GardenWatches.COLLECTION).countDocuments());
+        assertThrows(ApiException.class,() -> garden.waitlist("d",id,true,false));
+        garden.join("b",id);
+        groups.removeMember(id,"b","a");
+        garden.join("c",id);
+        assertThrows(ApiException.class,() -> garden.waitlist("b",id,true,false));
+        garden.tonight("c",new GardenService.Tonight(true,"","",true,"UTC"));
+        db.getCollection(GardenWatches.COLLECTION).updateMany(eq("owner","c"),set("expires",new Date(0)));
+        assertNull(garden.overview("c").tonight());
+        garden.opportunities();
+        assertEquals(0,db.getCollection("activity").countDocuments(eq("kind",GardenWatches.KIND)));
+        garden.tonight("c",new GardenService.Tonight(true,"","",true,"UTC"));
+        GardenSurvey.erase(db,"c");
+        assertEquals(0,db.getCollection(GardenWatches.COLLECTION).countDocuments(eq("owner","c")));
+    }
+
+    @Test void reliabilityExcludesTinySamplesOldDatesAndHandoffsAndCountsCancellations() {
+        var rooms = db.getCollection(GROUPS);
+        create(3,1);
+        for (int i=0; i<5; i++) {
+            String id = create(3,1);
+            garden.join("b",id);
+            if (i==1) garden.cancel("a",id);
+            else {
+                garden.attend("a",id);
+                if (i!=2) garden.attend("b",id);
+            }
+            rooms.updateOne(eq("_id",id),combine(set("garden.start",now-100*DAY),
+                    set("garden.end",now-(i==3 ? 91 : 1)*DAY),set("garden.transferred",i==4)));
+            if (i<2) assertNull(garden.overview("c").events().get(0).reliability());
+        }
+        assertEquals(new GardenService.Reliability(1,3),garden.overview("c").events().get(0).reliability());
+        garden.preferences("c",new GardenService.Profile(List.of("gaming"),"",false));
+        assertFalse(garden.overview("c").suggestions());
+        assertTrue(garden.overview("d").suggestions());
+        assertNull(garden.profile("d","c").suggestions());
+    }
 }

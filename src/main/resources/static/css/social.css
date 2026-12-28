@@ -267,7 +267,7 @@
 }
 #roomToolbar .icon { width: 18px; height: 18px; }
 #roomRecord[aria-pressed=true], #revokeInvite { color: var(--danger); }
-#roomToolbar:has(#roomRecord[aria-pressed=true]) :is(#roomAttach, #roomPoll, #roomMention) { display:none; }
+#roomToolbar:has(#roomRecord[aria-pressed=true]) :is(#roomAttach, #roomPoll, #roomMention, #roomIce) { display:none; }
 #roomInvites { margin-block: 10px; }
 #roomInvites p, .room-modal .muted { font-size: 13px; line-height: 1.5; margin: 8px 0; }
 #roomReply span, #roomPin {
@@ -353,3 +353,12 @@ audio.room-media { min-width: min(64vw, 260px); }
 }
 
 #roomGarden:not([hidden]) { display:block; padding: 8px 14px; background:var(--surface); text-align:center; font-size:14px; }
+#roomToolbar #roomIce { color:var(--accent); background:var(--surface-2); border-radius:14px; }
+#roomIcePanel {
+    display:flex; flex-wrap:wrap; gap:0 12px; align-items:center;
+    padding:12px 16px 4px; border-bottom:1px solid var(--border);
+}
+#roomIceText { margin:0; flex-basis:100%; line-height:1.4; font-size:15px; overflow-wrap:anywhere; }
+#roomIcePanel .link { min-height:40px; font-size:14px; font-weight:600; }
+#roomIceUse:disabled { opacity:.5; cursor:not-allowed; }
+#roomIceBusy { flex-basis:100%; padding-bottom:6px; }

@@ -42,6 +42,8 @@ class WebPushServiceTest {
 
     @Test
     void contactRequestsRevealNoIdentityAndExistingDirectLinksKeepThePeer() {
+        assertEquals(Map.of("kind", "garden", "lang", "it"),
+                WebPushService.payload(WebPushService.Kind.GARDEN, "private", "it"));
         assertEquals(Map.of("kind", "login", "lang", "it"),
                 WebPushService.payload(WebPushService.Kind.LOGIN, "private", "it"));
         assertEquals(Map.of("kind", "request", "lang", "it"),

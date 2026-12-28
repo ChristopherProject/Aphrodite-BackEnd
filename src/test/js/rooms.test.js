@@ -32,11 +32,15 @@ class Control extends EventTarget {
     click() { this.dispatchEvent(new Event('click')); }
 }
 
-function client(channel, search = '?room=g') {
+const dictionary = lang => new Map(readFileSync(join(__dirname, '../../main/resources/i18n/messages_' + lang + '.properties'), 'utf8')
+    .split(/\r?\n/).filter(line => line.startsWith('ui.garden.ice')).map(line => line.split('=')));
+const iceLabels = dictionary('it');
+function client(channel, search = '?room=g', meeting = {}, clock = Date) {
     const nodes = {};
     const get = id => nodes[id] ??= new Control();
     const opener = new Control();
-    opener.dataset = { groupId: 'g', roomOwner: 'alice' };
+    opener.dataset = { groupId: 'g', roomOwner: 'alice', meetingStart:meeting.meeting_start,
+        meetingEnd:meeting.meeting_end, meetingTopic:meeting.meeting_topic, meetingCancelled:String(!!meeting.meeting_cancelled) };
     get('roomIndex').querySelector('.contact-list').querySelectorAll = () => [opener];
     get('newGroupForm').dataset.isChannel = String(channel);
     const document = Object.assign(new EventTarget(), {
@@ -55,7 +59,7 @@ function client(channel, search = '?room=g') {
             }
             if (path.includes('/history')) return { ...data, items: data.items.slice() };
             if (path.endsWith('/members')) return [{ userId:'bob', username:'Bob' }, {userId:'alice', username:'Alice'}];
-            if (path.startsWith('/web/groups?')) return [{ group_id: 'g', name: 'Group', member_count: 2, owner_id: 'alice' }];
+            if (path.startsWith('/web/groups?')) return [{ group_id: 'g', name: 'Group', member_count: 2, owner_id: 'alice', ...meeting }];
             return { ok: true };
         }
     };
@@ -70,7 +74,7 @@ function client(channel, search = '?room=g') {
             return 'e2e1:opaque';
         }
     };
-    const window = { AphroditePeople: people, t: key => key, APHRODITE: { meId: 'bob' }, ChatE2EE:e2ee,
+    const window = { AphroditePeople: people, t: key => iceLabels.get(key) || key, APHRODITE: { meId: 'bob' }, ChatE2EE:e2ee,
         confirm(text) { prompts.push(text); return data.agree; } };
     const tasks = new Map();
     function setTimeout(fn, ms) { tasks.set(fn, ms); return fn; }
@@ -85,7 +89,7 @@ function client(channel, search = '?room=g') {
     const change = (room_id, roster = false) => document.dispatchEvent(
         Object.assign(new Event('aphrodite-room-changed'), { detail: { room_id, roster } }));
     vm.runInNewContext(source, {
-        document, window, AbortController, URLSearchParams, location: { search }, history: { replaceState() {} },
+        document, window, Event, Date:clock, AbortController, URLSearchParams, location: { search }, history: { replaceState() {} },
         setTimeout, clearTimeout: fn => tasks.delete(fn)
     });
     return { data, calls, get, opener, change, flush, e2ee, writes, sealed, document, failures, prompts };
@@ -224,4 +228,94 @@ test('channels update read-only access live and retain search position until ret
     await settle();
     assert.equal(ui.get('roomMessages').children.length, 1);
     assert.equal(ui.get('roomLatest').hidden, true);
+});
+
+test('Garden icebreakers cover all topics in every locale', () => {
+    for (const locale of ['it','en','ru']) {
+        const labels = dictionary(locale);
+        for (const topic of ['gaming','art','coding','music','film','books','sport','other']) {
+            const prompts = [0,1,2].map(n => labels.get('ui.garden.ice.' + topic + '.' + n));
+            assert.ok(prompts.every(prompt => prompt?.trim().length > 0));
+            assert.equal(new Set(prompts).size, 3);
+        }
+    }
+});
+
+test('meeting prompts cycle locally and only fill empty drafts on request', async () => {
+    const meeting = {meeting_start:Date.now(), meeting_end:Date.now()+60000, meeting_topic:'gaming'};
+    const ui = client(false, '?room=g', meeting);
+    await settle();
+    const draft = ui.get('roomMessage'), preview = ui.get('roomIceText');
+    let changes = 0;
+    draft.addEventListener('input', () => changes++);
+    draft.value = 'Already writing';
+    ui.get('roomIce').click();
+    assert.equal(ui.get('roomIcePanel').hidden, false);
+    assert.equal(ui.get('roomIceUse').disabled, true);
+    ui.get('roomIceUse').click();
+    assert.equal(draft.value,'Already writing');
+    for (const i of [0,1,2]) {
+        assert.equal(preview.textContent, iceLabels.get('ui.garden.ice.gaming.' + i));
+        ui.get('roomIceNext').click();
+    }
+    assert.equal(preview.textContent, iceLabels.get('ui.garden.ice.gaming.0'));
+    assert.equal(changes,0);
+    draft.value = '';
+    draft.dispatchEvent(new Event('input'));
+    assert.equal(ui.get('roomIceUse').disabled, false);
+    const chosen = preview.textContent;
+    ui.get('roomIceUse').click();
+    assert.equal(ui.get('roomIcePanel').hidden, true);
+    assert.equal(changes,2);
+    assert.equal(draft.value, chosen);
+    assert.equal(ui.calls.length,1);
+    assert.deepEqual(ui.writes,[]);
+    assert.deepEqual(ui.sealed,[]);
+    await submit(ui, chosen + ' 🎮');
+    assert.deepEqual(ui.sealed,[['group','g',chosen + ' 🎮']]);
+    assert.deepEqual([...ui.writes[0].body],[['message','e2e1:opaque']]);
+});
+
+test('icebreakers follow the 15 minute check-in boundary, expiration, membership and cancellation', async () => {
+    const start = Date.now(), end = start + 900000;
+    let now = start - 900100;
+    class Clock extends Date { static now() { return now; } }
+    const meeting = {meeting_start:start, meeting_end:end, meeting_topic:'art'};
+    const ui = client(false, '?room=g', meeting, Clock);
+    await settle();
+    const toggle = ui.get('roomIce');
+    assert.equal(toggle.hidden, true);
+    now += 100;
+    await ui.flush();
+    assert.equal(toggle.hidden, false);
+    toggle.click();
+    assert.equal(ui.get('roomIceText').textContent,iceLabels.get('ui.garden.ice.art.0'));
+    now = end;
+    ui.get('roomIceUse').click();
+    assert.equal(toggle.hidden, true);
+    assert.equal(ui.get('roomMessage').value,'');
+    assert.equal(ui.get('roomIcePanel').hidden, true);
+
+    const room = client(false,'?room=g',meeting);
+    await settle();
+    room.get('roomIce').click();
+    room.data.canWrite = false;
+    room.change('g');
+    await room.flush();
+    assert.equal(room.get('roomIce').hidden,true);
+    assert.equal(room.get('roomIcePanel').hidden,true);
+    room.data.canWrite = true;
+    room.change('g');
+    await room.flush();
+    assert.equal(room.get('roomIce').hidden,false);
+    meeting.meeting_cancelled = true;
+    room.change('g',true);
+    await room.flush();
+    assert.equal(room.get('roomIce').hidden,true);
+    for (const other of [client(false), client(true,'?room=g',{...meeting,meeting_cancelled:false})]) {
+        other.data.canWrite = true;
+        other.change('g');
+        await other.flush();
+        assert.equal(other.get('roomIce').hidden,true);
+    }
 });

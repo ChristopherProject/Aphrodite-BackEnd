@@ -3,6 +3,7 @@ import CallKit
 import PushKit
 import UIKit
 import UserNotifications
+import WebKit
 
 /// Keep WebRTC, the session and all signaling inside the app-bound page.
 /// The system UI receives a generic display name and an opaque call reference.
@@ -121,15 +122,18 @@ final class PhoneAlerts: NSObject, UIApplicationDelegate, UNUserNotificationCent
     func pushRegistry(_ registry: PKPushRegistry, didInvalidatePushTokenFor type: PKPushType) {
         guard type == .voIP else { return }
         tokens["voip"] = nil
-        Task { _ = await session.send("unsubscribe", provider: "voip") }
+        Task { _ = await session.send("invalidate", provider: "voip") }
     }
 
     func userNotificationCenter(_ center: UNUserNotificationCenter,
                                 didReceive response: UNNotificationResponse) async {
         let kind = response.notification.request.content.userInfo["kind"] as? String
         guard enabled else { return }
-        if current != nil || kind == "resume" { session.showWeb(); return }
-        session.open(kind == "garden" ? "/garden" : "/chat")
+        session.showWeb()
+        guard current == nil, kind != "resume" else { return }
+        let busy = try? await session.browser.evaluateJavaScript(
+            "!!(document.querySelector('.call-overlay[data-state]') || window.AphroditeRoomVideo?.active())")
+        if busy as? Bool != true && current == nil { session.open(kind == "garden" ? "/garden" : "/chat") }
     }
 
     func application(_ application: UIApplication, didReceiveRemoteNotification payload: [AnyHashable:Any],
@@ -143,10 +147,12 @@ final class PhoneAlerts: NSObject, UIApplicationDelegate, UNUserNotificationCent
         if kind == "answered" && !ring.answering {
             Task {
                 let state = await command("state", ring)
-                if state == "waiting" || state == "incoming" { finish(ring, .answeredElsewhere) }
+                if !ring.answering && !["preparing", "connecting", "in-call", "reconnecting"].contains(state) {
+                    finish(ring, .answeredElsewhere)
+                }
+                completion(.newData)
             }
-        }
-        completion(.newData)
+        } else { completion(.newData) }
     }
 
     private final class Ring {
@@ -180,7 +186,8 @@ final class PhoneAlerts: NSObject, UIApplicationDelegate, UNUserNotificationCent
         update.supportsUngrouping = false
         update.supportsHolding = false
         update.supportsDTMF = false
-        let accept = enabled && current == nil && ring.valid && payload.dictionaryPayload["kind"] as? String == "call"
+        let kind = payload.dictionaryPayload["kind"] as? String
+        let accept = enabled && current == nil && ring.valid && kind == "call"
         if accept { current = ring }
         // Every VoIP push is reported immediately, before WebKit or networking.
         calls.reportNewIncomingCall(with: ring.uuid, update: update) { error in
@@ -265,6 +272,7 @@ final class PhoneAlerts: NSObject, UIApplicationDelegate, UNUserNotificationCent
                 try? await Task.sleep(nanoseconds: 350_000_000)
             }
             if !action.isComplete { action.fail() }
+            if current === ring && !ring.connected { _ = await command("end", ring) }
             finish(ring, .failed)
         }
     }
@@ -292,8 +300,9 @@ final class PhoneAlerts: NSObject, UIApplicationDelegate, UNUserNotificationCent
     }
 
     func provider(_ provider: CXProvider, timedOutPerforming action: CXAction) {
-        if let action = action as? CXCallAction, let ring = current, action.callUUID == ring.uuid {
+        if let action = action as? CXAnswerCallAction, let ring = current, action.callUUID == ring.uuid {
             finish(ring, .failed)
+            Task { _ = await command("end", ring) }
         }
     }
 

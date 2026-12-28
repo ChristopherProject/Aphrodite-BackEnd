@@ -108,7 +108,8 @@ internal class PhoneAlerts(
                 if (explicit) toast("Registrazione Google non riuscita. Riprova.")
                 return@addOnCompleteListener
             }
-            run("subscribe", request.result) { result ->
+            val token = request.result ?: return@addOnCompleteListener
+            run("subscribe", token) { result ->
                 if (!enabled) return@run
                 if (result == "other") disable()
                 else if (explicit) toast(if (result == "done") "Avvisi attivati."
@@ -129,7 +130,13 @@ internal class PhoneAlerts(
         prefs.edit().remove(key).apply()
         showWeb()
         if (activity) {
-            if (!audio) open(if (action == "garden") "/garden" else "/chat")
+            val target = if (action == "garden") "/garden" else "/chat"
+            if (!trusted()) open(target)
+            else browser.evaluateJavascript(
+                "!!(document.querySelector('.call-overlay[data-state]') || window.AphroditeRoomVideo?.active())"
+            ) { busy ->
+                if (!closed && !audio && busy != "true") open(target)
+            }
             return
         }
         app.notices.cancel(id, RING)
@@ -142,6 +149,7 @@ internal class PhoneAlerts(
                 when (state) {
                     "waiting", "web" -> browser.postDelayed({ dispatch() }, 400)
                     "manual", "error" -> toast("Verifica la chiamata nell’app.")
+                    else -> Unit
                 }
             }
         }

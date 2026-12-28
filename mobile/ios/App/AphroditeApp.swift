@@ -21,6 +21,7 @@ private struct GardenHome: View {
     @ObservedObject var session: Session
     let alerts: PhoneAlerts
     @State private var showAlerts = false
+    @State private var showTonight = false
     @Environment(\.scenePhase) private var phase
     private let accent = Color(red: 0.32, green: 0.27, blue: 0.74)
 
@@ -89,6 +90,23 @@ private struct GardenHome: View {
         .accessibilityAddTraits(selected ? .isSelected : [])
     }
 
+    @ViewBuilder private var tonight: some View {
+        if let status = session.tonight {
+            Text(status).font(.subheadline)
+            Button("Disattiva l’avviso di stasera") { session.load(.explore, "tonight", enabled: false) }
+        } else {
+            Text("Un avviso privato fino a mezzanotte, per ogni zona e interesse. Non prenota posti.")
+                .font(.subheadline).foregroundStyle(.secondary)
+            Button("Ci sono stasera") { showTonight = true }
+                .buttonStyle(.borderedProminent)
+                .confirmationDialog("Quali posti ti interessano?", isPresented: $showTonight, titleVisibility: .visible) {
+                    Button("Anche quelli per chi viene da solo") { session.load(.explore, "tonightSolo", enabled: true) }
+                    Button("Solo posti ordinari") { session.load(.explore, "tonight", enabled: true) }
+                }
+        }
+        Button("Filtra per zona e interesse") { session.open("/garden") }
+    }
+
     private func meetings(_ page: Session.Page) -> some View {
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 16) {
@@ -96,7 +114,7 @@ private struct GardenHome: View {
                     .tracking(1).font(.caption.bold()).foregroundStyle(.indigo)
                 Text(page == .calendar ? "La tua agenda" : "Esplora")
                     .font(.largeTitle.bold()).accessibilityAddTraits(.isHeader)
-                Text(page == .calendar ? "Incontri prenotati e passati." : "Qualcosa da fare insieme.")
+                Text(page == .calendar ? "Prenotazioni, attese e incontri passati." : "Qualcosa da fare insieme.")
                     .foregroundStyle(.secondary)
                 HStack {
                     Button("Aggiorna", systemImage: "arrow.clockwise") { session.load(page) }
@@ -105,7 +123,8 @@ private struct GardenHome: View {
                     Spacer()
                     Button("Organizza", systemImage: "plus") { session.open("/garden?view=create") }
                 }.buttonStyle(.bordered)
-                Button("Ci sono stasera · Attese e persone incontrate") { session.open("/garden") }
+                Button("Persone incontrate") { session.open("/garden?view=met") }
+                if page == .explore { tonight }
                 if session.checkIn {
                     Button("Racconta com’è andata · Facoltativo") { session.open("/garden?view=survey") }
                 }
@@ -113,7 +132,7 @@ private struct GardenHome: View {
                     ContentUnavailableView(
                         page == .calendar ? "La tua agenda è vuota" : "Nessun incontro in programma",
                         systemImage: "calendar",
-                        description: Text(page == .calendar ? "Cerca un incontro in Esplora." : "Apri Open Garden per attivare un avviso.")
+                        description: Text(page == .calendar ? "Cerca un incontro in Esplora." : "Attiva un avviso per stasera.")
                     )
                 }
                 ForEach(session.meetings) { event in
@@ -130,11 +149,15 @@ private struct MeetingCard: View {
     let event: Meeting
     @State private var leave = false
     @State private var solo = false
+    @State private var waitSolo = false
     @State private var editCalendar = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             Text(event.label).font(.subheadline.bold()).foregroundStyle(.indigo)
+            if let reliability = event.reliability {
+                Text(reliability).font(.footnote).foregroundStyle(.secondary)
+            }
             Text(event.title).font(.title2.bold())
             Text(event.task).fixedSize(horizontal: false, vertical: true)
             Label(event.timing, systemImage: "clock").font(.subheadline)
@@ -153,6 +176,19 @@ private struct MeetingCard: View {
                     let single = booking.onlySolo || (booking.soloAvailable && solo)
                     session.load(page, single ? "joinSolo" : "join", id: booking.id)
                 }.buttonStyle(.borderedProminent)
+            }
+            if let wait = event.wait {
+                if wait.watching {
+                    Text(wait.solo ? "In attesa anche come singolo" : "In attesa di un posto ordinario")
+                    Button("Esci dalla lista d’attesa") { session.load(page, "waitlist", id: event.id, enabled: false) }
+                } else {
+                    if !wait.onlySolo {
+                        Toggle("Includi posti per chi viene da solo", isOn: $waitSolo)
+                    }
+                    Button(wait.onlySolo ? "Avvisami per un posto ordinario" : "Avvisami se si libera un posto") {
+                        session.load(page, !wait.onlySolo && waitSolo ? "waitSolo" : "waitlist", id: event.id, enabled: true)
+                    }.buttonStyle(.bordered)
+                }
             }
             if event.canAttend {
                 Button("Entra nel gruppo") { session.load(page, "attend", id: event.id) }

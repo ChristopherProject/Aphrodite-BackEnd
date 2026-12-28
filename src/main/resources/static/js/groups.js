@@ -47,6 +47,60 @@
         jump: (room, id) => openRoom(room.opener, id)
     });
 
+    // Local, editable prompts are offered during check-in and the meeting only.
+    // Previewing never calls the server or changes the room's existing draft.
+    const ice = get('roomIce'), icePanel = get('roomIcePanel');
+    let iceTimer;
+    function updateIceDraft() {
+        if (!ice || icePanel.hidden) return;
+        get('roomIceUse').disabled = !!input.value;
+        get('roomIceBusy').hidden = !input.value;
+    }
+    function updateIce() {
+        if (!ice) return false;
+        clearTimeout(iceTimer);
+        const data = active?.opener.dataset;
+        const start = Number(data?.meetingStart), end = Number(data?.meetingEnd);
+        const now = Date.now(), opens = start - 15 * 60000;
+        const eligible = !channel && active?.canWrite && data.meetingCancelled !== 'true'
+            && start > 0 && start < end && now < end;
+        const boundary = now < opens ? opens : end;
+        // Longer waits are handled by the normal directory reconciliation.
+        if (eligible && boundary - now <= 86400000) iceTimer = setTimeout(updateIce, boundary - now);
+        const key = eligible && now >= opens && data.meetingTopic
+            ? 'ui.garden.ice.' + data.meetingTopic + '.' + (active.iceIndex || 0) : '';
+        const text = key && t(key);
+        ice.hidden = !text || text === key;
+        if (ice.hidden) icePanel.hidden = true;
+        ice.setAttribute('aria-expanded', String(!icePanel.hidden));
+        const preview = get('roomIceText');
+        const prompt = icePanel.hidden ? '' : text;
+        if (preview.textContent !== prompt) preview.textContent = prompt;
+        updateIceDraft();
+        return !ice.hidden;
+    }
+    if (ice) {
+        ice.addEventListener('click', () => {
+            icePanel.hidden = !icePanel.hidden;
+            if (updateIce() && !icePanel.hidden) get('roomIceNext').focus();
+        });
+        get('roomIceNext').addEventListener('click', () => {
+            if (icePanel.hidden || !active) return;
+            active.iceIndex = ((active.iceIndex || 0) + 1) % 3;
+            updateIce();
+        });
+        get('roomIceUse').addEventListener('click', () => {
+            if (icePanel.hidden || !updateIce() || input.value) return;
+            input.value = get('roomIceText').textContent;
+            icePanel.hidden = true;
+            updateIce();
+            input.dispatchEvent(new Event('input', {bubbles:true}));
+            input.focus();
+        });
+        input.addEventListener('input', updateIceDraft);
+        document.addEventListener('i18n-ready', updateIce, {once:true});
+    }
+
     get('newGroupBtn').addEventListener('click', () => createDialog.showModal());
     get('newGroupCancel').addEventListener('click', () => createDialog.close());
     createForm.addEventListener('submit', async e => {
@@ -87,6 +141,7 @@
         roomCall.hidden = true;
         delete roomCall.dataset.roomId;
         active = null;
+        updateIce();
         members.close();
         pane.hidden = true;
         messages.replaceChildren();
@@ -148,11 +203,15 @@
                 list.prepend(item);
             }
             opener.dataset.meetingStart = row.meeting_start || '';
+            opener.dataset.meetingEnd = row.meeting_end || '';
+            opener.dataset.meetingTopic = row.meeting_topic || '';
+            opener.dataset.meetingCancelled = String(row.meeting_cancelled === true);
             opener.dataset.description = row.description || '';
             opener.dataset.roomOwner = row.owner_id;
             opener.querySelector('.contact-name').textContent = row.name;
             opener.querySelector('.room-count').textContent = row.member_count;
             if (active?.id === id) {
+                updateIce();
                 const owner = row.owner_id === me;
                 if (active.owner !== owner) {
                     active.owner = owner;
@@ -214,6 +273,7 @@
         room.rights = page.rights || [];
         room.pin = page.pin;
         tools?.access(room);
+        updateIce();
         get('roomReadonly').hidden = page.canWrite;
     }
 
@@ -509,6 +569,7 @@
             }
             if (room.id === active?.id) {
                 if (input.value === draft) input.value = '';
+                updateIceDraft();
                 if (active.reply === reply) tools?.clearReply(active);
                 liveEnd(active);
                 input.focus();

@@ -122,7 +122,7 @@ class NativePushIntegrationTest {
         assertTrue(lifecycle.answer(id, "bob", true));
         verify(gateway, timeout(4000)).send("apns", token, "en", Map.of("kind", "answered", "callId", id));
         service.deliver(devices.find(eq("provider", "voip")).first(), "call", id);
-        verify(gateway, times(1)).send(eq("voip"), anyString(), anyString(), anyMap());
+        verify(gateway, times(1)).send(org.mockito.ArgumentMatchers.eq("voip"), anyString(), anyString(), anyMap());
         assertTrue(lifecycle.end(id, "alice"));
         verify(gateway, timeout(4000)).send("apns", token, "en", Map.of("kind", "hangup", "callId", id));
         verify(gateway, times(4)).send(anyString(), anyString(), anyString(), anyMap());

@@ -53,6 +53,7 @@ test('registration and token rotation stay bound to the consenting account', asy
         assert.equal(await run('unsubscribe',provider), 'done');
         assert.equal(requests[3].path, '/web/push/native/unsubscribe');
         assert.deepEqual(JSON.parse(requests[3].body), {provider});
+        assert.equal(await run('subscribe',provider,'disabled'), 'other');
     }
 });
 
@@ -84,4 +85,12 @@ test('expired or mismatched calls never reach media, early decline only rejects 
     assert.equal(await run('decline','voip','call-1',future,'audio'), 'done');
     assert.equal(requests[1].method, 'POST');
     assert.equal(requests[1].path, '/web/call/call-1/answer?accept=false');
+});
+
+test('PushKit invalidation does not silently withdraw ordinary APNs consent', async () => {
+    const {run,requests} = page();
+    await run('prepare','apns');
+    assert.equal(await run('invalidate','voip'), 'done');
+    assert.equal(requests[1].path, '/web/push/native/unsubscribe');
+    assert.equal(await run('subscribe','apns','next'), 'done');
 });

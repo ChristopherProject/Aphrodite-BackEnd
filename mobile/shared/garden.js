@@ -21,16 +21,23 @@
     };
     try {
         if (action !== 'list') {
-            if (!validID(id) || !['join','joinSolo','leave','reminder','attend'].includes(action)) return fail('update');
+            const availability = action === 'tonight' || action === 'tonightSolo';
+            const wait = action === 'waitlist' || action === 'waitSolo';
+            if (!availability && (!validID(id) || (!wait && !['join','joinSolo','leave','reminder','attend'].includes(action))))
+                return fail('update');
             const data = action === 'reminder' ? {enabled: enabled === true} :
                 action === 'joinSolo' ? {solo:true} : undefined;
-            const operation = action === 'joinSolo' ? 'join' : action;
-            const reply = await send('/events/' + id + '/' + operation, 'POST', data);
+            const operation = action === 'joinSolo' ? 'join' : wait ? 'waitlist' : action;
+            const reply = availability ? await send('/tonight', 'POST', {
+                enabled:enabled === true, solo:action === 'tonightSolo', topic:'', area:'',
+                zone:Intl.DateTimeFormat().resolvedOptions().timeZone
+            }) : await send('/events/' + id + '/' + operation, 'POST',
+                wait ? {enabled:enabled === true, solo:action === 'waitSolo'} : data);
             if ((await reply.json()).ok !== true) return fail('update');
             if (!allowed() || window.APHRODITE.meId !== owner) return fail('web');
             if (action === 'attend') return JSON.stringify({status:'room', roomId:id});
         }
-        const {events, interests = [], survey} = await (await send('', 'GET')).json();
+        const {events, interests = [], survey, suggestions = true, tonight} = await (await send('', 'GET')).json();
         if (!allowed() || window.APHRODITE.meId !== owner) return fail('web');
         const format = new Intl.DateTimeFormat('it-IT', {
             weekday:'short', day:'numeric', month:'short', hour:'2-digit', minute:'2-digit'
@@ -57,15 +64,23 @@
         });
         const canBook = e => !e.joined && !past(e) && e.remaining > 0;
         const today = new Date(now).toDateString();
+        const previous = suggestions ? ordered.filter(e => e.attended && !e.cancelled && past(e)
+            && e.start + e.duration*60000 > now - 30*86400000) : [];
+        const series = new Set(previous.map(e => e.series).filter(Boolean));
+        const topics = new Set(previous.map(e => e.interest));
+        const reason = e => !canBook(e) ? '' : series.has(e.series) ? 'Di nuovo nello stesso gruppo'
+            : topics.has(e.interest) ? 'Simile a un incontro a cui hai partecipato'
+            : interests.includes(e.interest) ? 'Tra i tuoi interessi' : '';
         const rank = e => {
+            if (!e.remaining && !e.joined) return e.watching ? 9 : 10;
             if (e.start <= now + 900000) return 0;
-            return (new Date(e.start).toDateString() === today ? 1 : 3) + (interests.includes(e.interest) ? 0 : 1);
+            return (new Date(e.start).toDateString() === today ? 1 : 5) +
+                (canBook(e) && series.has(e.series) ? 0 : canBook(e) && topics.has(e.interest) ? 1 :
+                    interests.includes(e.interest) ? 2 : 3);
         };
-        // Keep the full set until repeat dates are resolved, even when the
-        // selected view contains only the member's own reservations.
         let visible = ordered;
-        if (view === 'calendar') visible = ordered.filter(e => e.joined);
-        if (view === 'explore') visible = ordered.filter(e => !past(e) && (e.joined || canBook(e)))
+        if (view === 'calendar') visible = ordered.filter(e => e.joined || e.attended || (e.watching && !past(e)));
+        if (view === 'explore') visible = ordered.filter(e => !past(e))
             .sort((a,b) => rank(a) - rank(b) || a.start - b.start);
         const all = visible.map(e => {
             const end = e.start + 60000 * e.duration;
@@ -73,13 +88,18 @@
             const status = cancelled ? 'Annullato' : end <= now ? 'Concluso' :
                 joined ? 'In agenda' : e.remaining === 1 ? 'Ultimo posto' :
                 e.remaining > 0 ? e.remaining + ' posti liberi' : 'Al completo';
-            const match = !joined && interests.includes(e.interest);
+            const match = reason(e);
+            const waiting = !joined && !past(e) && (e.watching || e.remaining === 0 || e.onlySolo);
+            const score = e.reliability;
             const next = joined && !cancelled && end <= now && e.hostId !== owner && following.get(e.series);
             const contact = joined && !cancelled && e.attended &&
                 e.people?.some(p => p.id !== owner && p.attended);
             return {
                 id:e.id, title:e.title, task:e.task, status, joined, host:e.hostId === owner,
-                label:(labels[e.interest] || 'Altro') + '  ·  @' + e.host + (match ? '  ·  Tra i tuoi interessi' : ''),
+                label:(labels[e.interest] || 'Altro') + '  ·  @' + e.host + (match ? '  ·  ' + match : ''),
+                reliability:score ? 'Host e ospite presenti in ' + score.confirmed + ' incontri su ' + score.dates +
+                    ' negli ultimi 90 giorni' : null,
+                wait:waiting ? {watching:!!e.watching, solo:!!e.watchSolo, onlySolo:!!e.onlySolo} : null,
                 timing:format.format(e.start) + '  ·  ' + e.duration + ' min  ·  ' + area(e),
                 extra: e.micOptional ? 'Microfono facoltativo' : 'Microfono richiesto',
                 active:!cancelled && end > now, remind:!!e.remind,
@@ -92,7 +112,10 @@
                 upcoming:e.start > now && !cancelled
             };
         });
-        return JSON.stringify({status:'ok', events:all, checkIn:!!survey && !survey.answered});
+        const availability = tonight ? [labels[tonight.topic] || 'Tutti gli interessi',
+            tonight.area ? area(tonight) : 'Tutte le zone', tonight.solo ? 'Vengo da solo' : '',
+            'Fino a ' + format.format(tonight.expires)].filter(Boolean).join(' · ') : null;
+        return JSON.stringify({status:'ok', events:all, tonight:availability, checkIn:!!survey && !survey.answered});
     } catch (error) {
         return fail(error.message === 'login' ? 'login' : 'update');
     }

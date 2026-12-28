@@ -191,7 +191,7 @@ class GardenActivity : Activity() {
         val content = column().apply { setPadding(dp(18), dp(14), dp(18), dp(24)) }
         content.addView(label("APHRODITE    /    OPEN GARDEN", 12, violet, true))
         content.addView(label(if (agenda) "La tua agenda" else "Esplora", 34, ink, true))
-        content.addView(label(if (agenda) "Incontri prenotati e passati." else "Qualcosa da fare insieme.", 16, dim))
+        content.addView(label(if (agenda) "Prenotazioni, attese e incontri passati." else "Qualcosa da fare insieme.", 16, dim))
         val controls = LinearLayout(this)
         fun control(title: String, perform: () -> Unit) {
             controls.addView(button(title, false, perform), LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
@@ -200,7 +200,21 @@ class GardenActivity : Activity() {
         control("Interessi") { navigate("/garden?view=preferences") }
         control("Organizza") { navigate("/garden?view=create") }
         content.addView(controls)
-        content.addView(button("Ci sono stasera · Attese e persone incontrate", false) { navigate("/garden") })
+        content.addView(button("Persone incontrate", false) { navigate("/garden?view=met") })
+        if (!agenda) {
+            val round = generation
+            val active = !model.isNull("tonight")
+            content.addView(label(if (active) model.getString("tonight") else
+                "Un avviso privato fino a mezzanotte, per ogni zona e interesse. Non prenota posti.", 15, dim))
+            content.addView(button(if (active) "Disattiva l’avviso di stasera" else "Ci sono stasera", !active) {
+                if (active) load("tonight", enabled = false)
+                else AlertDialog.Builder(this).setTitle("Quali posti ti interessano?")
+                    .setItems(arrayOf("Anche quelli per chi viene da solo", "Solo posti ordinari")) { _, choice ->
+                        if (round == generation) load(if (choice == 0) "tonightSolo" else "tonight", enabled = true)
+                    }.show()
+            }, MATCH_PARENT, WRAP_CONTENT)
+            content.addView(button("Filtra per zona e interesse", false) { navigate("/garden") })
+        }
         if (model.getBoolean("checkIn")) content.addView(
             button("Racconta com’è andata · Facoltativo", false) { navigate("/garden?view=survey") })
         val rows = model.getJSONArray("events")
@@ -221,7 +235,7 @@ class GardenActivity : Activity() {
         appendPage()
         if (rows.length() == 0) content.addView(label(
             if (agenda) "Non hai ancora prenotato. Trova un incontro in Esplora."
-            else "Nessun posto libero. Apri Open Garden per attivare un avviso.", 18))
+            else "Nessun incontro in programma. Attiva un avviso per stasera.", 18))
         overlay.removeAllViews()
         overlay.addView(ScrollView(this).apply { addView(content) }, MATCH_PARENT, MATCH_PARENT)
     }
@@ -231,6 +245,7 @@ class GardenActivity : Activity() {
         background = rounded(Color.WHITE, 20)
         setPadding(dp(16), dp(12), dp(16), dp(12))
         addView(label(e.getString("label"), 14, violet, true))
+        if (!e.isNull("reliability")) addView(label(e.getString("reliability"), 14, dim))
         addView(label(e.getString("title"), 22, ink, true))
         addView(label(e.getString("task"), 16))
         addView(label(e.getString("timing"), 15, dim))
@@ -255,6 +270,23 @@ class GardenActivity : Activity() {
             val action = if (followUp) "Prenota il prossimo incontro" else "Prenota un posto"
             row(if (onlySolo) "$action come singolo" else action, true) {
                 load(if (onlySolo || solo?.isChecked == true) "joinSolo" else "join", booking.getString("id"))
+            }
+        }
+        e.optJSONObject("wait")?.let { wait ->
+            val watching = wait.getBoolean("watching")
+            val onlySolo = wait.getBoolean("onlySolo")
+            if (watching) {
+                addView(label(if (wait.getBoolean("solo")) "In attesa anche come singolo" else "In attesa di un posto ordinario", 15))
+                row("Esci dalla lista d’attesa", false) { load("waitlist", id, false) }
+            } else {
+                val solo = if (onlySolo) null else CheckBox(context).apply {
+                    text = "Includi posti per chi viene da solo"
+                    setTextColor(ink)
+                    minHeight = dp(48)
+                }.also { addView(it) }
+                row(if (onlySolo) "Avvisami per un posto ordinario" else "Avvisami se si libera un posto", false) {
+                    load(if (solo?.isChecked == true) "waitSolo" else "waitlist", id, true)
+                }
             }
         }
         if (e.getBoolean("canAttend")) row("Entra nel gruppo", true) { load("attend", id) }

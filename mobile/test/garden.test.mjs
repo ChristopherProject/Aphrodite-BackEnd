@@ -29,7 +29,7 @@ function page(items = [meeting]) {
     const call = runInContext(source, context);
     const run = async (action = 'list', id = 'room-0', enabled = false, view) =>
         JSON.parse(await call(site, action, id, enabled, view));
-    return {window, context, requests, run};
+    return {window, context, requests, run, payload};
 }
 
 test('discovery exposes the card, with no participant list or survey choices', async () => {
@@ -68,7 +68,7 @@ test('agenda puts the next meeting first and closes past or cancelled meetings',
     assert.ok(events.slice(3).every(e => !e.active && !e.canAttend && !e.canBook));
 });
 
-test('Explore prioritizes open check-ins and interests, and excludes unavailable dates', async () => {
+test('Explore prioritizes open check-ins and interests, and places full dates last', async () => {
     const {run} = page([
         {...meeting, id:'early', interest:'film', start:now + 30*minute},
         {...meeting, id:'art', start:now + 35*minute},
@@ -79,7 +79,7 @@ test('Explore prioritizes open check-ins and interests, and excludes unavailable
         {...meeting, id:'cancelled', joined:true, cancelled:true}
     ]);
     const explore = await run('list', '', false, 'explore');
-    assert.deepEqual(explore.events.map(e => e.id), ['live','already','art','early']);
+    assert.deepEqual(explore.events.map(e => e.id), ['live','already','art','early','unavailable']);
     const calendar = await run('list', '', false, 'calendar');
     assert.deepEqual(calendar.events.map(e => e.id), ['already','cancelled','past']);
 });
@@ -160,4 +160,66 @@ test('dismiss late responses on account change and handle stale availability', a
         return {ok:true,json:async () => ({events:[meeting]})};
     };
     assert.deepEqual(await run(), {status:'web'});
+});
+
+test('private availability covers all areas using the device zone and can stop a filtered watch', async () => {
+    const {requests,run,payload} = page([]);
+    payload.tonight = {solo:true, topic:'art', area:'milano', expires:now + 180*minute};
+    const updated = await run('tonightSolo', '', true, 'explore');
+    assert.match(updated.tonight, /Arte · Milano · Vengo da solo/);
+    assert.deepEqual(updated.events, []);
+    assert.equal(requests[0].path, '/web/garden/tonight');
+    assert.deepEqual(JSON.parse(requests[0].body), {enabled:true,solo:true,area:'',topic:'',
+        zone:Intl.DateTimeFormat().resolvedOptions().timeZone});
+    payload.tonight = null;
+    assert.equal((await run('tonight', '', false)).tonight, null);
+    assert.equal(JSON.parse(requests[2].body).enabled, false);
+});
+
+test('full dates support opt-in and withdrawal, solo-only vacancies allow a regular watch', async () => {
+    const {requests,run,payload} = page([
+        {...meeting, id:'full', remaining:0},
+        {...meeting, id:'solo', onlySolo:true, remaining:1}
+    ]);
+    const result = await run('list', '', false, 'explore');
+    const [solo,full] = result.events;
+    assert.equal(solo.wait.onlySolo, true);
+    assert.equal(solo.booking.onlySolo, true);
+    assert.equal(full.booking, null);
+    assert.equal(full.wait.watching, false);
+    await run('waitSolo', 'full', true);
+    assert.equal(requests[1].path, '/web/garden/events/full/waitlist');
+    assert.deepEqual(JSON.parse(requests[1].body), {enabled:true, solo:true});
+    payload.events[0].watching = true;
+    payload.events[0].watchSolo = true;
+    const agenda = await run('list', '', false, 'calendar');
+    assert.equal(agenda.events.length, 1);
+    assert.deepEqual(agenda.events[0].wait, {watching:true, solo:true, onlySolo:false});
+    await run('waitlist', 'full', false);
+    assert.deepEqual(JSON.parse(requests[4].body), {enabled:false,solo:false});
+    assert.equal((await run('waitlist','../room',true)).status,'update');
+    assert.ok(!requests.some(r => r.path.endsWith('/join')));
+});
+
+test('recent check-ins rank a returning group before similar interests and respect opt-out', async () => {
+    const {run,payload} = page([
+        {...meeting, id:'past', start:now-120*minute, joined:true, attended:true,series:'drawing'},
+        {...meeting, id:'cancelled', interest:'film', start:now-120*minute, attended:true,cancelled:true},
+        {...meeting, id:'old', interest:'music', start:now-31*86400000, attended:true},
+        {...meeting, id:'art', start:now+30*minute},
+        {...meeting, id:'group', start:now+40*minute, series:'drawing', reliability:{confirmed:3,dates:4}},
+        {...meeting, id:'film', start:now+21*minute,interest:'film'},
+        {...meeting, id:'music', start:now+20*minute,interest:'music'}
+    ]);
+    payload.interests = [];
+    const result = await run('list', '', false, 'explore');
+    assert.deepEqual(result.events.map(e => e.id), ['group','art','music','film']);
+    assert.match(result.events[0].label, /stesso gruppo/);
+    assert.match(result.events[0].reliability, /3 incontri su 4/);
+    assert.match(result.events[1].label, /Simile/);
+    assert.equal(result.events[1].reliability, null);
+    payload.suggestions = false;
+    const plain = await run('list', '', false, 'explore');
+    assert.deepEqual(plain.events.map(e => e.id), ['music','film','art','group']);
+    assert.doesNotMatch(JSON.stringify(plain), /stesso gruppo|Simile/);
 });

@@ -83,6 +83,9 @@
     }
 
     let leaving = false, checking = false;
+    function forgetMobileConsent() {
+        try { localStorage.removeItem('aphrodite.native.owner'); } catch { /* Storage may be disabled. */ }
+    }
     function clear() {
         try {
             window.DevicePrivacy?.clear?.();
@@ -119,6 +122,7 @@
         forgetLocal: () => cleanLocal(window.APHRODITE.meId),
         async deleted() {
             leaving = true;
+            forgetMobileConsent();
             clear();
             await Promise.race([
                 Promise.allSettled([window.aphroditePush?.disconnect(), cleanLocal(window.APHRODITE.meId)]),
@@ -134,6 +138,7 @@
                 await window.aphroditePush?.disconnect().catch(() => {});
                 const response = await fetch('/web/logout', { method: 'POST' });
                 if (!response.ok) throw new Error('Logout failed');
+                forgetMobileConsent();
                 clear();
                 location.replace('/login');
             } catch {
