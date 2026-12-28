@@ -57,6 +57,19 @@ jobs:
       - name: Package WAR
         run: mvn -B -ntp -DskipTests package
 
+  recovery:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Restore a disposable database, media and configuration snapshot
+        run: bash ops/backup/drill.sh
+      - name: Render redundant deployment and verify alert delivery
+        if: ${{ !cancelled() }}
+        run: sh ops/ha/verify.sh
+
   compose:
     # Keep the OS aligned with the Playwright browser build.
     runs-on: ubuntu-24.04
@@ -124,6 +137,14 @@ jobs:
         if: ${{ !cancelled() && matrix.topology == 'scaled' && steps.chromium.outcome == 'success' }}
         shell: bash
         run: node ops/browser-factors.mjs | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: Private notes, shared pins, offline reader and distributed secret chat
+        if: ${{ !cancelled() && matrix.topology == 'scaled' && steps.chromium.outcome == 'success' }}
+        shell: bash
+        run: node ops/browser-personal.mjs | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: Room collaboration, invitations and administrator roles
+        if: ${{ !cancelled() && matrix.topology == 'scaled' && steps.chromium.outcome == 'success' }}
+        shell: bash
+        run: node ops/browser-rooms.mjs | tee -a "$GITHUB_STEP_SUMMARY"
       - name: Mixed application workload through Nginx
         if: ${{ !cancelled() && matrix.topology == 'scaled' && steps.chromium.outcome == 'success' }}
         shell: bash

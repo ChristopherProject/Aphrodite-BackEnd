@@ -190,6 +190,7 @@
                 document.dispatchEvent(new CustomEvent('aphrodite-message-changed', { detail: msg }));
                 break;
             case 'room-changed':
+            case 'activity':
             case 'contact-requests':
             case 'chat-state':
             case 'chat-typing':

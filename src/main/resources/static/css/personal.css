@@ -1,0 +1,40 @@
+#openActivity { position:relative }
+#activityBadge {
+    position:absolute; top:0; right:0; padding:2px 5px; background:#6649ce; border:2px solid var(--surface);
+    font-size:11px; font-weight:700; color:white; border-radius:15px; line-height:1.2;
+}
+#personalDialog {
+    background:var(--surface); color:var(--text); max-height:85dvh; overflow:auto;
+    padding:20px; border:1px solid var(--border); border-radius:24px;
+    width:min(440px,94vw); box-shadow:0 20px 70px #17133140;
+}
+#personalDialog::backdrop { background:#17133170; backdrop-filter:blur(5px); }
+#personalDialog header, #personalItems article, #directPin:not([hidden]), #personalNote:not([hidden]) {
+    display:flex; gap:8px; align-items:center;
+}
+#personalDialog h2 { margin:0 auto 0 0; font-size:21px; }
+#personalDialog .icon-btn, #unpinMessage { font-size:24px; }
+.personal-tabs { display:flex; margin:14px 0; padding:4px; background:var(--bg); border-radius:15px; }
+.personal-tabs button, #personalItems button {
+    border:0; background:none; color:inherit; font:inherit; cursor:pointer; padding:10px; border-radius:12px;
+}
+.personal-tabs button { font-size:14px; flex:auto; padding:10px 5px; font-weight:600; }
+.personal-tabs [aria-pressed=true] { color:white; background:#664ad0; box-shadow:0 1px 5px #5940be44; }
+#personalNote textarea { border-radius:14px; padding:10px; background:var(--bg); border:1px solid var(--border); color:inherit; flex:1; min-width:0; font:inherit; resize:vertical; }
+#personalItems a, #personalItems article { border-bottom:1px solid var(--border); }
+#personalItems a { display:block; font-size:13px; padding:14px 12px; text-decoration:none; color:var(--text-secondary); }
+#personalItems strong { color:var(--text); margin-bottom:5px; display:block; font-size:14px; }
+#personalItems [data-unread=true] { border-left:3px solid var(--accent); background:#7960ff0c; }
+#personalItems article > :first-child { text-align:left; flex:1; font-size:14px; white-space:pre-wrap; overflow-wrap:anywhere; }
+#personalItems article button:last-child { font-size:21px; }
+#personalItems :is(a,button):hover { background:#7960ff1a; }
+#personalStatus:empty { display:none; }
+#personalOffline p, #personalStatus { font-size:14px; line-height:1.55; color:var(--text-secondary); }
+#directPin { padding:2px 12px; background:var(--surface); border-left:4px solid var(--accent); border-bottom:1px solid var(--border); }
+#jumpPin { flex:1; white-space:nowrap; text-overflow:ellipsis; overflow:hidden; min-width:0; text-align:left; }
+@media(max-width:375px) {
+    .sidebar-nav > .nav-link, .sidebar-footer > .nav-link { width:36px; }
+    .inbox-title h1 { font-size:21px; }
+    .inbox-title .icon-btn { width:34px; }
+    #personalDialog { padding:14px; }
+}

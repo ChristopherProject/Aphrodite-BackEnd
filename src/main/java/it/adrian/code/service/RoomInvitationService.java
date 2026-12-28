@@ -18,6 +18,9 @@ import java.awt.image.BufferedImage;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.net.URI;
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
 import java.security.SecureRandom;
 import java.time.Instant;
 import java.util.Base64;
@@ -44,6 +47,15 @@ public class RoomInvitationService {
     public void permissions(String actor, String room, String user, List<String> rights) {
         groups.grant(room, actor, user, rights);
         events.notifyRoom(room, true, null);
+    }
+
+    private String digest(String token) {
+        try {
+            byte[] hash = MessageDigest.getInstance("SHA-256").digest(token.getBytes(StandardCharsets.US_ASCII));
+            return Base64.getUrlEncoder().withoutPadding().encodeToString(hash);
+        } catch (NoSuchAlgorithmException unavailable) {
+            throw new IllegalStateException(unavailable);
+        }
     }
 
     private String qr(String link) {
@@ -79,7 +91,7 @@ public class RoomInvitationService {
         String link = origin + path + "#invite=" + room + "." + token;
         String png = qr(link);
         Date until = Date.from(Instant.now().plusSeconds(86_400));
-        Document invite = new Document("by", actor).append("token", token).append("expires", until);
+        Document invite = new Document("by", actor).append("digest", digest(token)).append("expires", until);
         if (db.getCollection(GROUPS).updateOne(eligible, set("invite", invite)).getMatchedCount() == 0) {
             throw ApiException.forbidden("cannot create invite");
         }
@@ -95,7 +107,7 @@ public class RoomInvitationService {
 
     private Bson valid(String room, String token) {
         if (token == null || !token.matches("[A-Za-z0-9_-]{43}")) throw expired();
-        return and(eq("_id", room), eq("invite.token", token), gt("invite.expires", new Date()));
+        return and(eq("_id", room), eq("invite.digest", digest(token)), gt("invite.expires", new Date()));
     }
 
     public Preview open(String actor, String room, String token, boolean join) {

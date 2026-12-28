@@ -153,13 +153,15 @@ public class GroupService {
 
     /***
      *
-     * @param callerId caller (must be owner)
+     * @param callerId owner or administrator with invitation permission
      * @param groupId target group
      * @param userId user to add
      */
     public void addMember(String callerId, String groupId, String userId) {
         Document doc = requireRight(callerId, groupId, "invite", null);
-        if (users.messageRelationship(callerId, userId).filter(pair -> !pair.blocked()).isEmpty()) {
+        String owner = doc.getString("owner_id");
+        if (users.messageRelationship(callerId, userId).filter(pair -> !pair.blocked()).isEmpty()
+                || !callerId.equals(owner) && users.messageRelationship(owner, userId).filter(pair -> !pair.blocked()).isEmpty()) {
             throw ApiException.badRequest("user unavailable");
         }
         if (groups.addMember(doc, userId, callerId)) notifier.notifyRoom(groupId, true, null);
@@ -168,7 +170,7 @@ public class GroupService {
 
     /***
      *
-     * @param callerId caller (must be owner; cannot remove themselves)
+     * @param callerId owner or administrator with member removal permission
      * @param groupId target group
      * @param userId user to remove
      */
@@ -199,7 +201,7 @@ public class GroupService {
 
     /***
      *
-     * @param callerId caller (must be owner)
+     * @param callerId owner or administrator with posting management permission
      * @param groupId target group
      * @param userId user whose write permission to set
      * @param allowed true to allow, false to mute
@@ -247,6 +249,8 @@ public class GroupService {
         for (Document d : messages.groupConversation(groupId, includeLegacy)) {
             d.remove("ballots");
             d.remove("room_choices");
+            Document file = d.get("room_file", Document.class);
+            if (file != null) file.remove("id");
             try { out.add(mapper.readTree(d.toJson())); } catch (Exception ignored) {}
         }
         return out;

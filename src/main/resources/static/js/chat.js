@@ -68,6 +68,7 @@
         restartRecovery();
         secretRead++;
         activePeerId = null;
+        window.Personal?.select(null);
         panel?.select(null, null);
         secretMode = false;
         stopRecording();
@@ -132,6 +133,8 @@
         messages.replaceChildren();
         chatStatus.hidden = true;
         messageInput.value = drafts.get(key()) || '';
+        window.AphroditeLocal?.bind(messageInput, key());
+        window.Personal?.select(secretMode ? null : activePeerId);
         sendBtn.disabled = pending.has(key());
         if (!secretMode) {
             const peer = activePeerId;
@@ -140,6 +143,7 @@
                 scheduleRecovery();
             }, entries => {
                 window.inbox?.history(peer, entries);
+                remember(entries);
                 panel?.afterRender();
             });
         }
@@ -237,6 +241,16 @@
         }
     }
 
+    function remember(entries) {
+        if (!activePeerId || secretMode || !window.AphroditeLocal?.enabled()) return;
+        const title = document.getElementById('activeName').textContent;
+        window.AphroditeLocal.remember('direct:' + activePeerId, title, entries.slice(-50)
+            .filter(({row}) => !row.expires_at && !row.media_url)
+            .map(({row}) => ({id:row._id, from:row.from === window.APHRODITE.meId ? window.t('ui.videoRoom.you') : title,
+                text:row.message, time:row.timestamp})), true);
+    }
+    document.addEventListener('save-offline', () => { if (direct) remember([...direct.entries.values()]); });
+
     function renderBubble(m) {
         const meId = window.APHRODITE.meId;
         const fromValue = (m.from && m.from.$oid) || m.from;
@@ -247,6 +261,7 @@
         const id = escapeHtml(m._id);
         const available = m.expires_at ? [] : m.document_size ? ['reply'] : ['reply', 'forward'];
         if (mine && !m.document_size && !m.expires_at) available.push('edit');
+        if (!m.expires_at && window.Personal) available.push('bookmark', 'pinMessage');
         available.push(mine ? 'delete' : 'report');
         const buttons = available.map(action =>
             `<button data-action="${action}" data-id="${id}">${window.t('ui.action.' + action)}</button>`).join('');
@@ -294,7 +309,9 @@
         const id = btn.dataset.id;
         const url = '/web/chat/message/' + encodeURIComponent(id);
         try {
-            if (btn.dataset.action === 'react') {
+            if (btn.dataset.action === 'bookmark' || btn.dataset.action === 'pinMessage') {
+                await window.Personal.mark(id, btn.dataset.action === 'pinMessage');
+            } else if (btn.dataset.action === 'react') {
                 return panel.react(id, btn.dataset.emoji);
             } else if (btn.dataset.action === 'reply') {
                 return panel.setQuote(history.entries.get(id)?.row);
@@ -345,6 +362,7 @@
                 }
                 panel?.schedule();
             }
+            window.AphroditeLocal?.clear(target, draft);
             if (drafts.get(target) === draft) drafts.delete(target);
             if (target === key() && messageInput.value === draft) messageInput.value = '';
         } catch {

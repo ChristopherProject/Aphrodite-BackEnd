@@ -1,0 +1,118 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: aphrodite
+spec:
+  replicas: 3
+  minReadySeconds: 10
+  strategy:
+    rollingUpdate: {maxUnavailable: 0, maxSurge: 1}
+  selector:
+    matchLabels: {component: aphrodite}
+  template:
+    metadata:
+      labels: {component: aphrodite}
+    spec:
+      automountServiceAccountToken: false
+      terminationGracePeriodSeconds: 65
+      topologySpreadConstraints:
+        - maxSkew: 1
+          topologyKey: kubernetes.io/hostname
+          whenUnsatisfiable: DoNotSchedule
+          labelSelector: {matchLabels: {component: aphrodite}}
+        - maxSkew: 1
+          topologyKey: topology.kubernetes.io/zone
+          whenUnsatisfiable: DoNotSchedule
+          labelSelector: {matchLabels: {component: aphrodite}}
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        seccompProfile: {type: RuntimeDefault}
+      containers:
+        - name: app
+          image: registry.example.invalid/aphrodite:replace-me
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities: {drop: ["ALL"]}
+          resources:
+            requests: {cpu: 500m, memory: 768Mi}
+            limits: {memory: 1536Mi}
+          ports:
+            - {name: http, containerPort: 8080}
+            - {name: management, containerPort: 9091}
+          envFrom:
+            - configMapRef: {name: deployment-settings}
+            - secretRef: {name: application-integrations}
+          env:
+            - {name: SPRING_PROFILES_ACTIVE, value: prod}
+            - {name: APHRODITE_PORT, value: "8080"}
+            - {name: MANAGEMENT_SERVER_ADDRESS, value: "0.0.0.0"}
+            - {name: APHRODITE_ALLOWED_HOSTS, value: "$(PUBLIC_HOST)"}
+            - {name: APHRODITE_PASSKEY_ORIGIN, value: "https://$(PUBLIC_HOST)"}
+            - {name: APHRODITE_PASSKEY_RP_ID, value: "$(PUBLIC_HOST)"}
+            - {name: APHRODITE_TRUSTED_PROXY_CIDRS, value: "$(TRUSTED_EDGE_CIDRS)"}
+            - {name: APHRODITE_COOKIE_SECURE, value: "true"}
+            - {name: APHRODITE_REQUIRE_TLS, value: "true"}
+            - {name: APHRODITE_CHAT_REDIS_ENABLED, value: "true"}
+            - {name: APHRODITE_CALLS_REDIS_ENABLED, value: "true"}
+            - {name: SPRING_DATA_REDIS_SSL_ENABLED, value: "true"}
+            - {name: SPRING_DATA_REDIS_CONNECT_TIMEOUT, value: "3s"}
+            - {name: SPRING_DATA_REDIS_TIMEOUT, value: "4s"}
+            - name: SPRING_DATA_REDIS_PASSWORD
+              valueFrom:
+                secretKeyRef: {name: data-auth, key: redis-password}
+            - name: SPRING_DATA_REDIS_SENTINEL_PASSWORD
+              valueFrom:
+                secretKeyRef: {name: data-auth, key: sentinel-password}
+            - name: MONGO_USERINFO
+              valueFrom:
+                secretKeyRef: {name: data-auth, key: mongo-userinfo}
+            - name: MONGO_URI
+              value: "mongodb://$(MONGO_USERINFO)@$(MONGO_MEMBERS)/$(MONGO_DATABASE)?authSource=admin&tls=true&replicaSet=$(MONGO_REPLICA_SET)&retryWrites=true&w=majority&maxPoolSize=60"
+            - name: APHRODITE_JWT_SECRET
+              valueFrom:
+                secretKeyRef: {name: identity-keys, key: jwt}
+            - name: APHRODITE_TOTP_KEY
+              valueFrom:
+                secretKeyRef: {name: identity-keys, key: totp}
+          startupProbe:
+            httpGet: {path: /internal/health/liveness, port: management}
+            periodSeconds: 5
+            failureThreshold: 48
+          livenessProbe:
+            httpGet: {path: /internal/health/liveness, port: management}
+            periodSeconds: 10
+            timeoutSeconds: 4
+          readinessProbe:
+            httpGet: {path: /internal/health/readiness, port: management}
+            periodSeconds: 5
+            timeoutSeconds: 4
+            failureThreshold: 2
+          lifecycle:
+            preStop:
+              exec: {command: ["sleep", "8"]}
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata: {name: aphrodite}
+spec:
+  minAvailable: 2
+  selector: {matchLabels: {component: aphrodite}}
+---
+apiVersion: v1
+kind: Service
+metadata: {name: aphrodite}
+spec:
+  selector: {component: aphrodite}
+  ports:
+    - {name: http, port: 8080, targetPort: http}
+---
+apiVersion: v1
+kind: Service
+metadata: {name: aphrodite-peers}
+spec:
+  clusterIP: None
+  publishNotReadyAddresses: true
+  selector: {component: aphrodite}
+  ports:
+    - {name: metrics, port: 9091, targetPort: management}

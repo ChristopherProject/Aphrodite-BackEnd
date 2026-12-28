@@ -17,11 +17,12 @@ import org.bson.Document;
 import org.bson.conversions.Bson;
 import org.bson.types.ObjectId;
 import org.springframework.context.ApplicationEventPublisher;
+import org.springframework.core.io.AbstractResource;
+import org.springframework.core.io.Resource;
 import org.springframework.stereotype.Service;
 import org.springframework.web.multipart.MultipartFile;
 
-import java.io.ByteArrayInputStream;
-import java.io.ByteArrayOutputStream;
+import java.io.InputStream;
 import java.io.IOException;
 import java.util.ArrayList;
 import java.util.Collections;
@@ -130,10 +131,11 @@ public class RoomContentService {
         try {
             Document group = groups.findById(room).orElseThrow();
             Set<String> members = new HashSet<>(group.getList("members", String.class));
-            for (Document user : db.getCollection(USERS).find(in("username", names)).projection(Projections.include("_id"))) {
+            Bson available = and(in("username", names), ne("enemies", actor), ne("banned", true),
+                    nin("_id", users.getBlocked(actor)), exists("deleting", false));
+            for (Document user : db.getCollection(USERS).find(available).projection(Projections.include("_id"))) {
                 String peer = user.getString("_id");
-                if (!peer.equals(actor) && members.contains(peer)
-                        && users.messageRelationship(actor, peer).filter(pair -> !pair.blocked()).isPresent()) {
+                if (!peer.equals(actor) && members.contains(peer)) {
                     publisher.publishEvent(new RoomMention(peer, actor, room, id, Boolean.TRUE.equals(group.getBoolean("is_channel"))));
                 }
             }
@@ -253,7 +255,7 @@ public class RoomContentService {
     private static final Set<String> TYPES = Set.of("image/jpeg", "image/png", "video/mp4", "audio/mp4",
             "audio/mpeg", "audio/webm", "audio/ogg");
     private static final String DOWNLOAD = "application/octet-stream";
-    public record Attachment(String name, String type, byte[] bytes) {}
+    public record Attachment(String name, String type, Resource resource) {}
 
     public String upload(String actor, String room, MultipartFile upload) throws IOException {
         access(actor, room, true);
@@ -270,24 +272,27 @@ public class RoomContentService {
             case "audio/mp3" -> "audio/mpeg";
             default -> type;
         };
-        byte[] bytes = upload.getBytes();
         if (document) {
-            DirectDocumentService.validate(name, bytes);
+            DirectDocumentService.validate(name, upload.getBytes());
             type = DOWNLOAD;
         } else {
             if (!TYPES.contains(type)) throw ApiException.badRequest("unsupported media type");
-            MediaMagicValidator.assertMatches(bytes, type);
+            try (InputStream probe = upload.getInputStream()) {
+                MediaMagicValidator.assertMatches(probe.readNBytes(16), type);
+            }
             if (name == null || name.isBlank() || name.length() > 180 || name.matches("(?s).*[\\p{Cntrl}/\\\\].*")) {
                 name = type.substring(0, type.indexOf('/'));
             }
         }
         var bucket = GridFSBuckets.create(db, BUCKET);
         var metadata = new Document("owner", actor).append("room", room);
-        ObjectId object = bucket.uploadFromStream("attachment", new ByteArrayInputStream(bytes),
-                new GridFSUploadOptions().metadata(metadata));
+        ObjectId object;
+        try (InputStream stream = upload.getInputStream()) {
+            object = bucket.uploadFromStream("attachment", stream, new GridFSUploadOptions().metadata(metadata));
+        }
         try {
             access(actor, room, true);
-            Document file = new Document("type", type).append("size", bytes.length).append("id", object);
+            Document file = new Document("type", type).append("size", upload.getSize()).append("id", object);
             return insert(actor, room, name, new Document("room_file", file));
         } catch (RuntimeException failed) {
             if (messages().find(eq("room_file.id", object)).projection(Projections.include("_id")).first() == null) {
@@ -302,9 +307,18 @@ public class RoomContentService {
         Document row = message(room, id);
         var file = row.get("room_file", Document.class);
         if (file == null) throw ApiException.notFound("attachment not found");
-        var output = new ByteArrayOutputStream(file.getInteger("size"));
-        GridFSBuckets.create(db, BUCKET).downloadToStream(file.getObjectId("id"), output);
-        return new Attachment(crypto.decrypt(row.getString("message")), file.getString("type"), output.toByteArray());
+        var bucket = GridFSBuckets.create(db, BUCKET);
+        ObjectId key = file.getObjectId("id");
+        var stored = bucket.find(eq("_id", key)).first();
+        if (stored == null) throw ApiException.notFound("attachment not found");
+        // Spring's resource converter handles Range requests for audio/video. Read GridFS chunks
+        // on demand so seeking in a long video doesn't allocate the entire file per request.
+        Resource resource = new AbstractResource() {
+            @Override public String getDescription() { return "Room attachment"; }
+            @Override public long contentLength() { return stored.getLength(); }
+            @Override public InputStream getInputStream() { return bucket.openDownloadStream(key); }
+        };
+        return new Attachment(crypto.decrypt(row.getString("message")), file.getString("type"), resource);
     }
 
     public static void eraseUser(MongoDatabase db, String id) {

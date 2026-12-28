@@ -245,6 +245,7 @@
     border-radius: 21px;
     box-shadow: 0 4px 18px #40377714;
 }
+#roomTools [hidden] { display: none !important; }
 #roomToolbar, #roomReply, #roomMentions {
     display: flex;
     align-items: center;

@@ -76,10 +76,10 @@ try {
     const manifest = await a.request.get(alice.origin + '/manifest.webmanifest');
     assert.equal((await manifest.json()).display, 'standalone');
     const cachedPaths = await a.evaluate(async () => {
-        const cache = await caches.open('aphrodite-offline-v1');
+        const cache = await caches.open('aphrodite-offline-v2');
         return (await cache.keys()).map(request => new URL(request.url).pathname).sort();
     });
-    assert.deepEqual(cachedPaths, ['/images/aphrodite-192.png', '/offline.html']);
+    assert.deepEqual(cachedPaths, ['/images/aphrodite-192.png', '/js/local-history.js', '/offline.html']);
     await a.context().setOffline(true);
     const offline = await a.reload({waitUntil:'domcontentloaded'});
     assert.equal(offline.fromServiceWorker(), true, 'Worker must handle the offline navigation');

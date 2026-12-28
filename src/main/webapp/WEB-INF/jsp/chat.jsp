@@ -8,6 +8,9 @@
         <header class="inbox">
             <div class="inbox-title">
                 <h1><spring:message code='ui.title.app'/></h1>
+                <button type="button" class="icon-btn" id="openSaved" title="<spring:message code='ui.personal.saved'/>" aria-label="<spring:message code='ui.personal.saved'/>">
+                    <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 4a1 1 0 0 1 1-1h12a1 1 0 0 1 1 1v17l-7-5-7 5z"/></svg>
+                </button>
                 <button type="button" class="icon-btn" id="searchEverywhere" title="<spring:message code='ui.direct.global'/>" aria-label="<spring:message code='ui.direct.global'/>"><svg class="icon" aria-hidden="true"><use href="#i-search"/></svg></button>
                 <button type="button" class="icon-btn" id="manageFolders" title="<spring:message code='ui.direct.folders'/>" aria-label="<spring:message code='ui.direct.folders'/>"><svg class="icon" aria-hidden="true"><use href="#i-folder"/></svg></button>
                 <button type="button" class="icon-btn" id="newChat" aria-pressed="false" title="<spring:message code='ui.chat.new'/>" aria-label="<spring:message code='ui.chat.new'/>"><svg class="icon" aria-hidden="true"><use href="#i-write"/></svg></button>
@@ -90,6 +93,10 @@
             <div id="matches" aria-live="polite"></div>
             <button id="moreMatches" type="button" class="link" hidden><spring:message code='ui.direct.more'/></button>
         </section>
+        <div id="directPin" hidden>
+            <button type="button" class="link" id="jumpPin"></button>
+            <button type="button" class="icon-btn" id="unpinMessage" aria-label="<spring:message code='ui.personal.unpin'/>">×</button>
+        </div>
         <button id="olderMessages" type="button" class="link" hidden><spring:message code='ui.chat.older'/></button>
         <div class="messages" id="messages"></div>
         <div id="chatStatus" role="status" hidden></div>

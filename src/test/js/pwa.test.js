@@ -50,10 +50,10 @@ test('a notification focuses the existing chat and selects the right peer', asyn
     assert.deepEqual(sw.opened, []);
 });
 
-test('install caches the offline notice and brand icon only', async () => {
+test('install caches only the public offline reader and brand icon', async () => {
     const sw = worker();
     await sw.fire('install');
-    assert.deepEqual(sw.cached, ['/offline.html', '/images/aphrodite-192.png']);
+    assert.deepEqual(sw.cached, ['/offline.html', '/images/aphrodite-192.png', '/js/local-history.js']);
     for (const pathname of ['/web/chat/inbox', '/web/events', '/media/image.png']) {
         await sw.fire('fetch', { request: { url: 'https://app.example.org' + pathname, method: 'GET', mode: 'cors' },
             respondWith: () => assert.fail('API and private media should pass through') });

@@ -1,0 +1,28 @@
+# All data lives only in this isolated disposable project. No host paths or exposed ports.
+services:
+  source:
+    image: mongo:7.0.16
+    healthcheck: &ready
+      test: ["CMD", "mongosh", "--quiet", "--eval", "quit(db.adminCommand({ping:1}).ok === 1 ? 0 : 1)"]
+      interval: 3s
+      timeout: 10s
+      retries: 20
+  destination:
+    image: mongo:7.0.16
+    healthcheck: *ready
+  objects:
+    image: adobe/s3mock:5.2.3
+    environment:
+      COM_ADOBE_TESTING_S3MOCK_STORE_INITIAL_BUCKETS: "aphrodite-fixture,aphrodite-restore-drill"
+  exercise:
+    build: .
+    entrypoint: ["bash", "/opt/backup/exercise.sh"]
+    depends_on:
+      source: {condition: service_healthy}
+      destination: {condition: service_healthy}
+      objects: {condition: service_started}
+    tmpfs:
+      - /exercise:mode=0700
+networks:
+  default:
+    internal: true

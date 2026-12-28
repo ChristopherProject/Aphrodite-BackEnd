@@ -5,7 +5,7 @@ import it.adrian.code.service.RoomInvitationService;
 import it.adrian.code.web.security.AuthUser;
 import it.adrian.code.web.security.AuthenticatedUser;
 import lombok.RequiredArgsConstructor;
-import org.springframework.core.io.ByteArrayResource;
+import org.springframework.core.io.Resource;
 import org.springframework.http.CacheControl;
 import org.springframework.http.ContentDisposition;
 import org.springframework.http.HttpHeaders;
@@ -95,7 +95,7 @@ public class WebRoomActionsController {
     }
 
     @GetMapping("/attachment/{id}")
-    public ResponseEntity<ByteArrayResource> download(@AuthUser AuthenticatedUser caller,
+    public ResponseEntity<Resource> download(@AuthUser AuthenticatedUser caller,
                                                        @PathVariable String room, @PathVariable String id) {
         var file = content.download(caller.userId(), room, id);
         var type = MediaType.parseMediaType(file.type());
@@ -103,6 +103,6 @@ public class WebRoomActionsController {
                 ? ContentDisposition.attachment() : ContentDisposition.inline();
         return ResponseEntity.ok().cacheControl(CacheControl.noStore()).contentType(type)
                 .header(HttpHeaders.CONTENT_DISPOSITION, disposition.filename(file.name(), StandardCharsets.UTF_8).build().toString())
-                .body(new ByteArrayResource(file.bytes()));
+                .body(file.resource());
     }
 }

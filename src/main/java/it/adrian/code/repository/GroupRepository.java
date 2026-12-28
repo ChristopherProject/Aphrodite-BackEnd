@@ -8,6 +8,7 @@ import com.mongodb.client.model.Indexes;
 import com.mongodb.client.model.Projections;
 import com.mongodb.client.model.Updates;
 import it.adrian.code.util.IdGenerator;
+import it.adrian.code.web.exception.ApiException;
 import it.adrian.code.util.TimeUtil;
 import lombok.extern.slf4j.Slf4j;
 import org.bson.Document;
@@ -147,18 +148,23 @@ public class GroupRepository {
     }
 
     public void grant(String groupId, String caller, String user, List<String> rights) {
-        if (rights == null || rights.size() > RIGHTS.size() || !RIGHTS.containsAll(rights) || caller.equals(user)) {
-            throw it.adrian.code.web.exception.ApiException.badRequest("invalid administrator selection");
+        if (rights == null || rights.size() > RIGHTS.size() || rights.stream().anyMatch(k -> k == null || !RIGHTS.contains(k)) || caller.equals(user)) {
+            throw ApiException.badRequest("invalid administrator selection");
         }
-        List<Bson> changes = new ArrayList<>();
+        Document changes = new Document();
         for (String key : RIGHTS) {
             String path = "grants." + key;
-            changes.add(rights.contains(key) ? Updates.addToSet(path, user) : Updates.pull(path, user));
+            Document current = new Document("$ifNull", List.of("$" + path, List.of()));
+            changes.append(path, new Document(rights.contains(key) ? "$setUnion" : "$setDifference",
+                    List.of(current, new Document("$literal", List.of(user)))));
         }
-        if (!rights.contains("invite")) changes.add(Updates.unset("invite"));
+        if (!rights.contains("invite")) {
+            Document issued = new Document("$eq", List.of("$invite.by", new Document("$literal", user)));
+            changes.append("invite", new Document("$cond", List.of(issued, "$$REMOVE", "$invite")));
+        }
         Bson eligible = Filters.and(owned(groupId, caller), Filters.eq("members", user));
-        if (groups.updateOne(eligible, Updates.combine(changes)).getMatchedCount() != 1) {
-            throw it.adrian.code.web.exception.ApiException.forbidden("only owner can delegate to current members");
+        if (groups.updateOne(eligible, List.of(new Document("$set", changes))).getMatchedCount() != 1) {
+            throw ApiException.forbidden("only owner can delegate to current members");
         }
     }
 

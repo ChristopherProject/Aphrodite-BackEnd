@@ -49,6 +49,7 @@ window.AphroditeRoomActions = ({current, refresh, liveEnd, showMembers, notice, 
     function clearReply(room) {
         if (room) room.reply = null;
         response.hidden = true;
+        if (!field.value) suggestions.hidden = true;
         response.querySelector('span').textContent = '';
     }
     get('roomCancelReply').onclick = () => clearReply(current());
@@ -236,7 +237,12 @@ window.AphroditeRoomActions = ({current, refresh, liveEnd, showMembers, notice, 
             };
             recorder.onerror = () => { if (voice === session) { finish(); fail(room); } };
             recorder.start();
-            session.timer = setTimeout(() => { if (voice === session) finish(true); }, 300000);
+            session.timer = setTimeout(() => {
+                if (voice === session) {
+                    finish();
+                    notice('ui.roomTools.failed');
+                }
+            }, 300000);
             cancel.hidden = false;
             record.setAttribute('aria-pressed','true');
             record.setAttribute('aria-label',t('stop'));

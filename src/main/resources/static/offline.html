@@ -2,8 +2,9 @@
 <html lang="it"><head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Aphrodite · Offline</title>
-<style>body{display:grid;place-items:center;min-height:100dvh;background:#f1eeff;color:#262448;font:16px system-ui;margin:0}main{padding:24px;text-align:center}img{border-radius:24px}a{display:inline-block;padding:12px 24px;color:white;background:#5847d0;border-radius:20px;text-decoration:none}</style>
+<style>body{display:grid;place-items:center;min-height:100dvh;background:#f1eeff;color:#262448;font:16px system-ui;margin:0}main{padding:24px;text-align:center}img{border-radius:24px}a{display:inline-block;padding:12px 24px;color:white;background:#5847d0;border-radius:20px;text-decoration:none}main{max-width:min(620px,90vw);box-sizing:border-box}section,details{text-align:left}details{background:#fff;margin:12px 0;padding:16px;border-radius:20px;overflow-wrap:anywhere}summary{cursor:pointer;font-weight:600}details p{border-top:1px solid #eeebfc;padding-top:10px;white-space:pre-wrap}small{display:block;color:#71669d;margin-bottom:5px}button{border:none;background:none;color:#5143af;cursor:pointer}</style>
 </head><body><main>
 <img width="86" height="86" src="/images/aphrodite-192.png" alt="">
-<h1>Aphrodite</h1><p>Sei offline. Riconnettiti per aprire i messaggi.</p><a href="/chat">Riprova</a>
-</main></body></html>
+<h1>Aphrodite</h1><p>Sei offline. Riconnettiti per ricevere nuovi messaggi.</p><a href="/chat">Riprova</a>
+<section id="offlineHistory" hidden><h2>Conversazioni recenti</h2><p>Copie locali degli ultimi 7 giorni. I messaggi potrebbero essere cambiati.</p><button id="forgetLocal">Cancella copie offline</button></section>
+</main><script src="/js/local-history.js"></script></body></html>

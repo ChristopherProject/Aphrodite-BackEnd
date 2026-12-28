@@ -221,6 +221,15 @@
         return node;
     }
 
+    function archive(room, page, replace) {
+        window.AphroditeLocal?.remember('room:' + room.id, get('roomTitle').textContent,
+            page.items.map(m => ({id: m._id, from: page.authors[m.from] || t('ui.people.former'), text: m.message, time: m.timestamp})),
+            replace);
+    }
+    document.addEventListener('save-offline', () => {
+        if (active?.latestPage) archive(active, active.latestPage, true);
+    });
+
     function render(room, page, prepend) {
         const scroll = messages.scrollTop;
         const follow = !prepend && messages.scrollHeight - messages.clientHeight - scroll < 48;
@@ -232,8 +241,9 @@
             return { row, node: bubble(row, page.authors) };
         });
         room.permissionsChanged = false;
-        window.AphroditeLocal?.remember('room:' + room.id, get('roomTitle').textContent,
-            page.items.map(m => ({id: m._id, from: page.authors[m.from] || t('ui.people.former'), text: m.message, time: m.timestamp})));
+        const head = !prepend && !room.focusId;
+        if (head) room.latestPage = page;
+        archive(room, page, head);
         if (prepend) {
             messages.prepend(...incoming.map(item => item.node));
             room.rows.unshift(...incoming);
@@ -251,7 +261,15 @@
             room.rows = keep.concat(incoming);
             room.head = page.items;
             room.initialized = true;
-            messages.replaceChildren(...room.rows.map(item => item.node));
+            const nodes = room.rows.map(item => item.node);
+            if (tools && previous.size) {
+                // Keep media elements attached while chat updates arrive so playback continues.
+                const live = new Set(nodes);
+                for (const child of [...messages.children]) if (!live.has(child)) child.remove();
+                nodes.forEach((node, i) => {
+                    if (messages.children[i] !== node) messages.insertBefore(node, messages.children[i] || null);
+                });
+            } else messages.replaceChildren(...nodes);
             messages.scrollTop = follow ? messages.scrollHeight : scroll;
         }
         notice(room.rows.length ? null : 'ui.rooms.empty');
@@ -350,6 +368,7 @@
             latest.classList.add('room-unread');
             if (tools) room.forceFocus = true;
         }
+        if (detail.roster) room.names = null;
         if (detail.roster && members.open && !room.saving) showMembers(room, true);
         if (room.live || (!detail.roster && document.hidden)) return;
         // Coalesce bursts without postponing delivery during an active conversation.
@@ -397,7 +416,7 @@
             });
             if (drafts.get(room.id) === draft) drafts.delete(room.id);
             if (room.id === active?.id ? input.value === draft : !drafts.has(room.id)) {
-                window.AphroditeLocal?.clear('room:' + room.id);
+                window.AphroditeLocal?.clear('room:' + room.id, draft);
             }
             if (room.id === active?.id) {
                 if (input.value === draft) input.value = '';
