@@ -7,6 +7,38 @@ import { makePair } from './test-pair.mjs';
 
 const overlay = '.call-overlay.open[data-mode="audio"]';
 const expectRelay = process.env.APHRODITE_TEST_EXPECT_RELAY === 'true';
+const mobile = { width: 390, height: 844 };
+const draft = 'Unsent draft for the mobile caller';
+
+async function fitsMobile(page, selector) {
+    const item = page.locator(selector);
+    await item.waitFor();
+    const box = await item.boundingBox();
+    assert.ok(box && box.x >= -1 && box.x + box.width <= mobile.width + 1,
+        selector + ' must fit the mobile viewport');
+}
+
+async function dialFromChat(page, peerId) {
+    await page.setViewportSize(mobile);
+    const search = page.locator('#contactSearch');
+    const contact = page.locator('#chatList .contact[data-user-id="' + peerId + '"] .contact-name');
+    const input = page.locator('#messageInput');
+    await contact.waitFor();
+    await fitsMobile(page, '#chatList');
+    await search.fill('definitely-no-such-contact');
+    await contact.waitFor({ state: 'hidden' });
+    await search.clear();
+    await contact.click();
+    await input.fill(draft);
+    await page.locator('#backToList').click();
+    await contact.waitFor();
+    await contact.click();
+    await fitsMobile(page, '#chatPane');
+    assert.equal(await input.inputValue(), draft, 'Reopening a chat must preserve its draft');
+    const dial = '#chatHeader button[data-call-user="' + peerId + '"][data-call-mode="audio"]';
+    await fitsMobile(page, dial);
+    await page.locator(dial).click();
+}
 
 async function prepare(page, frequency) {
     await page.evaluate(hz => {
@@ -115,12 +147,15 @@ try {
     const callerHz = 613;
     const calleeHz = 1039;
     await Promise.all([prepare(a, callerHz), prepare(b, calleeHz)]);
-    await a.locator('#chatList button[data-call-user="' + bob.id + '"][data-call-mode="audio"]').click();
+    await dialFromChat(a, bob.id);
     const answer = b.locator(overlay + '[data-state="incoming"] #acceptBtn');
     await answer.waitFor();
     assert.equal(await b.evaluate(() => window.voiceTest.captures.length), 0, 'No capture before acceptance');
     await answer.click();
     await Promise.all([a, b].map(p => p.locator(overlay + '[data-state="in-call"]').waitFor()));
+    await fitsMobile(a, overlay + ' .call-card');
+    await fitsMobile(a, '#muteBtn');
+    await fitsMobile(a, '#hangupBtn');
     const [caller, callee] = await Promise.all([listen(a, calleeHz), listen(b, callerHz)]);
     await a.locator('#muteBtn').click();
     const [muted] = await Promise.all([listen(b, callerHz, true), listen(a, calleeHz)]);
@@ -128,8 +163,9 @@ try {
     const resumed = await listen(b, callerHz);
     await b.locator('#hangupBtn').click();
     await Promise.all([released(a), released(b)]);
+    assert.equal(await a.locator('#messageInput').inputValue(), draft, 'Hanging up must preserve the draft');
     console.log('VOICE_OK', JSON.stringify({
-        caller, callee, mutedPeakDb: muted.peakDb, resumedDb: resumed.remoteDb, released: true
+        mobile, caller, callee, mutedPeakDb: muted.peakDb, resumedDb: resumed.remoteDb, released: true
     }));
 } finally {
     await browser.close();

@@ -1,55 +1,96 @@
-<%@ taglib prefix="spring" uri="http://www.springframework.org/tags" %>
-<%@ taglib prefix="c" uri="jakarta.tags.core" %>
 <%@ taglib prefix="fn" uri="jakarta.tags.functions" %>
-<c:set var="nav" value="${pageContext.request.servletPath}"/>
+<%@ include file="icons.jspf" %>
+<c:set var="nav" value="${requestScope['jakarta.servlet.forward.request_uri']}"/>
 <aside class="sidebar">
-    <div class="sidebar-header">
-        <span class="brand"><spring:message code="ui.title.app"/></span>
-        <button type="button" class="logout-btn" data-logout title="<spring:message code='ui.menu.logout'/>">⏻</button>
-    </div>
+    <a class="brand" href="/chat" aria-label="Aphrodite"><svg class="icon" aria-hidden="true"><use href="#i-shell"/></svg></a>
     <nav class="sidebar-nav">
-        <a href="/chat" class="nav-link${nav == '/chat' ? ' active' : ''}">
-            <c:choose><c:when test="${not empty icons['chat']}"><img src="${icons['chat']}" class="nav-icon" alt=""></c:when><c:otherwise>💬</c:otherwise></c:choose>
-            <spring:message code="ui.menu.chat"/>
+        <a href="/chat" class="nav-link${nav == '/chat' ? ' active' : ''}"
+           title="<spring:message code='ui.menu.chat'/>" aria-label="<spring:message code='ui.menu.chat'/>">
+            <c:choose>
+                <c:when test="${not empty icons['chat']}"><img src="<c:out value="${icons['chat']}"/>" class="nav-icon" alt=""></c:when>
+                <c:otherwise><svg class="icon" aria-hidden="true"><use href="#i-chat"/></svg></c:otherwise>
+            </c:choose>
         </a>
-        <a href="/feed" class="nav-link${nav == '/feed' ? ' active' : ''}">
-            <c:choose><c:when test="${not empty icons['feed']}"><img src="${icons['feed']}" class="nav-icon" alt=""></c:when><c:otherwise>📰</c:otherwise></c:choose>
-            <spring:message code="ui.menu.feed"/>
+        <a href="/feed" class="nav-link${nav == '/feed' ? ' active' : ''}"
+           title="<spring:message code='ui.menu.feed'/>" aria-label="<spring:message code='ui.menu.feed'/>">
+            <c:choose>
+                <c:when test="${not empty icons['feed']}"><img src="<c:out value="${icons['feed']}"/>" class="nav-icon" alt=""></c:when>
+                <c:otherwise><svg class="icon" aria-hidden="true"><use href="#i-feed"/></svg></c:otherwise>
+            </c:choose>
         </a>
-        <a href="/groups" class="nav-link${nav == '/groups' ? ' active' : ''}">
-            <c:choose><c:when test="${not empty icons['groups']}"><img src="${icons['groups']}" class="nav-icon" alt=""></c:when><c:otherwise>👥</c:otherwise></c:choose>
-            <spring:message code="ui.menu.groups"/>
+        <a href="/groups" class="nav-link${nav == '/groups' ? ' active' : ''}"
+           title="<spring:message code='ui.menu.groups'/>" aria-label="<spring:message code='ui.menu.groups'/>">
+            <c:choose>
+                <c:when test="${not empty icons['groups']}"><img src="<c:out value="${icons['groups']}"/>" class="nav-icon" alt=""></c:when>
+                <c:otherwise><svg class="icon" aria-hidden="true"><use href="#i-groups"/></svg></c:otherwise>
+            </c:choose>
         </a>
-        <a href="/channels" class="nav-link${nav == '/channels' ? ' active' : ''}">
-            <c:choose><c:when test="${not empty icons['channels']}"><img src="${icons['channels']}" class="nav-icon" alt=""></c:when><c:otherwise>📢</c:otherwise></c:choose>
-            <spring:message code="ui.menu.channels"/>
+        <a href="/channels" class="nav-link${nav == '/channels' ? ' active' : ''}"
+           title="<spring:message code='ui.menu.channels'/>" aria-label="<spring:message code='ui.menu.channels'/>">
+            <c:choose>
+                <c:when test="${not empty icons['channels']}"><img src="<c:out value="${icons['channels']}"/>" class="nav-icon" alt=""></c:when>
+                <c:otherwise><svg class="icon" aria-hidden="true"><use href="#i-channels"/></svg></c:otherwise>
+            </c:choose>
         </a>
-        <a href="/profile" class="nav-link${nav == '/profile' ? ' active' : ''}">
-            <c:choose><c:when test="${not empty icons['profile']}"><img src="${icons['profile']}" class="nav-icon" alt=""></c:when><c:otherwise>👤</c:otherwise></c:choose>
-            <spring:message code="ui.menu.profile"/>
-        </a>
-        <a href="/enemies" class="nav-link${nav == '/enemies' ? ' active' : ''}">
-            <c:choose><c:when test="${not empty icons['blocked']}"><img src="${icons['blocked']}" class="nav-icon" alt=""></c:when><c:otherwise>🚫</c:otherwise></c:choose>
-            <spring:message code="ui.menu.blocked"/>
-        </a>
-        <a href="/settings" class="nav-link${nav == '/settings' ? ' active' : ''}">
-            <c:choose><c:when test="${not empty icons['settings']}"><img src="${icons['settings']}" class="nav-icon" alt=""></c:when><c:otherwise>⚙</c:otherwise></c:choose>
-            <spring:message code="ui.menu.settings"/>
-        </a>
-        <c:if test="${currentUser != null && currentUser.role() == 'admin'}">
-            <a href="/admin" class="nav-link${fn:startsWith(nav, '/admin') && nav != '/admin/assets' ? ' active' : ''}">
-                <c:choose><c:when test="${not empty icons['admin']}"><img src="${icons['admin']}" class="nav-icon" alt=""></c:when><c:otherwise>🛡</c:otherwise></c:choose>
-                <spring:message code="ui.menu.admin"/>
-            </a>
-            <a href="/admin/assets" class="nav-link${nav == '/admin/assets' ? ' active' : ''}">🎨 <spring:message code="ui.admin.assets.title"/></a>
-        </c:if>
     </nav>
     <div class="sidebar-footer">
-        <select class="lang-select" onchange="window.location='?lang='+this.value">
-            <option value="it">🇮🇹 Italiano</option>
-            <option value="en">🇬🇧 English</option>
-            <option value="ru">🇷🇺 Русский</option>
-        </select>
+        <a href="/settings" class="nav-link${nav == '/settings' ? ' active' : ''}"
+           title="<spring:message code='ui.menu.settings'/>" aria-label="<spring:message code='ui.menu.settings'/>">
+            <c:choose>
+                <c:when test="${not empty icons['settings']}"><img src="<c:out value="${icons['settings']}"/>" class="nav-icon" alt=""></c:when>
+                <c:otherwise><svg class="icon" aria-hidden="true"><use href="#i-settings"/></svg></c:otherwise>
+            </c:choose>
+        </a>
+        <details class="account">
+            <summary title="<spring:message code='ui.menu.profile'/>" aria-label="<spring:message code='ui.menu.profile'/>">
+                <c:choose>
+                    <c:when test="${not empty me.profile_pic}"><img class="avatar" src="<c:out value='${me.profile_pic}'/>" alt=""></c:when>
+                    <c:otherwise><svg class="icon" aria-hidden="true"><use href="#i-profile"/></svg></c:otherwise>
+                </c:choose>
+            </summary>
+            <div class="account-menu">
+                <a href="/profile" class="nav-link${nav == '/profile' ? ' active' : ''}"
+                   title="<spring:message code='ui.menu.profile'/>" aria-label="<spring:message code='ui.menu.profile'/>">
+                    <c:choose>
+                        <c:when test="${not empty icons['profile']}"><img src="<c:out value="${icons['profile']}"/>" class="nav-icon" alt=""></c:when>
+                        <c:otherwise><svg class="icon" aria-hidden="true"><use href="#i-profile"/></svg></c:otherwise>
+                    </c:choose>
+                    <spring:message code="ui.menu.profile"/>
+                </a>
+                <a href="/enemies" class="nav-link${nav == '/enemies' ? ' active' : ''}"
+                   title="<spring:message code='ui.menu.blocked'/>" aria-label="<spring:message code='ui.menu.blocked'/>">
+                    <c:choose>
+                        <c:when test="${not empty icons['blocked']}"><img src="<c:out value="${icons['blocked']}"/>" class="nav-icon" alt=""></c:when>
+                        <c:otherwise><svg class="icon" aria-hidden="true"><use href="#i-blocked"/></svg></c:otherwise>
+                    </c:choose>
+                    <spring:message code="ui.menu.blocked"/>
+                </a>
+                <c:if test="${currentUser != null && currentUser.role() == 'admin'}">
+                    <a href="/admin" class="nav-link${fn:startsWith(nav, '/admin') && nav != '/admin/assets' ? ' active' : ''}"
+                       title="<spring:message code='ui.menu.admin'/>" aria-label="<spring:message code='ui.menu.admin'/>">
+                        <c:choose>
+                            <c:when test="${not empty icons['admin']}"><img src="<c:out value="${icons['admin']}"/>" class="nav-icon" alt=""></c:when>
+                            <c:otherwise><svg class="icon" aria-hidden="true"><use href="#i-admin"/></svg></c:otherwise>
+                        </c:choose>
+                        <spring:message code="ui.menu.admin"/>
+                    </a>
+                    <a href="/admin/assets" class="nav-link${nav == '/admin/assets' ? ' active' : ''}"
+                       title="<spring:message code='ui.admin.assets.title'/>" aria-label="<spring:message code='ui.admin.assets.title'/>">
+                        <c:choose>
+                            <c:when test="${not empty icons['assets']}"><img src="<c:out value="${icons['assets']}"/>" class="nav-icon" alt=""></c:when>
+                            <c:otherwise><svg class="icon" aria-hidden="true"><use href="#i-assets"/></svg></c:otherwise>
+                        </c:choose>
+                        <spring:message code="ui.admin.assets.title"/>
+                    </a>
+                </c:if>
+                <select class="lang-select" aria-label="<spring:message code='ui.menu.language'/>">
+                    <option value="it">Italiano</option>
+                    <option value="en">English</option>
+                    <option value="ru">Русский</option>
+                </select>
+                <button type="button" class="nav-link" data-logout><svg class="icon" aria-hidden="true"><use href="#i-logout"/></svg><spring:message code="ui.menu.logout"/></button>
+            </div>
+        </details>
     </div>
 </aside>
 <script src="/js/safe-url.js"></script>

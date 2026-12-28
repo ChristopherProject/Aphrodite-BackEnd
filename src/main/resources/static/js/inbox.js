@@ -1,0 +1,110 @@
+// Presentation for the server-rendered friends list. Reuse presence, direct
+// history and events already delivered to this tab, without per-contact reads.
+window.inbox = (() => {
+    const list = document.getElementById('chatList');
+    const contacts = new Map(Array.from(list.querySelectorAll('.contact'), item => [item.dataset.userId, item]));
+    const search = document.getElementById('contactSearch');
+    const filters = list.querySelectorAll('[data-filter]');
+    const write = document.getElementById('newChat');
+    let filter = 'all';
+    let composing = false;
+
+    function apply() {
+        const query = search.value.trim().toLocaleLowerCase();
+        let visible = 0;
+        for (const item of contacts.values()) {
+            const matches = filter === 'all' || (filter === 'unread'
+                ? item.querySelector('.unread-badge')
+                : item.querySelector('.contact-status.online'));
+            item.hidden = !matches || !item.dataset.username.toLocaleLowerCase().includes(query);
+            if (!item.hidden) visible++;
+        }
+        document.getElementById('noContacts').hidden = visible > 0;
+    }
+
+    function chooseFilter(value) {
+        filter = value;
+        filters.forEach(btn => btn.setAttribute('aria-pressed', btn.dataset.filter === value));
+        apply();
+    }
+
+    function compose(value) {
+        composing = value;
+        list.classList.toggle('composing', value);
+        write.setAttribute('aria-pressed', value);
+        search.value = '';
+        chooseFilter('all');
+        if (value) search.focus();
+    }
+
+    search.addEventListener('input', apply);
+    filters.forEach(btn => btn.addEventListener('click', () => chooseFilter(btn.dataset.filter)));
+    write.addEventListener('click', () => compose(!composing));
+    document.addEventListener('keydown', e => {
+        if (composing && e.key === 'Escape') compose(false);
+    });
+    apply();
+
+    const locale = document.documentElement.lang.replace('_', '-') || 'it';
+    const dateLabel = new Intl.DateTimeFormat(locale, { day: 'numeric', month: 'short' });
+    const clock = new Intl.DateTimeFormat(locale, { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
+
+    function parse(timestamp) {
+        // The direct-message API stores UTC without an explicit time zone.
+        if (!timestamp) return null;
+        const iso = /^\d{4}-\d\d-\d\d \d\d:\d\d:\d\d$/.test(timestamp)
+            ? timestamp.replace(' ', 'T') + 'Z' : timestamp;
+        const value = new Date(iso);
+        return Number.isNaN(value.getTime()) ? null : value;
+    }
+
+    function time(timestamp) {
+        const date = parse(timestamp);
+        return date ? clock.format(date) : timestamp || '';
+    }
+
+    function preview(peer, row) {
+        const item = contacts.get(peer);
+        if (!item) return;
+        const line = item.querySelector('.contact-preview');
+        const text = row?.message || '';
+        line.textContent = /^https?:\/\/\S+\.(webm|ogg|mp3|m4a|mp4|jpe?g|png|gif)(\?\S*)?$/i.test(text)
+            ? window.t('ui.chat.media') : text.slice(0, 100);
+        line.dataset.messageId = row?._id || '';
+        const date = parse(row?.timestamp);
+        item.querySelector('.contact-time').textContent = date
+            ? date.toDateString() === new Date().toDateString() ? clock.format(date) : dateLabel.format(date)
+            : '';
+    }
+
+    function invalidate(peer, id) {
+        if (contacts.get(peer)?.querySelector('.contact-preview').dataset.messageId === id) preview(peer, null);
+    }
+
+    function history(peer, entries) {
+        preview(peer, entries.at(-1)?.row);
+        let last = '';
+        const today = new Date().toDateString();
+        for (const { row, node } of entries) {
+            const day = parse(row.timestamp);
+            const key = day?.toDateString();
+            if (key && key !== last) {
+                node.dataset.day = key === today ? window.t('ui.chat.today') : dateLabel.format(day);
+            } else if (node.dataset.day) delete node.dataset.day;
+            last = key;
+        }
+    }
+
+    function select(item) {
+        if (composing) compose(false);
+        const portrait = item.querySelector('.avatar-wrap').firstElementChild.cloneNode(true);
+        document.getElementById('activeAvatar').replaceChildren(portrait);
+        document.getElementById('activeName').textContent = item.dataset.username;
+        document.getElementById('activeStatus').textContent = '';
+        document.getElementById('audioCall').dataset.callUser = item.dataset.userId;
+        document.getElementById('videoCall').dataset.callUser = item.dataset.userId;
+        search.blur();
+    }
+
+    return { select, history, time, preview, invalidate, apply };
+})();
