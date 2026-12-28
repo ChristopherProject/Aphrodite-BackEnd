@@ -67,7 +67,7 @@ public class GroupService {
         return toView(requireMember(viewerId, groupId));
     }
 
-    public record Member(String userId, String username, boolean owner, boolean writer) {}
+    public record Member(String userId, String username, boolean owner, boolean writer, List<String> rights) {}
     public record Page(List<Document> items, boolean hasMore, boolean canWrite, int memberCount,
                        Map<String, String> authors) {}
 
@@ -89,7 +89,7 @@ public class GroupService {
                 ? (Boolean.TRUE.equals(doc.getBoolean("is_channel")) ? Set.of() : ids)
                 : new LinkedHashSet<>(writers);
         return ids.stream().map(id -> new Member(id, names.get(id),
-                id.equals(doc.getString("owner_id")), allowed.contains(id))).toList();
+                id.equals(doc.getString("owner_id")), allowed.contains(id), GroupRepository.rights(doc, id))).toList();
     }
 
     public Page page(String viewerId, String groupId, String before, String beforeId, boolean revisionsOnly) {
@@ -158,12 +158,12 @@ public class GroupService {
      * @param userId user to add
      */
     public void addMember(String callerId, String groupId, String userId) {
-        Document doc = requireOwner(callerId, groupId);
+        Document doc = requireRight(callerId, groupId, "invite", null);
         if (users.messageRelationship(callerId, userId).filter(pair -> !pair.blocked()).isEmpty()) {
             throw ApiException.badRequest("user unavailable");
         }
-        if (groups.addMember(doc, userId)) notifier.notifyRoom(groupId, true, null);
-        else requireOwner(callerId, groupId);
+        if (groups.addMember(doc, userId, callerId)) notifier.notifyRoom(groupId, true, null);
+        else requireRight(callerId, groupId, "invite", null);
     }
 
     /***
@@ -173,10 +173,10 @@ public class GroupService {
      * @param userId user to remove
      */
     public void removeMember(String callerId, String groupId, String userId) {
-        requireOwner(callerId, groupId);
+        requireRight(callerId, groupId, "members", userId);
         if (callerId.equals(userId)) throw ApiException.badRequest("owner cannot remove themselves");
         if (groups.removeMember(groupId, userId, callerId)) notifier.notifyRoom(groupId, true, userId);
-        else requireOwner(callerId, groupId);
+        else requireRight(callerId, groupId, "members", userId);
     }
 
     public void leave(String callerId, String groupId) {
@@ -205,10 +205,10 @@ public class GroupService {
      * @param allowed true to allow, false to mute
      */
     public void setWriter(String callerId, String groupId, String userId, boolean allowed) {
-        requireOwner(callerId, groupId);
+        requireRight(callerId, groupId, "writers", userId);
         if (callerId.equals(userId) && !allowed) throw ApiException.badRequest("cannot mute the owner");
         if (!groups.setWriter(groupId, userId, allowed, callerId)) {
-            requireOwner(callerId, groupId);
+            requireRight(callerId, groupId, "writers", userId);
             throw ApiException.badRequest("not a member");
         }
         notifier.notifyRoom(groupId, true, null);
@@ -245,9 +245,21 @@ public class GroupService {
         // Untyped legacy rows cannot be attributed if a user shares this group's ID.
         boolean includeLegacy = users.findById(groupId).isEmpty();
         for (Document d : messages.groupConversation(groupId, includeLegacy)) {
+            d.remove("ballots");
+            d.remove("room_choices");
             try { out.add(mapper.readTree(d.toJson())); } catch (Exception ignored) {}
         }
         return out;
+    }
+
+    private Document requireRight(String actor, String id, String right, String target) {
+        Document room = requireMember(actor, id);
+        if (actor.equals(room.getString("owner_id"))) return room;
+        if (!GroupRepository.rights(room, actor).contains(right)
+                || target != null && !GroupRepository.rights(room, target).isEmpty()) {
+            throw ApiException.forbidden("missing room permissions");
+        }
+        return room;
     }
 
     private Document requireMember(String viewerId, String groupId) {

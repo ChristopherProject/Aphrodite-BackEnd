@@ -90,7 +90,7 @@ jobs:
         id: chromium
         if: matrix.topology == 'scaled'
         run: |
-          npm install --prefix ops --no-save --package-lock=false --ignore-scripts --no-audit --no-fund playwright@1.56.1
+          npm install --prefix ops --no-save --package-lock=false --ignore-scripts --no-audit --no-fund playwright@1.56.1 otpauth@9.4.0
           ops/node_modules/.bin/playwright install --with-deps chromium --only-shell
       - name: Audio and video across two replicas
         if: matrix.topology == 'scaled'
@@ -120,6 +120,10 @@ jobs:
         if: ${{ !cancelled() && matrix.topology == 'scaled' && steps.chromium.outcome == 'success' }}
         shell: bash
         run: node ops/browser-extras.mjs | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: Passkey and authenticator enrollment across replicas
+        if: ${{ !cancelled() && matrix.topology == 'scaled' && steps.chromium.outcome == 'success' }}
+        shell: bash
+        run: node ops/browser-factors.mjs | tee -a "$GITHUB_STEP_SUMMARY"
       - name: Mixed application workload through Nginx
         if: ${{ !cancelled() && matrix.topology == 'scaled' && steps.chromium.outcome == 'success' }}
         shell: bash
@@ -145,6 +149,10 @@ jobs:
         if: ${{ !cancelled() && matrix.topology == 'scaled' && steps.chromium.outcome == 'success' }}
         shell: bash
         run: sh ops/test-turn.sh | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: LiveKit group call with screen sharing
+        if: ${{ !cancelled() && matrix.topology == 'scaled' && steps.chromium.outcome == 'success' }}
+        shell: bash
+        run: sh ops/test-sfu.sh | tee -a "$GITHUB_STEP_SUMMARY"
       - name: Report container state
         if: failure()
         run: |

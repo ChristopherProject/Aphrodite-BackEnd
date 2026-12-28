@@ -44,3 +44,12 @@ button.flag-content:hover { opacity: 1; text-decoration: underline; }
 #reportQueue time { display: block; font-size: 12px; margin-bottom: 8px; }
 .case-controls { display: flex; align-items: center; flex-wrap: wrap; gap: 12px; margin-top: 10px; }
 .case-subject:not(:empty) { padding: 10px; margin-top: 8px; background: var(--surface-2); border-radius: 12px; white-space: pre-wrap; }
+
+#storyViews, #storyReply, #replyStatus { margin: 4px 16px; }
+#storyViews summary { cursor:pointer; }
+#storyViews p { max-height: 7em; overflow:auto; overflow-wrap:anywhere; }
+#storyReply:not([hidden]) { display:flex; gap:8px; }
+#storyReply input { flex:1; min-width:0; border-radius:20px; border:1px solid #ffffff50; padding:10px 14px; color:#fff; background:#ffffff0d; }
+#storyReply input::placeholder { color:#dfddec; }
+#storyReply button { background:#644adb; color:white; border:0; border-radius:22px; padding:0 15px; }
+#replyStatus { color:#c6f7d8; }

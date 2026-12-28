@@ -1,8 +1,13 @@
 # syntax=docker/dockerfile:1
+FROM node:22-alpine AS video-client
+WORKDIR /sdk
+RUN npm install --ignore-scripts --no-audit --no-fund --no-save livekit-client@2.15.6
+
 FROM maven:3.9.9-eclipse-temurin-17 AS build
 WORKDIR /workspace
 COPY pom.xml ./
 COPY src/main/ ./src/main/
+COPY --from=video-client /sdk/node_modules/livekit-client/dist/livekit-client.umd.js src/main/resources/static/js/livekit-client.umd.js
 RUN --mount=type=cache,target=/root/.m2 mvn -B -ntp -DskipTests package
 
 FROM eclipse-temurin:17-jre-jammy

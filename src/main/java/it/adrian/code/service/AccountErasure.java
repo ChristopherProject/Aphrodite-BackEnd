@@ -112,6 +112,12 @@ public class AccountErasure {
 
     private void clearRecords(String id) {
         sessions.revokeAllForUser(id);
+        RoomContentService.eraseUser(db, id);
+        PersonalService.eraseUser(db, id);
+        db.getCollection("passkeys").deleteMany(eq("owner", id));
+        db.getCollection("passkey_handles").deleteOne(eq("_id", id));
+        db.getCollection("passkey_challenges").deleteMany(eq("owner", id));
+        db.getCollection(PENDING_LOGINS).deleteMany(eq("user_id", id));
         db.getCollection(CHAIN_KEYS).deleteMany(eq("user_id", id));
         db.getCollection(E2E_PUBLIC_KEYS).deleteOne(eq("_id", id));
         db.getCollection(SECRET_CHAT_BACKUPS).deleteOne(eq("_id", id));
@@ -166,6 +172,7 @@ public class AccountErasure {
             } else {
                 if (rooms.deleteOne(expected).getDeletedCount() != 1) throw new IllegalStateException("membership changed");
                 db.getCollection(MESSAGES).deleteMany(eq("group_id", roomId));
+                RoomContentService.eraseRoom(db, roomId);
                 video.deleteOne(eq("_id", roomId));
             }
         }

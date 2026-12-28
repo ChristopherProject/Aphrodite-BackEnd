@@ -53,7 +53,9 @@ public class CallService {
                 ? social.areFriends(callerId, calleeId)
                 : privacy.canSee(calleeId, callerId, PrivacyService.FIELD_CALLS);
         if (!allowed) return Optional.empty();
-        return calls.tryCreate(callerId, calleeId, mode);
+        var created = calls.tryCreate(callerId, calleeId, mode);
+        created.ifPresent(id -> notifier.ringing(calleeId, callerId));
+        return created;
     }
 
     public int ringSeconds() {

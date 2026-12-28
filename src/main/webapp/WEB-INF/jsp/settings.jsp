@@ -66,6 +66,7 @@
                 <c:when test="${twoFactorEnabled}">
                     <p class="status-on"><spring:message code="ui.account.factorOn"/> ·
                         <c:choose>
+                            <c:when test="${twoFactorChannel == 'totp'}"><spring:message code="ui.factors.totp"/></c:when>
                             <c:when test="${twoFactorChannel == 'sms'}"><spring:message code="ui.channel.sms"/></c:when>
                             <c:otherwise><spring:message code="ui.channel.email"/></c:otherwise>
                         </c:choose>
@@ -74,7 +75,7 @@
                 <c:otherwise><p class="muted"><spring:message code="ui.account.factorOff"/></p></c:otherwise>
             </c:choose>
             <c:choose>
-                <c:when test="${canEmail or canSms or twoFactorEnabled}">
+                <c:when test="${canEmail or canSms or canTotp or twoFactorEnabled}">
                     <form id="twofactorForm" class="profile-form" method="post">
                         <input type="hidden" name="enabled" value="${not twoFactorEnabled}">
                         <c:if test="${not twoFactorEnabled}">
@@ -82,6 +83,7 @@
                                 <select name="channel">
                                     <c:if test="${canEmail}"><option value="email"><spring:message code="ui.channel.email"/></option></c:if>
                                     <c:if test="${canSms}"><option value="sms"><spring:message code="ui.channel.sms"/></option></c:if>
+                                    <c:if test="${canTotp}"><option value="totp"><spring:message code="ui.factors.totp"/></option></c:if>
                                 </select>
                             </label>
                         </c:if>
@@ -95,7 +97,13 @@
                         <output role="status"></output>
                     </form>
                     <form id="factorCode" class="profile-form" method="post" hidden>
-                        <p class="muted"><spring:message code="ui.account.confirmFactor"/></p>
+                        <div id="totpSetup" hidden>
+                            <p><spring:message code="ui.factors.scan"/></p>
+                            <img alt="" id="totpImage">
+                            <code id="totpSecret"></code>
+                            <p class="muted"><spring:message code="ui.factors.keep"/></p>
+                        </div>
+                        <p class="muted factor-hint"><spring:message code="ui.account.confirmFactor"/></p>
                         <input type="hidden" name="challenge_id">
                         <%@ include file="layout/account-code.jspf" %>
                         <div class="security-actions">
@@ -107,6 +115,30 @@
                 </c:when>
                 <c:otherwise><p class="muted"><spring:message code="ui.account.unavailable"/></p></c:otherwise>
             </c:choose>
+        </section>
+        <section class="profile-card security-card" id="passkeyCard" data-passkey-origin="<c:out value='${passkeyOrigin}'/>">
+            <h3><spring:message code="ui.factors.keys"/></h3>
+            <p class="muted" id="passkeyHint"><spring:message code="ui.factors.hint"/></p>
+            <form class="profile-form" id="addPasskey" method="post" hidden>
+                <label><spring:message code="ui.factors.name"/>
+                    <input type="text" name="label" maxlength="60" required autocomplete="off">
+                </label>
+                <%@ include file="layout/account-password.jspf" %>
+                <button type="submit" class="primary"><spring:message code="ui.factors.add"/></button>
+                <output role="status"></output>
+            </form>
+            <ul id="passkeyList"></ul>
+            <form class="profile-form" id="removePasskey" method="post" hidden>
+                <strong id="removeLabel"></strong>
+                <input type="hidden" name="id">
+                <%@ include file="layout/account-password.jspf" %>
+                <div class="security-actions">
+                    <button type="button" class="link"><spring:message code="ui.action.cancel"/></button>
+                    <button type="submit" class="primary danger"><spring:message code="ui.factors.remove"/></button>
+                </div>
+                <output role="status"></output>
+            </form>
+            <output id="passkeyStatus" role="status"></output>
         </section>
         <section class="profile-card security-card">
             <div class="security-actions">
@@ -142,6 +174,7 @@
         </section>
     </section>
 </main>
+<script src="/js/factors.js"></script>
 <script src="/js/settings.js"></script>
 </body>
 </html>

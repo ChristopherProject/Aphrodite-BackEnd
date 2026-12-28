@@ -72,13 +72,42 @@
 
     function signedIn() {
         try { sessionStorage.removeItem('aphrodite_chain'); } catch { /* private mode */ }
-        location.replace('/chat');
+        location.replace(/^#invite=[a-zA-Z0-9_-]+\.[a-zA-Z0-9_-]{43}$/.test(location.hash)
+            ? '/groups' + location.hash : '/chat');
     }
-    submit(login, '/web/login', false, 'ui.error.invalid_credentials', data => {
+    function complete(data) {
         if (!data.two_factor) return signedIn();
+        window.AphroditeFactors?.configure(second, data.channel, 'ui.twofactor.code_sent');
         show(second);
         second.elements.challenge_id.value = data.challenge_id;
-    });
+    }
+    const passkey = byId('loginPasskey');
+    if (passkey && window.AphroditeFactors.supported(passkey)) {
+        passkey.hidden = false;
+        passkey.addEventListener('click', async () => {
+            if (active !== login || login.querySelector('[type=submit]').disabled) return;
+            passkey.disabled = login.querySelector('[type=submit]').disabled = true;
+            const controller = pending = new AbortController();
+            async function send(path, fields) {
+                const response = await fetch('/web/login/passkey/' + path, { method: 'POST',
+                    body: new URLSearchParams(fields), signal: controller.signal, cache: 'no-store' });
+                if (!response.ok) throw new Error('Passkey failed');
+                return response.json();
+            }
+            try {
+                announce();
+                const options = await send('start', {});
+                const credential = await window.AphroditeFactors.perform(options, false, controller.signal);
+                const result = await send('finish', { credential });
+                if (controller.signal.aborted) return;
+                if (!result.ok) throw new Error('Passkey failed');
+                complete(result);
+            } catch {
+                if (!controller.signal.aborted) announce('ui.factors.failed');
+            } finally { passkey.disabled = login.querySelector('[type=submit]').disabled = false; }
+        });
+    }
+    submit(login, '/web/login', false, 'ui.error.invalid_credentials', complete);
     submit(second, '/web/login/2fa', false, 'ui.account.badCode', signedIn);
     submit(recovery, '/api/requestOTP', true, 'ui.error.generic', (_, fields) => {
         show(reset);

@@ -9,6 +9,7 @@ import it.adrian.code.service.QrLoginService;
 import it.adrian.code.service.RefreshTokenService;
 import it.adrian.code.service.RegistrationService;
 import it.adrian.code.service.TwoFactorService;
+import it.adrian.code.service.PasskeyService;
 import it.adrian.code.web.exception.ApiException;
 import it.adrian.code.web.security.JwtAuthenticationFilter;
 import it.adrian.code.web.security.SessionCookieCodec;
@@ -41,6 +42,7 @@ public class WebAuthController {
     private final RegistrationService registration;
     private final RefreshTokenService refreshTokens;
     private final TwoFactorService twoFactor;
+    private final PasskeyService passkeys;
     private final QrLoginService qrLogin;
     private final ChainKeyRatchetService chainRatchet;
     private final JwtService jwt;
@@ -61,6 +63,7 @@ public class WebAuthController {
     @GetMapping("/login")
     public String loginView(org.springframework.ui.Model model) {
         model.addAttribute("smsAvailable", twoFactor.smsAvailable());
+        model.addAttribute("passkeyOrigin", passkeys.origin());
         return "login";
     }
 
@@ -88,25 +91,25 @@ public class WebAuthController {
     public Map<String, Object> login(@RequestParam String username,
                                      @RequestParam String password,
                                      HttpServletResponse response) {
-        Map<String, Object> body = new LinkedHashMap<>();
         try {
-            Map<String, Object> result = auth.login(username, password);
-            if ("2fa_required".equals(result.get("state"))) {
-                body.put("ok", true);
-                body.put("two_factor", true);
-                body.put("challenge_id", result.get("challenge_id"));
-                return body;
-            }
-            String access = (String) result.get("authToken");
-            String refresh = (String) result.get("refreshToken");
-            installTokens(response, access, refresh);
-            body.put("ok", true);
-            body.put("redirect", "/chat");
-            enrichWithChain(access, refresh, body);
+            return completeLogin(auth.login(username, password), response);
         } catch (ApiException ex) {
-            body.put("ok", false);
-            body.put("error", ex.getMessage());
+            return Map.of("ok", false, "error", ex.getMessage());
         }
+    }
+
+    Map<String, Object> completeLogin(Map<String, Object> result, HttpServletResponse response) {
+        if ("2fa_required".equals(result.get("state"))) {
+            return Map.of("ok", true, "two_factor", true, "challenge_id", result.get("challenge_id"),
+                    "channel", result.getOrDefault("channel", "email"));
+        }
+        String access = (String) result.get("authToken");
+        String refresh = (String) result.get("refreshToken");
+        installTokens(response, access, refresh);
+        Map<String, Object> body = new LinkedHashMap<>();
+        body.put("ok", true);
+        body.put("redirect", "/chat");
+        enrichWithChain(access, refresh, body);
         return body;
     }
 

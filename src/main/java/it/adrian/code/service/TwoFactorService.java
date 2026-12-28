@@ -10,6 +10,8 @@ import lombok.RequiredArgsConstructor;
 import org.bson.Document;
 import org.springframework.stereotype.Service;
 
+import java.time.Instant;
+import java.util.Map;
 import java.util.Locale;
 import java.util.Objects;
 
@@ -26,13 +28,18 @@ public class TwoFactorService {
     private final RefreshTokenService refreshTokens;
     private final RateLimiter rateLimiter;
     private final AphroditeProperties props;
+    private final TotpService totp;
 
     public boolean isEnabled(String userId) {
         return users.getTwoFactor(userId).getBoolean("enabled", false);
     }
 
-    public OtpChannel preferredChannel(String userId) {
-        return OtpChannel.from(users.getTwoFactor(userId).getString("channel"));
+    public String method(String userId) {
+        return users.getTwoFactor(userId).get("channel", "email");
+    }
+
+    public boolean totpAvailable() {
+        return totp.available();
     }
 
     public boolean smsAvailable() {
@@ -42,13 +49,27 @@ public class TwoFactorService {
                 !settings.getFromNumber().isBlank();
     }
 
-    public String startConfiguration(Document account, String session, boolean enable, String channel) {
+    public Map<String, Object> startConfiguration(Document account, String session, boolean enable, String channel) {
         String owner = account.getString("_id");
         if (session == null || enable == isEnabled(owner)) throw ApiException.badRequest("refresh settings");
-        if (enable && !"sms".equals(channel) && !"email".equals(channel)) {
-            throw ApiException.badRequest("invalid channel");
+        String method = enable ? channel : method(owner);
+        if ("totp".equals(method)) {
+            Map<String, String> setup = enable ? totp.setup(account.getString("username")) : Map.of();
+            String seed = enable ? totp.seal(owner, setup.get("secret")) : null;
+            String id = createAuthenticatorChallenge(owner, seed, session, enable);
+            return Map.of("ok", true, "challenge_id", id, "channel", method, "setup", setup);
         }
-        return send(account, enable ? OtpChannel.from(channel) : preferredChannel(owner), session, enable);
+        if (!"sms".equals(method) && !"email".equals(method)) throw ApiException.badRequest("invalid channel");
+        String id = send(account, OtpChannel.from(method), session, enable);
+        return Map.of("ok", true, "challenge_id", id, "channel", method);
+    }
+
+    private String createAuthenticatorChallenge(String owner, String sealed, String session, boolean enabled) {
+        var limits = props.getRateLimit();
+        if (!rateLimiter.tryAcquire("totp-start:" + owner, limits.getLoginMaxAttempts(), limits.getLoginWindowMs())) {
+            throw ApiException.tooMany("try again later");
+        }
+        return pending.create(owner, sealed, props.getJwt().getLogin2faTtlSeconds(), "totp", session, enabled);
     }
 
     public boolean finishConfiguration(String user, String session, String challenge, String code) {
@@ -56,14 +77,23 @@ public class TwoFactorService {
         boolean enabled = request.getBoolean("enabled");
         String channel = request.getString("channel");
         if (isEnabled(user) == enabled) throw ApiException.badRequest("refresh settings");
-        users.setTwoFactor(user, enabled, channel);
-        users.verifyContact(user, channel);
+        if ("totp".equals(channel) && enabled) {
+            var factor = new Document("enabled", true).append("channel", channel)
+                    .append("seed", request.getString("otp_hash")).append("last", request.getLong("counter"));
+            if (!users.changeFactor(user, factor)) throw ApiException.badRequest("refresh settings");
+        } else {
+            users.setTwoFactor(user, enabled, channel);
+            if (enabled) users.verifyContact(user, channel);
+        }
         pending.invalidate(user);
         return enabled;
     }
 
     public String startChallenge(Document user) {
-        return send(user, preferredChannel(user.getString("_id")), null, true);
+        String owner = user.getString("_id");
+        String method = method(owner);
+        return "totp".equals(method) ? createAuthenticatorChallenge(owner, null, null, true)
+                : send(user, OtpChannel.from(method), null, true);
     }
 
     private String send(Document account, OtpChannel via, String session, boolean enable) {
@@ -101,7 +131,22 @@ public class TwoFactorService {
                 .filter(row -> user == null || user.equals(row.getString("user_id")))
                 .filter(row -> Objects.equals(session, row.getString("session_id")))
                 .orElseThrow(() -> ApiException.unauthorized("challenge expired"));
-        if (!passwords.verify(code, request.getString("otp_hash")) || !pending.consume(challenge)) {
+        if ("totp".equals(request.getString("channel"))) {
+            String owner = request.getString("user_id");
+            String attempts = "totp-verify:" + owner;
+            if (!rateLimiter.tryAcquire(attempts, limits.getOtpVerifyMaxAttempts(), limits.getOtpVerifyWindowMs())) {
+                throw ApiException.tooMany("try again later");
+            }
+            boolean setup = session != null && request.getBoolean("enabled", false);
+            String seed = setup ? request.getString("otp_hash") : users.getTwoFactor(owner).getString("seed");
+            long step = totp.verify(owner, seed, code, Instant.now().getEpochSecond());
+            if (step < 0 || !setup && !users.spendTotp(owner, seed, step) || !pending.consume(challenge)) {
+                throw ApiException.unauthorized("invalid code");
+            }
+            rateLimiter.reset(attempts);
+            rateLimiter.reset("totp-start:" + owner);
+            request.put("counter", step);
+        } else if (!passwords.verify(code, request.getString("otp_hash")) || !pending.consume(challenge)) {
             throw ApiException.unauthorized("invalid code");
         }
         rateLimiter.reset(key);
@@ -112,7 +157,8 @@ public class TwoFactorService {
         Document request = redeem(challengeId, otpCode, null, null);
         String owner = request.getString("user_id");
         Document user = users.findById(owner)
-                .filter(row -> !row.getBoolean("banned", false) && !row.containsKey("deleting") && isEnabled(owner))
+                .filter(row -> !row.getBoolean("banned", false) && !row.containsKey("deleting") && isEnabled(owner)
+                        && method(owner).equals(request.getString("channel")))
                 .orElseThrow(() -> ApiException.unauthorized("unavailable account"));
         return refreshTokens.issueNew(user.getString("username"), owner,
                 user.getString("hash_password"), user.getString("role") == null ? "user" : user.getString("role"));

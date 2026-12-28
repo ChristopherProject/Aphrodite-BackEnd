@@ -279,6 +279,11 @@ public class MessageRepository {
         return Filters.and(query, live());
     }
 
+    public List<Document> savedMessages(String user, List<String> ids) {
+        return directMessages(Filters.and(Filters.in("_id", ids), Filters.eq("expires_at", null),
+                Filters.or(Filters.eq("from", user), Filters.eq("to", user))));
+    }
+
     public Optional<Document> findDirectForParticipant(String messageId, String userId) {
         return directMessages(directParent(messageId, userId)).stream().findFirst();
     }

@@ -66,6 +66,12 @@
     </header>
     <div id="storyMedia"></div>
     <p id="storyCaption"></p>
+    <details id="storyViews" hidden><summary><spring:message code="ui.story.viewers"/> <span></span></summary><p></p></details>
+    <form id="storyReply" hidden>
+        <input required maxlength="2000" autocomplete="off" placeholder="<spring:message code='ui.story.respond'/>" aria-label="<spring:message code='ui.story.respond'/>">
+        <button type="submit"><spring:message code="ui.action.send"/></button>
+    </form>
+    <small role="status" id="replyStatus"></small>
     <footer>
         <button id="prevStory" type="button" aria-label="<spring:message code='ui.story.prev'/>">‹</button>
         <button id="deleteStory" type="button"><spring:message code="ui.action.delete"/></button>

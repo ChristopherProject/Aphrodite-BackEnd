@@ -58,22 +58,35 @@ public class AuthService {
             throw ApiException.unauthorized("401 Unauthorized");
         }
         rateLimiter.reset(rateKey);
-        String userId = user.getString("_id");
         // Lazy migration: a successful verify against a legacy SHA-256 hash is
         // our only chance to upgrade — we have the plaintext here and won't see
         // it again until the next login.
         if (passwords.isLegacyHash(storedHash)) {
             storedHash = passwords.hash(password);
             users.updatePassword(username, storedHash);
+            user.put("hash_password", storedHash);
+        }
+        return afterPrimaryProof(user);
+    }
+
+    /** Both password and verified passkey sign-in honor the active second factor. */
+    Map<String, Object> afterPrimaryProof(Document user) {
+        String userId = user.getString("_id");
+        String username = user.getString("username");
+        String role = user.get("role", "user");
+        if (user.getBoolean("banned", false) || user.containsKey("deleting")
+                || !"user".equalsIgnoreCase(role) && !"admin".equalsIgnoreCase(role)) {
+            throw ApiException.unauthorized("unavailable account");
         }
         Map<String, Object> out = new LinkedHashMap<>();
         if (twoFactor.isEnabled(userId)) {
             String challengeId = twoFactor.startChallenge(user);
             out.put("state", "2fa_required");
             out.put("challenge_id", challengeId);
+            out.put("channel", twoFactor.method(userId));
             return out;
         }
-        AuthTokens tokens = refreshTokens.issueNew(username, userId, storedHash, role);
+        AuthTokens tokens = refreshTokens.issueNew(username, userId, user.getString("hash_password"), role);
         out.put("state", "ok");
         out.put("authToken", tokens.authToken());
         out.put("refreshToken", tokens.refreshToken());

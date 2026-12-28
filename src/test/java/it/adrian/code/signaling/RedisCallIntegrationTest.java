@@ -87,6 +87,11 @@ class RedisCallIntegrationTest {
             chosen.hub.closeStreams();
             assertFalse(a.bus.send("bob", ice));
             assertTrue(second.received.isEmpty());
+            // A reconnected, authenticated client explicitly selects the replacement
+            // stream before any new signals may be delivered to it.
+            second.bus.resume("7", "bob");
+            assertTrue(a.bus.send("bob", frame("hangup", "alice", "bob")));
+            assertEquals(List.of(frame("hangup", "alice", "bob")), second.received);
             assertFalse(a.bus.send("offline", frame("hangup", "alice", "offline")));
         }
     }

@@ -126,6 +126,42 @@ public class GroupRepository {
         return Filters.and(Filters.eq("_id", groupId), Filters.eq("owner_id", owner), Filters.eq("members", owner));
     }
 
+    public static final List<String> RIGHTS = List.of("invite", "members", "writers", "pin");
+
+    public static List<String> rights(Document room, String user) {
+        if (user.equals(room.getString("owner_id"))) return RIGHTS;
+        Document grants = room.get("grants", new Document());
+        return RIGHTS.stream().filter(k -> grants.getList(k, String.class, List.of()).contains(user)).toList();
+    }
+
+    /** Re-check delegated rights at write time. Delegates cannot manage other admins. */
+    public static Bson authorized(String id, String caller, String right, String target) {
+        List<Bson> delegated = new ArrayList<>();
+        delegated.add(Filters.eq("grants." + right, caller));
+        if (target != null) {
+            delegated.add(Filters.ne("owner_id", target));
+            for (String key : RIGHTS) delegated.add(Filters.ne("grants." + key, target));
+        }
+        return Filters.and(Filters.eq("_id", id), Filters.eq("members", caller),
+                Filters.or(Filters.eq("owner_id", caller), Filters.and(delegated)));
+    }
+
+    public void grant(String groupId, String caller, String user, List<String> rights) {
+        if (rights == null || rights.size() > RIGHTS.size() || !RIGHTS.containsAll(rights) || caller.equals(user)) {
+            throw it.adrian.code.web.exception.ApiException.badRequest("invalid administrator selection");
+        }
+        List<Bson> changes = new ArrayList<>();
+        for (String key : RIGHTS) {
+            String path = "grants." + key;
+            changes.add(rights.contains(key) ? Updates.addToSet(path, user) : Updates.pull(path, user));
+        }
+        if (!rights.contains("invite")) changes.add(Updates.unset("invite"));
+        Bson eligible = Filters.and(owned(groupId, caller), Filters.eq("members", user));
+        if (groups.updateOne(eligible, Updates.combine(changes)).getMatchedCount() != 1) {
+            throw it.adrian.code.web.exception.ApiException.forbidden("only owner can delegate to current members");
+        }
+    }
+
     /** Both users must still belong to the room. No intermediate ownerless state is visible. */
     public boolean transferAndLeave(String groupId, String owner, String successor) {
         if (successor == null || successor.isBlank() || owner.equals(successor)) return false;
@@ -138,6 +174,12 @@ public class GroupRepository {
         Document changes = new Document("owner_id", new Document("$literal", successor))
                 .append("members", members)
                 .append("writers", new Document("$setUnion", List.of(writers, new Document("$literal", List.of(successor)))));
+        changes.append("invite", "$$REMOVE");
+        for (String key : RIGHTS) {
+            String path = "grants." + key;
+            Document current = new Document("$ifNull", List.of("$" + path, List.of()));
+            changes.append(path, new Document("$setDifference", List.of(current, new Document("$literal", List.of(owner, successor)))));
+        }
         return groups.updateOne(eligible, List.of(new Document("$set", changes))).getModifiedCount() == 1;
     }
 
@@ -148,14 +190,17 @@ public class GroupRepository {
      * @return true if the membership list was modified.
      */
     public boolean addMember(Document group, String userId) {
+        return addMember(group, userId, group.getString("owner_id"));
+    }
+
+    public boolean addMember(Document group, String userId, String caller) {
         Bson update = Updates.addToSet("members", userId);
         if (!Boolean.TRUE.equals(group.getBoolean("is_channel")) && group.get("writers") != null) {
             update = Updates.combine(update, Updates.addToSet("writers", userId));
         }
         // A duplicate invitation must never restore a muted member's write permission.
         String id = group.getString("_id");
-        String owner = group.getString("owner_id");
-        Bson target = owner == null ? Filters.eq("_id", id) : owned(id, owner);
+        Bson target = caller == null ? Filters.eq("_id", id) : authorized(id, caller, "invite", null);
         return groups.updateOne(Filters.and(target, Filters.ne("members", userId)), update).getModifiedCount() > 0;
     }
 
@@ -169,10 +214,13 @@ public class GroupRepository {
     }
 
     public boolean removeMember(String groupId, String userId, String callerId) {
-        Bson target = callerId.equals(userId) ? Filters.eq("_id", groupId) : owned(groupId, callerId);
+        Bson target = callerId.equals(userId) ? Filters.eq("_id", groupId) : authorized(groupId, callerId, "members", userId);
         Bson member = Filters.and(target, Filters.eq("members", userId), Filters.ne("owner_id", userId));
-        return groups.updateOne(member, Updates.combine(
-                Updates.pull("members", userId), Updates.pull("writers", userId))).getModifiedCount() > 0;
+        List<Bson> changes = new ArrayList<>(List.of(Updates.pull("members", userId), Updates.pull("writers", userId)));
+        for (String key : RIGHTS) changes.add(Updates.pull("grants." + key, userId));
+        // Revocation also invalidates links that could immediately undo a removal.
+        if (!callerId.equals(userId)) changes.add(Updates.unset("invite"));
+        return groups.updateOne(member, Updates.combine(changes)).getModifiedCount() > 0;
     }
 
     /***
@@ -185,7 +233,7 @@ public class GroupRepository {
      */
     public boolean setWriter(String groupId, String userId, boolean allowed, String callerId) {
         if (!allowed && callerId.equals(userId)) return false;
-        Bson member = Filters.and(owned(groupId, callerId), Filters.eq("members", userId));
+        Bson member = Filters.and(authorized(groupId, callerId, "writers", userId), Filters.eq("members", userId));
         // Legacy groups have no writers array. Materialize the correct default
         // and change just one member in the same write, preserving concurrent edits.
         Document change = new Document(allowed ? "$setUnion" : "$setDifference",

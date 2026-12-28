@@ -93,7 +93,7 @@ public class ReportService {
                         || users.messageRelationship(actor, author).filter(p -> p.mutual() && !p.blocked()).isEmpty()) {
                     throw missing();
                 }
-                yield new Subject(author, row.getString("caption"), row.getString("media_url"));
+                yield new Subject(author, row.getString("caption"), StoryService.path(target));
             }
             default -> throw ApiException.badRequest("unknown report type");
         };
@@ -129,6 +129,8 @@ public class ReportService {
         Subject result = subject(row.getString("reporter"), row.getString("kind"),
                 row.getString("target"), row.getString("context"));
         if (!result.author().equals(row.getString("author"))) throw missing();
+        if ("story".equals(row.getString("kind")))
+            return new Subject(result.author(), result.text(), result.media() + "?review=" + id);
         return result;
     }
 

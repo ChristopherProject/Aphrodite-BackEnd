@@ -21,7 +21,9 @@ async function send(from, to, message) {
     }, { id: to.id, message });
 }
 
-const browser = await chromium.launch();
+const browser = await chromium.launch({ args: [
+    '--use-fake-device-for-media-stream', '--use-fake-ui-for-media-stream'
+] });
 try {
     const { alice, bob } = await makePair(browser, true);
     const page = bob.page;
@@ -37,13 +39,31 @@ try {
     assert.ok(await send(alice, bob, 'before failover'));
     const bubble = text => page.locator('#messages .bubble').filter({ hasText: text });
     await bubble('before failover').waitFor();
+    await alice.page.locator('#chatList .contact-name').click();
+    await alice.page.locator('#chatHeader [data-call-mode=audio]').click();
+    await page.locator('.call-overlay[data-state=incoming] #acceptBtn').click();
+    for (const p of [alice.page, page]) {
+        await p.locator('.call-overlay[data-state=in-call]').waitFor();
+        await p.waitForFunction(() => document.getElementById('remoteAudio').currentTime > 0);
+        await p.evaluate(() => { window.audioBefore = document.getElementById('remoteAudio').srcObject; });
+    }
     const began = performance.now();
-    const recovered = page.waitForResponse(r => r.url().endsWith('/web/events') && r.ok(), { timeout: 60000 });
+    const recovered = page.waitForResponse(r => r.url().includes('/web/events?resumeCall=') && r.ok(), { timeout: 60000 });
     await withStopped(current === primary ? 'app' : 'app2', async () => {
         const replacement = (await recovered).headers()['x-aphrodite-upstream']?.split(', ').at(-1);
         assert.equal(replacement, current === primary ? secondary : primary);
         await page.waitForFunction(() => window.sseOpens >= 2 && window.sseCloses > 0);
         const elapsed = Math.round(performance.now() - began);
+        await Promise.all([alice.page, page].map(p => p.waitForFunction(() => {
+            const audio = document.getElementById('remoteAudio');
+            return audio.srcObject === window.audioBefore && !audio.paused
+                && !!document.querySelector('.call-overlay[data-state=in-call]')
+                && audio.srcObject.getAudioTracks().some(t => t.readyState === 'live' && !t.muted);
+        })));
+        // Hangup sent by the peer must reach the rebound SSE route, not a 20s heartbeat.
+        await alice.page.locator('#hangupBtn').click();
+        await page.locator('.call-overlay').waitFor({state:'hidden',timeout:7000});
+        console.log('CALL_FAILOVER_OK retained_audio=true rebound_hangup=true');
         assert.ok(await send(alice, bob, 'on surviving replica'));
         await bubble('on surviving replica').waitFor();
         assert.equal(await bubble('before failover').count(), 1);

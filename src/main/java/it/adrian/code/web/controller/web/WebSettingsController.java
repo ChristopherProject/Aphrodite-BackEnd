@@ -4,6 +4,7 @@ import it.adrian.code.repository.UserRepository;
 import it.adrian.code.service.PrivacyService;
 import it.adrian.code.service.AccountSecurity;
 import it.adrian.code.service.TwoFactorService;
+import it.adrian.code.service.PasskeyService;
 import it.adrian.code.web.security.AuthUser;
 import it.adrian.code.web.security.AuthenticatedUser;
 import lombok.RequiredArgsConstructor;
@@ -30,6 +31,7 @@ public class WebSettingsController {
 
     private final PrivacyService privacy;
     private final TwoFactorService twoFactor;
+    private final PasskeyService passkeys;
     private final UserRepository users;
     private final AccountSecurity security;
 
@@ -43,11 +45,13 @@ public class WebSettingsController {
     public String settingsView(@AuthUser AuthenticatedUser caller, Model model) {
         model.addAttribute("privacy", privacy.currentPolicy(caller.userId()));
         Document account = users.findById(caller.userId()).orElseThrow();
+        model.addAttribute("canTotp", twoFactor.totpAvailable());
         model.addAttribute("canEmail", !account.get("recovery_email", "").isBlank());
         model.addAttribute("canSms", twoFactor.smsAvailable() && !account.get("number", "").isBlank());
         Document tfa = users.getTwoFactor(caller.userId());
         model.addAttribute("twoFactorEnabled", Boolean.TRUE.equals(tfa.getBoolean("enabled")));
         model.addAttribute("twoFactorChannel", tfa.getString("channel") == null ? "email" : tfa.getString("channel"));
+        model.addAttribute("passkeyOrigin", passkeys.origin());
         return "settings";
     }
 
@@ -79,8 +83,7 @@ public class WebSettingsController {
                                          @RequestParam boolean enabled, @RequestParam String password,
                                          @RequestParam(required = false) String channel) {
         Document account = security.confirm(caller.userId(), password);
-        String challenge = twoFactor.startConfiguration(account, caller.sessionId(), enabled, channel);
-        return Map.of("ok", true, "challenge_id", challenge);
+        return twoFactor.startConfiguration(account, caller.sessionId(), enabled, channel);
     }
 
     @PostMapping("/web/settings/2fa/confirm")

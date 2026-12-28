@@ -10,7 +10,7 @@
 .security-card .erase-account summary { color: var(--danger); }
 .security-card button.danger { background: #b42344; color: white; }
 .security-card .profile-form button { min-height: 40px; white-space: normal; }
-.security-actions, #sessionList li {
+.security-actions, :is(#sessionList, #passkeyList) li {
     display: flex;
     align-items: center;
     justify-content: space-between;
@@ -18,13 +18,19 @@
     gap: 12px;
 }
 .security-actions h3 { margin: 0; }
-#sessionList { list-style: none; padding: 0; margin: 16px 0 0; }
-#sessionList li { border-top: 1px solid var(--border); padding-block: 15px; }
-#sessionList li:last-child { padding-bottom: 0; }
-#sessionList small { display: block; color: var(--text-secondary); margin-top: 5px; }
+:is(#sessionList, #passkeyList) { list-style: none; padding: 0; margin: 16px 0 0; }
+:is(#sessionList, #passkeyList) li { border-top: 1px solid var(--border); padding-block: 15px; }
+:is(#sessionList, #passkeyList) li:last-child { padding-bottom: 0; }
+:is(#sessionList, #passkeyList) small { display: block; color: var(--text-secondary); margin-top: 5px; }
 #sessionList [data-current=true] small:first-child { color: var(--success); margin: 0 0 6px; }
-#sessionList button { color: var(--danger); min-height: 40px; }
+:is(#sessionList, #passkeyList) button { color: var(--danger); min-height: 40px; }
 .profile-card output { display: block; font-size: .9rem; color: var(--success); }
 .profile-card output:empty { display: none; }
 .profile-card output[data-error=true] { color: var(--danger); }
 #sessionStatus:not(:empty) { margin-top: 16px; }
+#totpSetup { overflow-wrap: anywhere; }
+#totpImage { display: block; width: min(100%, 216px); margin: 12px auto; }
+#totpSecret { display: block; padding: 8px; border: 1px solid var(--border); user-select: all; }
+#loginPasskey { display: block; min-height: 44px; margin-inline: auto; font-weight: 600; }
+#passkeyCard strong { overflow-wrap: anywhere; }
+#passkeyCard output:not(:empty) { margin-top: 12px; }

@@ -2,6 +2,9 @@ package it.adrian.code.web.controller.web;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import it.adrian.code.signaling.SignalingRelayService;
+import it.adrian.code.repository.CallRepository;
+import it.adrian.code.signaling.RedisCallRelay;
+import java.util.Optional;
 import it.adrian.code.repository.RefreshTokenRepository;
 import it.adrian.code.signaling.SseSignalingHub;
 import it.adrian.code.web.security.AuthUser;
@@ -31,6 +34,8 @@ public class WebSignalingController {
     private final SseSignalingHub sseHub;
     private final RefreshTokenRepository sessions;
     private final SignalingRelayService relay;
+    private final CallRepository calls;
+    private final Optional<RedisCallRelay> routes;
 
     /***
      * @param caller cookie-authenticated user
@@ -38,9 +43,18 @@ public class WebSignalingController {
      */
     @GetMapping(value = "/web/events", produces = MediaType.TEXT_EVENT_STREAM_VALUE)
     public SseEmitter events(@AuthUser AuthenticatedUser caller,
-                             @RequestParam(defaultValue = "false") boolean callsOnly) {
-        return sseHub.connect(caller.userId(), callsOnly,
+                             @RequestParam(defaultValue = "false") boolean callsOnly,
+                             @RequestParam(required = false) String resumeCall) {
+        var stream = sseHub.connect(caller.userId(), callsOnly,
                 () -> sessions.active(caller.userId(), caller.sessionId()));
+        if (resumeCall != null && !resumeCall.isBlank() && resumeCall.length() <= 128 && routes.isPresent()) {
+            String user = caller.userId();
+            calls.findById(resumeCall).filter(row -> user.equals(row.getString("from")) || user.equals(row.getString("to")))
+                    .filter(row -> CallRepository.STATUS_PENDING.equals(row.getString("status"))
+                            || CallRepository.STATUS_ANSWERED.equals(row.getString("status")))
+                    .ifPresent(row -> routes.get().resume(resumeCall, user));
+        }
+        return stream;
     }
 
     /***

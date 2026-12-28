@@ -92,6 +92,41 @@
         const minutes = Math.ceil((item.expires - now()) / 60);
         get('storyTime').textContent = t('left', minutes >= 60 ? Math.ceil(minutes / 60) + ' h' : minutes + ' min');
     }
+    const reply = get('storyReply'), field = reply.querySelector('input'), views = get('storyViews');
+    const result = get('replyStatus');
+    const api = id => '/web/stories/' + encodeURIComponent(id);
+    let requestId;
+    reply.onsubmit = async event => {
+        event.preventDefault();
+        const id = current, message = field.value.trim();
+        if (!id || !message) return;
+        const btn = reply.querySelector('button');
+        requestId ||= crypto.randomUUID();
+        btn.disabled = true;
+        try {
+            const response = await fetch(api(id) + '/reply', {method:'POST',
+                body: new URLSearchParams({clientId:requestId, message})});
+            if (!response.ok || !(await response.json()).ok) throw new Error();
+            if (id === current) {
+                if (field.value.trim() === message) field.value = '';
+                requestId = null;
+                result.textContent = t('replied');
+            }
+        } catch { if (id === current) result.textContent = window.t('ui.error.generic'); }
+        finally { btn.disabled = false; }
+    };
+    field.oninput = () => { requestId = null; result.textContent = ''; };
+    async function audience(id) {
+        try {
+            const res = await fetch(api(id) + '/viewers', {cache:'no-store'});
+            if (!res.ok) return;
+            const names = await res.json();
+            if (id !== current) return;
+            views.querySelector('span').textContent = names.length;
+            views.querySelector('p').textContent = names.join(', ');
+        } catch { /* Refresh the list on the next open. */ }
+    }
+    views.ontoggle = () => { if (views.open && current) audience(current); };
     function show(id) {
         const item = items.find(row => row.id === id);
         if (!item || item.expires <= now()) return refresh();
@@ -99,7 +134,21 @@
         const own = item.authorId === me;
         get('storyOwner').textContent = item.username;
         get('storyCaption').textContent = item.caption;
-        get('storyMedia').replaceChildren(media(item.url, item.type, item.caption || item.username));
+        field.value = result.textContent = '';
+        requestId = null;
+        views.open = false;
+        views.querySelector('p').textContent = views.querySelector('span').textContent = '';
+        views.hidden = !own;
+        reply.hidden = own;
+        const node = media(item.url, item.type, item.caption || item.username);
+        if (own) audience(id);
+        else {
+            const seen = () => {
+                if (current === id) fetch(api(id) + '/seen', {method:'POST'}).catch(() => {});
+            };
+            node.addEventListener(node.tagName === 'VIDEO' ? 'loadedmetadata' : 'load', seen, {once:true});
+        }
+        get('storyMedia').replaceChildren(node);
         get('deleteStory').hidden = !own;
         get('flagStory').hidden = own;
         get('flagStory').dataset.reportId = id;
@@ -114,7 +163,7 @@
     get('prevStory').onclick = () => move(-1);
     get('nextStory').onclick = () => move(1);
     viewer.addEventListener('keydown', e => {
-        if (e.target.tagName === 'VIDEO') return;
+        if (['INPUT','VIDEO'].includes(e.target.tagName)) return;
         if (e.key === 'ArrowLeft') move(-1);
         if (e.key === 'ArrowRight') move(1);
     });

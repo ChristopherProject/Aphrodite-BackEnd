@@ -14,10 +14,51 @@ import java.util.List;
 import java.util.Map;
 
 @RestController
-@RequestMapping("/web/stories")
+@RequestMapping({"/web/stories", "/api/stories"})
 @RequiredArgsConstructor
 public class WebStoryController {
     private final StoryService stories;
+
+    private final it.adrian.code.service.DirectDeliveryService delivery;
+    private final it.adrian.code.service.ReportService reports;
+
+    @GetMapping("/{id}/media")
+    public org.springframework.http.ResponseEntity<org.springframework.core.io.Resource> media(
+            @AuthUser AuthenticatedUser caller, @PathVariable String id, @RequestParam(required=false) String review) {
+        String viewer = caller.userId();
+        if (review != null) {
+            var subject = reports.inspect(caller, review);
+            if (!(StoryService.path(id) + "?review=" + review).equals(subject.media()))
+                throw ApiException.notFound("story missing");
+            viewer = subject.author();
+        }
+        var row = stories.visible(id, viewer);
+        return org.springframework.http.ResponseEntity.ok().cacheControl(org.springframework.http.CacheControl.noStore())
+                .contentType(org.springframework.http.MediaType.parseMediaType(row.getString("media_type")))
+                .body(stories.resource(row));
+    }
+
+    @PostMapping("/{id}/seen")
+    public Map<String,Boolean> seen(@AuthUser AuthenticatedUser caller, @PathVariable String id) {
+        stories.seen(id, caller.userId());
+        return Map.of("ok", true);
+    }
+
+    @GetMapping("/{id}/viewers")
+    public List<String> viewers(@AuthUser AuthenticatedUser caller, @PathVariable String id) {
+        return stories.viewers(id, caller.userId());
+    }
+
+    @PostMapping("/{id}/reply")
+    public Map<String, Boolean> reply(@AuthUser AuthenticatedUser caller, @PathVariable String id,
+            @RequestParam String message, @RequestParam String clientId) {
+        String author = stories.visible(id, caller.userId()).getString("user_id");
+        if (author.equals(caller.userId()) || message.isBlank() || message.length() > 2000)
+            throw ApiException.badRequest("invalid story reply");
+        // Preserve the text in the private chat, never the temporary slide or its URL.
+        var sent = delivery.submit(caller.userId(), author, clientId, "↪ 📸 " + message.strip(), null, null, 0);
+        return Map.of("ok", sent.ok());
+    }
 
     public record Shelf(long now, List<StoryService.Slide> items) {}
 

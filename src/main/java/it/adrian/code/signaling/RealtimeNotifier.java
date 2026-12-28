@@ -83,6 +83,14 @@ public class RealtimeNotifier implements ApplicationEventPublisherAware {
         }
     }
 
+    public void ringing(String user, String peer) {
+        enqueue(new it.adrian.code.service.PersonalService.Ring(user, peer));
+    }
+
+    public void activity(String user) {
+        deliver(user, JsonNodeFactory.instance.objectNode().put("type", "activity"));
+    }
+
     public void notifyTyping(String from, String to, boolean typing) {
         deliver(to, JsonNodeFactory.instance.objectNode().put("type", "chat-typing")
                 .put("from", from).put("to", to).put("typing", typing));
