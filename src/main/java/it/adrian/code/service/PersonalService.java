@@ -35,7 +35,7 @@ public class PersonalService {
     public record Ring(String recipient, String caller) {}
     public record Alert(String id, String kind, String user, String name, String room,
                         String message, boolean channel, long time, boolean seen) {}
-    public record Item(String id, String peer, String name, String text, String timestamp) {}
+    public record Item(String id, String peer, String name, String text, String timestamp, String from) {}
 
     public PersonalService(MongoDatabase db, MessageRepository messages, UserRepository users,
             RealtimeNotifier events, DirectStateRepository preferences, MessageCryptoService crypto) {
@@ -144,13 +144,14 @@ public class PersonalService {
         for (var ref : refs) {
             String id = ref.getString("message");
             if (ref.containsKey("note")) {
-                result.add(new Item(id, null, null, crypto.decrypt(ref.getString("note")), ref.getString("timestamp")));
+                result.add(new Item(id, null, null, crypto.decrypt(ref.getString("note")), ref.getString("timestamp"), me));
             } else {
                 var message = visible.get(id);
                 if (message == null) continue;
                 String peer = other(me, message);
                 if (!permissions.computeIfAbsent(peer, p -> allowed(me, p))) continue;
-                result.add(new Item(id, peer, names.get(peer), message.getString("message"), message.getString("timestamp")));
+                result.add(new Item(id, peer, names.get(peer), message.getString("message"),
+                        message.getString("timestamp"), message.getString("from")));
             }
         }
         return result;

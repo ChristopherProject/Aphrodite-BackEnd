@@ -57,6 +57,10 @@ function client(respond) {
         getElementById: id => elements[id] ??= element(id)
     });
     const window = { APHRODITE: { meId: 'alice' }, t: key => key, formatLastSeen: () => 'now' };
+    window.ChatE2EE = {
+        rows: async (_kind, _peer, rows) => rows,
+        seal: async (_kind, peer) => 'e2e1:sealed-for-' + peer
+    };
     const ctx = vm.createContext({
         document, window, AbortController, URLSearchParams, console,
         SecretChat: { init: async () => ({}) },
@@ -82,7 +86,7 @@ function client(respond) {
         timers.delete(run);
         return run();
     }
-    return { ...elements, document, requests, timers, tick, select, fire, send: () => fire('sendBtn:click') };
+    return { ...elements, window, document, requests, timers, tick, select, fire, send: () => fire('sendBtn:click') };
 }
 
 test('SSE reads one changed row, preserves scroll and handles edits and deletes', async () => {
@@ -146,11 +150,13 @@ test('failed sends preserve drafts and late success never clears a new draft', a
     await settle();
     ui.messageInput.value = 'draft';
     const failed = ui.send();
+    await settle();
     resolveSend(Response.json({ ok: false }));
     await failed;
     assert.equal(ui.messageInput.value, 'draft');
     assert.equal(ui.chatStatus.hidden, false);
     const success = ui.send();
+    await settle();
     await ui.send();
     ui.messageInput.value = 'next';
     resolveSend(Response.json({ ok: true, message_id: '1' }));
@@ -174,6 +180,36 @@ test('a late response from the previous peer cannot overwrite the active chat', 
     await settle();
     assert.equal(ui.messages.children.length, 1);
     assert.match(ui.messages.firstElementChild.html, /text 2/);
+});
+
+test('a missing encryption provider never falls back to sending a readable message', async () => {
+    const ui = client(() => Response.json({items:[], hasMore:false}));
+    await ui.select('bob');
+    await settle();
+    delete ui.window.ChatE2EE;
+    ui.messageInput.value = 'Keep this draft';
+    await ui.send();
+    assert.equal(ui.messageInput.value, 'Keep this draft');
+    assert.equal(ui.requests.some(url => url.endsWith('/send')), false);
+    assert.equal(ui.chatStatus.hidden, false);
+});
+
+test('history and SSE updates open envelopes on the device without auto-loading encrypted text URLs', async () => {
+    const initial = {...row(1), message:'e2e1:one'};
+    const update = {...row(1), message:'e2e1:two', revision:1};
+    const ui = client(url => Response.json(url.endsWith('/history') ? {items:[initial], hasMore:false} : update));
+    const opened = [];
+    ui.window.ChatE2EE.rows = async (kind, peer, rows) => {
+        opened.push([kind, peer, rows[0].message]);
+        return rows.map(item => ({...item, encrypted:true, message:'https://fixture.invalid/photo.jpg'}));
+    };
+    await ui.select('bob');
+    await settle();
+    await ui.fire('document:aphrodite-message-changed', {detail:{from:'bob', to:'alice', message_id:'1'}});
+    await settle();
+    assert.deepEqual(opened, [['direct','bob','e2e1:one'], ['direct','bob','e2e1:two']]);
+    assert.match(ui.messages.firstElementChild.html, /fixture.invalid\/photo.jpg/);
+    assert.doesNotMatch(ui.messages.firstElementChild.html, /<img|e2e1:|pre-E2EE/);
 });
 
 test('a live SSE stream can miss inserts, edits and deletes without requiring a reconnect', async () => {
@@ -316,5 +352,6 @@ test('a document links only to an authenticated download and escapes its display
     const html = ui.messages.children[0].html;
     assert.match(html, /download href="\/web\/chat\/document\/4"/);
     assert.match(html, /notes &lt;b&gt;.pdf/);
+    assert.match(html, /pre-E2EE/);
     assert.doesNotMatch(html, /data-action="forward"/);
 });

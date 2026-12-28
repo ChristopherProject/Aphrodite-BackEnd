@@ -15,7 +15,7 @@ async function nodeAt(port) {
 async function send(from, to, message) {
     return from.page.evaluate(async ({ id, message }) => {
         const response = await fetch('/web/chat/' + encodeURIComponent(id) + '/send', {
-            method: 'POST', body: new URLSearchParams({ message })
+            method: 'POST', body: new URLSearchParams({ message: await window.ChatE2EE.seal('direct', id, {text:message}) })
         });
         return response.ok && (await response.json()).ok;
     }, { id: to.id, message });

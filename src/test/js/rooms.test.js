@@ -42,19 +42,31 @@ function client(channel, search = '?room=g') {
         getElementById: get, documentElement: { lang: 'it' }
     });
     const data = { canWrite: !channel, memberCount: 2, items: [], authors: { alice: 'Alice' } };
-    const calls = [];
+    const calls = [], writes = [], sealed = [];
     const people = {
         lookup: () => () => {},
         element: (_tag, cls, text) => Object.assign(new Control(), { className: cls, textContent: text }),
         async request(path, options) {
             calls.push([path, options?.method]);
+            if (options?.method === 'POST') writes.push({path, body:options.body});
             if (path.includes('/history')) return { ...data, items: data.items.slice() };
-            if (path.endsWith('/members')) return [{ userId: 'bob', username: 'Bob' }];
+            if (path.endsWith('/members')) return [{ userId:'bob', username:'Bob' }, {userId:'alice', username:'Alice'}];
             if (path.startsWith('/web/groups?')) return [{ group_id: 'g', name: 'Group', member_count: 2, owner_id: 'alice' }];
             return { ok: true };
         }
     };
-    const window = { AphroditePeople: people, t: key => key, APHRODITE: { meId: 'bob' } };
+    const e2ee = {
+        async rows(kind, target, items) {
+            assert.equal(kind, 'group');
+            assert.equal(target, 'g');
+            return items.map(row => row.message === 'e2e1:opaque' ? {...row, encrypted:true, message:'Decoded'} : row);
+        },
+        async seal(kind, target, payload) {
+            sealed.push([kind, target, payload.text]);
+            return 'e2e1:opaque';
+        }
+    };
+    const window = { AphroditePeople: people, t: key => key, APHRODITE: { meId: 'bob' }, ChatE2EE:e2ee };
     const tasks = new Map();
     function setTimeout(fn, ms) { tasks.set(fn, ms); return fn; }
     async function flush() {
@@ -71,10 +83,51 @@ function client(channel, search = '?room=g') {
         document, window, AbortController, URLSearchParams, location: { search }, history: { replaceState() {} },
         setTimeout, clearTimeout: fn => tasks.delete(fn)
     });
-    return { data, calls, get, opener, change, flush };
+    return { data, calls, get, opener, change, flush, e2ee, writes, sealed };
 }
 
 const post = { _id: 'p', from: 'alice', message: 'Hello', timestamp: '2026-01-01 10:00:00' };
+
+async function submit(ui, text) {
+    ui.get('roomMessage').value = text;
+    ui.get('roomComposer').dispatchEvent(new Event('submit'));
+    await settle();
+}
+
+test('group sends sealed text and mention IDs, opening the result on the device', async () => {
+    const ui = client(false);
+    await settle();
+    const text = '@Alice @Alice and @Bob, good morning!';
+    ui.data.items.push({...post, message:'e2e1:opaque'});
+    await submit(ui, text);
+    assert.deepEqual(ui.sealed, [['group', 'g', text]]);
+    assert.equal(ui.writes.length, 1);
+    assert.equal(ui.writes[0].path, '/web/groups/g/send');
+    assert.deepEqual([...ui.writes[0].body], [['message','e2e1:opaque'],['mentions','alice']]);
+    assert.equal(ui.get('roomMessages').children[0].children[1].textContent, 'Decoded');
+    assert.ok(!ui.get('roomMessages').children[0].children.some(c => c.className.includes('room-legacy')));
+});
+
+test('a missing recipient key leaves the draft in place and never posts plaintext', async () => {
+    const ui = client(false);
+    await settle();
+    ui.e2ee.seal = async () => { throw new Error('Keys unavailable'); };
+    await submit(ui, 'Keep this on the device');
+    assert.equal(ui.writes.length, 0);
+    assert.equal(ui.get('roomMessage').value, 'Keep this on the device');
+    assert.equal(ui.get('roomStatus').dataset.key, 'ui.chat.send_failed');
+});
+
+test('broadcast channels retain their existing sender and never invoke group encryption', async () => {
+    const ui = client(true);
+    await settle();
+    ui.data.canWrite = true;
+    ui.change('g', true);
+    await ui.flush();
+    await submit(ui, 'Announcement');
+    assert.deepEqual(ui.sealed, []);
+    assert.deepEqual([...ui.writes[0].body], [['message','Announcement']]);
+});
 
 test('only active group events load history, coalescing bursts and dropping call state on leave', async () => {
     const ui = client(false);
@@ -89,6 +142,7 @@ test('only active group events load history, coalescing bursts and dropping call
     assert.equal(ui.calls.length, 2);
     const received = ui.get('roomMessages').children[0];
     assert.equal(received.dataset.messageId, 'p');
+    assert.ok(received.children.some(c => c.textContent.includes('Prima della cifratura end-to-end')));
     assert.equal(received.children.at(-1).dataset.reportContext, 'g');
     ui.get('roomMembers').click();
     await settle();

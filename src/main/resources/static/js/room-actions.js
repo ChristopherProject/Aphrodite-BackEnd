@@ -1,6 +1,6 @@
 // Optional controls for the shared group and channel view. Keep every async operation
 // bound to the conversation that was active when the user started the operation.
-window.AphroditeRoomActions = ({current, refresh, liveEnd, showMembers, notice, jump}) => {
+window.AphroditeRoomActions = ({current, refresh, liveEnd, showMembers, notice, jump, textBody}) => {
     const {element, request, button} = window.AphroditePeople;
     const get = id => document.getElementById(id);
     const t = key => window.t('ui.roomTools.' + key);
@@ -65,7 +65,9 @@ window.AphroditeRoomActions = ({current, refresh, liveEnd, showMembers, notice, 
         const input = get('roomEditText');
         input.value = row.message;
         modal(editor, async () => {
-            await request(room.base + path(row._id) + '/edit', post({message:input.value}));
+            const body = await textBody(room, input.value, null, row.message);
+            if (room !== current()) return;
+            await request(room.base + path(row._id) + '/edit', {method:'POST', body});
             if (room !== current()) return;
             if (!room.head.some(item => item._id === row._id)) jump(room, row._id);
             else { room.forceFocus = true; refresh(room); }
@@ -79,7 +81,15 @@ window.AphroditeRoomActions = ({current, refresh, liveEnd, showMembers, notice, 
         poll.querySelector('form').reset();
         modal(poll, async () => {
             const options = get('pollOptions').value.split('\n').map(s => s.trim()).filter(Boolean);
-            await request(room.base + '/polls', json({question:get('pollQuestion').value, options}));
+            const text = get('pollQuestion').value.trim();
+            if (!text || options.length < 2 || options.length > 8 || new Set(options).size !== options.length ||
+                    options.some(option => option.length > 100)) throw new Error('Invalid poll');
+            const body = room.channel ? {question:text, options} : {
+                question:await window.ChatE2EE.seal('group', room.id, {text, options}),
+                options:options.map((_, i) => String(i))
+            };
+            if (room !== current()) return;
+            await request(room.base + '/polls', json(body));
             if (room === current()) liveEnd(room);
         });
     };
@@ -100,12 +110,13 @@ window.AphroditeRoomActions = ({current, refresh, liveEnd, showMembers, notice, 
         return box;
     }
 
-    function file(room, row) {
-        const src = room.base + '/attachment/' + encodeURIComponent(row._id);
-        const type = row.file.type.split('/')[0];
-        if (type === 'application') {
-            const doc = element('a', 'room-document', row.message + ' · ' + Math.ceil(row.file.size / 1024) + ' KB');
-            doc.download = '';
+    function attachment(row, src) {
+        const mime = row.file.type.split(';')[0];
+        const type = ['image/jpeg', 'image/png'].includes(mime) ? 'image' : mime === 'video/mp4' ? 'video'
+            : ['audio/mp4', 'audio/mpeg', 'audio/webm', 'audio/ogg'].includes(mime) ? 'audio' : null;
+        if (!type) {
+            const doc = element('a', 'room-document', (row.file.name || row.message) + ' · ' + Math.ceil(row.file.size / 1024) + ' KB');
+            doc.download = row.file.name || '';
             doc.href = src;
             return doc;
         }
@@ -122,7 +133,37 @@ window.AphroditeRoomActions = ({current, refresh, liveEnd, showMembers, notice, 
         return media;
     }
 
+    function file(room, row) {
+        const src = room.base + '/attachment/' + encodeURIComponent(row._id);
+        if (!row.encrypted) return attachment(row, src);
+        const slot = element('span', 'room-loading', window.t('ui.feed.loading'));
+        const load = async () => {
+            try {
+                const url = await window.ChatE2EE.fileURL(row, src);
+                if (room === current() && slot.isConnected) slot.replaceWith(attachment(row, url));
+            } catch {
+                slot.textContent = t('failed');
+            }
+        };
+        // Avoid downloading a page of large files when only one is on screen.
+        if (window.IntersectionObserver) {
+            room.files ||= new IntersectionObserver(entries => {
+                for (const {target, isIntersecting} of entries) if (isIntersecting) {
+                    room.files.unobserve(target);
+                    target.loadAttachment();
+                }
+            }, {root:get('roomMessages'), rootMargin:'500px'});
+            slot.loadAttachment = load;
+            room.files.observe(slot);
+        } else load();
+        return slot;
+    }
+
     function decorate(room, row, node) {
+        if (row.locked) {
+            node.append(element('span', 'room-text', row.message));
+            return;
+        }
         if (row.quote) {
             const quote = element('button', 'room-quote', row.quote.text);
             quote.type = 'button';
@@ -188,9 +229,17 @@ window.AphroditeRoomActions = ({current, refresh, liveEnd, showMembers, notice, 
     async function upload(room, file) {
         if (!room || current() !== room || !room.canWrite || !file) return;
         const form = new FormData();
-        form.append('file', file);
         attach.disabled = true;
         try {
+            if (room.channel) form.append('file', file);
+            else {
+                const limit = /\.(pdf|zip|csv|txt)$/i.test(file.name) ? 8 : 49;
+                if (!file.size || file.size > limit * 1024 * 1024) throw new Error('Invalid file size');
+                const sealed = await window.ChatE2EE.sealFile('group', room.id, file);
+                form.append('file', sealed.file, 'file.bin');
+                form.append('message', sealed.message);
+            }
+            if (room !== current()) return;
             await request(room.base + '/attachment', {method:'POST', body:form});
             if (room === current()) liveEnd(room);
         } catch { fail(room); }
@@ -362,6 +411,7 @@ window.AphroditeRoomActions = ({current, refresh, liveEnd, showMembers, notice, 
     }
     function close() {
         finish();
+        current()?.files?.disconnect();
         pendingFile = null;
         mentionVersion++;
         clearReply(current());

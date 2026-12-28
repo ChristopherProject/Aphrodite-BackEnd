@@ -52,7 +52,10 @@ try {
     const path = '**/web/chat/' + bob.id + '/send';
     const attempts = [];
     await a.route(path, async route => {
-        attempts.push(new URLSearchParams(route.request().postData()).get('clientId'));
+        const form = new URLSearchParams(route.request().postData());
+        assert.ok(form.get('message')?.startsWith('e2e1:'));
+        assert.ok(!form.get('message').includes('Never duplicated'));
+        attempts.push(form.get('clientId'));
         if (attempts.length > 1) return route.continue();
         await route.fetch();
         await route.abort('failed');
@@ -75,17 +78,27 @@ try {
     await b.locator('#globalMatches button').filter({hasText:'Never duplicated'}).click();
     await b.locator('.message-line.matched').waitFor();
     const bytes = Buffer.from('%PDF-1.4\n%%EOF\n');
+    const encryptedDownload = b.waitForResponse(r => r.url().includes('/web/chat/document/'));
     const chooseFile = a.waitForEvent('filechooser');
     await a.locator('#attachBtn').click();
     await (await chooseFile).setFiles({name:'minutes.pdf', mimeType:'application/pdf', buffer:bytes});
     const link = b.locator('a.chat-document').filter({hasText:'minutes.pdf'});
     await link.waitFor();
-    const file = await b.request.get(new URL(await link.getAttribute('href'), bob.origin).href);
+    const file = await encryptedDownload;
     assert.equal(file.status(), 200);
     assert.match(file.headers()['content-disposition'], /^attachment/);
     assert.match(file.headers()['content-type'], /^application\/octet-stream/);
     assert.equal(file.headers()['x-content-type-options'], 'nosniff');
-    assert.deepEqual(await file.body(), bytes);
+    assert.notDeepEqual(await file.body(), bytes);
+    assert.ok(!file.headers()['content-disposition'].includes('minutes.pdf'));
+    assert.match(await link.getAttribute('href'), /^blob:/);
+    const download = b.waitForEvent('download');
+    await link.click();
+    const restored = await download;
+    assert.equal(restored.suggestedFilename(), 'minutes.pdf');
+    const chunks = [];
+    for await (const chunk of await restored.createReadStream()) chunks.push(chunk);
+    assert.deepEqual(Buffer.concat(chunks), bytes);
     console.log('Global search jump and attachment-only document download passed');
 
     await plan(3600, 0);

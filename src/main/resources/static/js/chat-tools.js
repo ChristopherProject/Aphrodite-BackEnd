@@ -98,14 +98,14 @@ window.ChatTools = (() => {
         if (data.refresh) refresh();
     });
 
-    async function send(peer, text, replyTo) {
+    async function send(peer, text, replyTo, quote) {
         const plan = plans.get(peer);
         if (plan?.sendAt && plan.sendAt <= Date.now()) {
             issue('past');
             openPlanner();
             return false;
         }
-        await queue.put(peer, text, replyTo, plan);
+        await queue.put(peer, text, replyTo, plan, quote);
         if (plans.get(peer) === plan) plans.delete(peer);
         displayPlan();
         return true;
@@ -131,7 +131,7 @@ window.ChatTools = (() => {
                 const line = document.createElement('div');
                 line.className = item.failed ? 'delivery-error' : 'queued-text';
                 const title = document.createElement('span');
-                title.textContent = t(item.failed ? 'rejected' : 'waiting') + ' · ' + item.message;
+                title.textContent = (item.reason || t(item.failed ? 'rejected' : 'waiting')) + ' · ' + item.message;
                 line.append(title);
                 if (item.failed) {
                     line.append(button(t('recover'), async () => {
@@ -175,9 +175,11 @@ window.ChatTools = (() => {
         if (!history || !navigator.onLine || document.hidden) return;
         const token = ++snapshot;
         try {
-            const res = await fetch(route(active) + '/scheduled', {cache: 'no-store'});
+            const peer = active;
+            const res = await fetch(route(peer) + '/scheduled', {cache: 'no-store'});
             if (!res.ok) return;
-            const rows = await res.json();
+            const rows = await window.ChatE2EE.rows('direct', peer, (await res.json())
+                .map(item => ({...item, from: me, to: peer})));
             if (token !== snapshot) return;
             scheduled = rows;
             renderTray();
@@ -358,12 +360,19 @@ window.ChatTools = (() => {
         const request = searchRequest = new AbortController();
         more.hidden = true;
         try {
-            const res = await fetch('/web/chat/search?' + new URLSearchParams({q, ...cursor}),
+            const res = await fetch('/web/chat/window?' + new URLSearchParams(cursor || {}),
                 {cache: 'no-store', signal: request.signal});
             if (!res.ok) throw new Error('Search failed');
             const page = await res.json();
+            const rows = await Promise.all(page.items.map(async row => {
+                if (row.channel) return row;
+                return (await window.ChatE2EE.rows(row.group_id ? 'group' : 'direct',
+                    row.group_id || row.peerId, [row]))[0];
+            }));
             if (request.signal.aborted) return;
-            for (const row of page.items) {
+            const term = q.toLocaleLowerCase();
+            for (const row of rows) {
+                if (row.locked || !row.message?.toLocaleLowerCase().includes(term)) continue;
                 const hit = button('', () => openMatch(row));
                 const title = document.createElement('strong');
                 title.textContent = row.title + ' · ' + window.inbox.time(row.timestamp);

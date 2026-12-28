@@ -1,5 +1,6 @@
 package it.adrian.code.web.controller.web;
 
+import it.adrian.code.service.ChatEnvelopeService;
 import it.adrian.code.service.RoomContentService;
 import it.adrian.code.service.RoomInvitationService;
 import it.adrian.code.web.security.AuthUser;
@@ -26,6 +27,7 @@ public class WebRoomActionsController {
     private static final Map<String, Boolean> OK = Map.of("ok", true);
     private final RoomContentService content;
     private final RoomInvitationService invites;
+    private final ChatEnvelopeService envelopes;
 
     @PostMapping("/permissions/{user}")
     public Map<String, Boolean> grant(@AuthUser AuthenticatedUser caller, @PathVariable String room,
@@ -54,8 +56,10 @@ public class WebRoomActionsController {
 
     @PostMapping("/messages/{id}/edit")
     public Map<String, Boolean> edit(@AuthUser AuthenticatedUser caller, @PathVariable String room,
-                                     @PathVariable String id, @RequestParam String message) {
-        content.edit(caller.userId(), room, id, message);
+                                     @PathVariable String id, @RequestParam String message,
+                                     @RequestParam(required = false) List<String> mentions) {
+        envelopes.requireGroup(caller.userId(), room, message);
+        content.edit(caller.userId(), room, id, message, mentions);
         return OK;
     }
 
@@ -78,6 +82,7 @@ public class WebRoomActionsController {
     @PostMapping("/polls")
     public Map<String, Object> poll(@AuthUser AuthenticatedUser caller, @PathVariable String room,
                                     @RequestBody Poll poll) {
+        envelopes.requireGroup(caller.userId(), room, poll.question());
         return Map.of("ok", true, "message_id", content.poll(caller.userId(), room, poll.question(), poll.options()));
     }
 
@@ -90,8 +95,15 @@ public class WebRoomActionsController {
 
     @PostMapping("/attachment")
     public Map<String, Object> upload(@AuthUser AuthenticatedUser caller, @PathVariable String room,
-                                      @RequestParam("file") MultipartFile file) throws IOException {
-        return Map.of("ok", true, "message_id", content.upload(caller.userId(), room, file));
+                                      @RequestParam("file") MultipartFile file,
+                                      @RequestParam(required = false) String message) throws IOException {
+        String actor = caller.userId();
+        if (envelopes.channel(room)) {
+            return Map.of("ok", true, "message_id", content.upload(actor, room, file));
+        }
+        Runnable verifyRecipients = () -> envelopes.requireGroup(actor, room, message);
+        verifyRecipients.run();
+        return Map.of("ok", true, "message_id", content.uploadEncrypted(actor, room, file, message, verifyRecipients));
     }
 
     @GetMapping("/attachment/{id}")

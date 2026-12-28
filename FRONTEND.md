@@ -130,6 +130,11 @@ Disappearing messages show their expiry in the bubble. Open chats remove them
 when the deadline passes. Their menu omits quoting, forwarding and editing.
 Expiration cannot remove copies a recipient has already saved elsewhere.
 
+### Default message encryption
+
+New private and group messages are encrypted locally, including uploaded files.
+Open the lock label to compare the device code. See [device setup, history and limits](ops/chat-encryption.md).
+
 ### Secret chats
 
 Use the lock in a direct conversation for end-to-end encrypted texts and attachments.

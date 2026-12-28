@@ -2,6 +2,7 @@
 // overwrite a newer edit or render into another conversation.
 window.DirectHistory = class DirectHistory {
     constructor(peerId, container, older, renderBubble, onError, onRender) {
+        this.peerId = peerId;
         this.base = '/web/chat/' + encodeURIComponent(peerId);
         this.container = container;
         this.older = older;
@@ -37,7 +38,13 @@ window.DirectHistory = class DirectHistory {
         const res = await fetch(this.base + path, { signal: this.abort.signal, cache: 'no-store' });
         if (allowMissing && res.status === 404) return null;
         if (!res.ok) throw new Error('Chat history HTTP ' + res.status);
-        return res.json();
+        const data = await res.json();
+        if (path.startsWith('/revisions')) return data;
+        if (path.startsWith('/messages/')) {
+            return (await window.ChatE2EE.rows('direct', this.peerId, [data]))[0];
+        }
+        data.items = await window.ChatE2EE.rows('direct', this.peerId, data.items);
+        return data;
     }
 
     page(cursor, path = '/history') {

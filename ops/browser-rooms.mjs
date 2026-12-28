@@ -7,8 +7,17 @@ const browser = await chromium.launch({args:['--use-fake-device-for-media-stream
 try {
     const {alice, bob} = await makePair(browser);
     const a = alice.page, b = bob.page;
+    const writes = [];
+    for (const page of [a, b]) page.on('request', request => {
+        const path = new URL(request.url()).pathname;
+        if (request.method() === 'POST' && /^\/web\/groups\/[^/]+\/(?:send|messages\/[^/]+\/edit|polls)$/.test(path)) {
+            const body = request.postData();
+            writes.push(path.endsWith('/polls') ? JSON.parse(body) : Object.fromEntries(new URLSearchParams(body)));
+        }
+    });
     await b.setViewportSize({width:390,height:844});
     const visible = (p, selector, text) => p.locator(selector).filter({hasText:text}).waitFor();
+    const recipients = wire => [...new Set(JSON.parse(wire.slice('e2e1:'.length)).slots.map(slot => slot.user))].sort();
     const menu = async (p, text, action) => {
         const card = p.locator('#roomMessages .bubble').filter({has:p.locator('.room-text').filter({hasText:text})});
         await card.locator('summary').click();
@@ -19,6 +28,10 @@ try {
     await a.locator('#newGroupForm input[name=name]').fill('Travel plans');
     await a.locator('#newGroupForm [type=submit]').click();
     await visible(a, '#roomTitle', 'Travel plans');
+    await a.locator('#roomMessage').fill('Before the invitation');
+    await a.locator('#roomComposer button').click();
+    await visible(a, '.room-text', 'Before the invitation');
+    assert.deepEqual(recipients(writes.shift().message), [alice.id]);
     await a.locator('#roomMembers').click();
     await a.locator('#createInvite').click();
     await a.locator('#inviteQR').waitFor();
@@ -44,6 +57,11 @@ try {
     await a.locator('#roomMessage').pressSequentially('Meet at the station');
     await a.locator('#roomComposer button').click();
     await visible(b, '.room-handle', '@' + bob.username);
+    assert.match(writes[0].message, /^e2e1:/);
+    assert.deepEqual(recipients(writes[0].message), [alice.id, bob.id].sort());
+    assert.equal(await b.locator('#roomMessages').getByText('Before the invitation').count(), 0);
+    assert.equal(writes[0].mentions, bob.id);
+    assert.ok(!JSON.stringify(writes[0]).includes('Meet at the station'));
     await menu(b, 'Meet at the station', '.room-set-pin');
     await visible(a, '#roomPin', 'Meet at the station');
     await menu(b, 'Meet at the station', '.room-reply');
@@ -56,6 +74,9 @@ try {
     await b.locator('#roomEditText').fill('See you there');
     await b.locator('#roomEditDialog [type=submit]').click();
     await visible(a, '.room-text', 'See you there');
+    assert.match(writes[1].message, /^e2e1:/);
+    assert.match(writes[2].message, /^e2e1:/);
+    assert.doesNotMatch(JSON.stringify(writes.slice(1)), /Agreed|See you there|Meet at the station/);
     console.log('Room QR join, pin delegation, mention, reply, reaction and edit passed');
 
     await a.locator('#roomPoll').click();
@@ -66,6 +87,9 @@ try {
     await visible(a, '.room-choice:nth-child(2) strong', '1');
     await b.locator('.withdraw-vote').click();
     await b.locator('.withdraw-vote').waitFor({state:'detached'});
+    assert.match(writes[3].question, /^e2e1:/);
+    assert.deepEqual(writes[3].options, ['0','1']);
+    assert.doesNotMatch(JSON.stringify(writes[3]), /When\?|Today|Tomorrow/);
 
     const upload = async file => {
         const pick = a.waitForEvent('filechooser');
@@ -80,9 +104,21 @@ try {
     await upload({name:'plan.pdf', mimeType:'application/pdf', buffer:bytes});
     const doc = b.locator('.room-document');
     await doc.waitFor();
-    const file = await b.request.get(new URL(await doc.getAttribute('href'),bob.origin).href);
-    assert.equal(file.status(),200);
-    assert.deepEqual(await file.body(),bytes);
+    assert.match(await doc.getAttribute('href'), /^blob:/);
+    const localFile = await doc.evaluate(async el => [...new Uint8Array(await (await fetch(el.href)).arrayBuffer())]);
+    assert.deepEqual(Buffer.from(localFile), bytes);
+    const base = bob.origin + '/web/groups/' + await b.locator('#roomCall').getAttribute('data-room-id');
+    const history = await (await b.request.get(base + '/history')).json();
+    assert.ok(history.items.length >= 6);
+    assert.ok(history.items.every(row => row.message.startsWith('e2e1:')));
+    assert.match(history.pin.text, /^e2e1:/);
+    assert.match(history.items.find(row => row.quote).quote.text, /^e2e1:/);
+    assert.doesNotMatch(JSON.stringify(history), /Before the invitation|Meet at the station|See you there|Tomorrow|plan\.pdf/);
+    const docId = await doc.evaluate(el => el.closest('[data-message-id]').dataset.messageId);
+    const stored = await b.request.get(base + '/attachment/' + encodeURIComponent(docId));
+    assert.equal(stored.status(), 200);
+    assert.doesNotMatch(stored.headers()['content-disposition'], /plan\.pdf/);
+    assert.equal((await stored.body()).length, bytes.length + 16);
     await a.locator('#roomRecord').click();
     await a.locator('#roomRecord[aria-pressed=true]').waitFor();
     // Collect at least one audio frame from Chromium's synthetic microphone.
@@ -92,7 +128,15 @@ try {
     await audio.waitFor();
     await audio.evaluate(node => { node.muted = true; return node.play(); });
     await b.waitForFunction(() => document.querySelector('audio.room-media')?.currentTime > 0);
-    console.log('ROOMS_OK invite_qr admin_rights pin mention quote reaction edit poll image document recorded_audio');
+    await b.locator('#roomMembers').click();
+    await b.locator('#roomLeave').click();
+    await b.locator('#leaveConfirm').click();
+    await a.locator('#roomCount').filter({hasText:'1'}).waitFor();
+    await a.locator('#roomMessage').fill('After departure');
+    await a.locator('#roomComposer button').click();
+    await visible(a, '.room-text', 'After departure');
+    assert.deepEqual(recipients(writes.at(-1).message), [alice.id]);
+    console.log('ROOMS_OK invite_qr admin_rights pin mention quote reaction edit poll image document recorded_audio e2ee join_and_leave');
 } finally {
     await browser.close();
 }

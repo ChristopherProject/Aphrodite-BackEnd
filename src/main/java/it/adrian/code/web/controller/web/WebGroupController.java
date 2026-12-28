@@ -1,6 +1,7 @@
 package it.adrian.code.web.controller.web;
 
 import com.fasterxml.jackson.databind.JsonNode;
+import it.adrian.code.service.ChatEnvelopeService;
 import it.adrian.code.service.GroupService;
 import it.adrian.code.service.RoomContentService;
 import it.adrian.code.web.security.AuthUser;
@@ -31,6 +32,7 @@ public class WebGroupController {
 
     private final GroupService groups;
     private final RoomContentService content;
+    private final ChatEnvelopeService envelopes;
 
     /***
      *
@@ -96,7 +98,7 @@ public class WebGroupController {
      *
      * @param caller authenticated user (must be member)
      * @param groupId group id
-     * @return decrypted group conversation.
+     * @return group envelopes and readable legacy or channel entries.
      */
     @GetMapping("/web/groups/{groupId}/messages")
     @ResponseBody
@@ -126,7 +128,8 @@ public class WebGroupController {
      *
      * @param caller authenticated user (must be writer)
      * @param groupId group id
-     * @param message message body
+     * @param message encrypted group envelope or channel body
+     * @param mentions member IDs to notify for an encrypted message
      * @return success flag.
      */
     @PostMapping("/web/groups/{groupId}/send")
@@ -134,8 +137,10 @@ public class WebGroupController {
     public Map<String, Object> send(@AuthUser AuthenticatedUser caller,
                                     @PathVariable String groupId,
                                     @RequestParam String message,
-                                    @RequestParam(required = false) String replyTo) {
-        return Map.of("ok", true, "message_id", content.send(caller.userId(), groupId, message, replyTo));
+                                    @RequestParam(required = false) String replyTo,
+                                    @RequestParam(required = false) List<String> mentions) {
+        envelopes.requireGroup(caller.userId(), groupId, message);
+        return Map.of("ok", true, "message_id", content.send(caller.userId(), groupId, message, replyTo, mentions));
     }
 
     /***

@@ -60,7 +60,7 @@ jobs:
         working-directory: ops/protocol-client
         run: |
           go test -v *.go
-          node --test box.test.cjs
+          node --test box.test.cjs ordinary.test.cjs
       - name: Package WAR
         run: mvn -B -ntp -DskipTests package
 

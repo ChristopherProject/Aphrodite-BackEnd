@@ -74,7 +74,10 @@ try {
     await b.locator('#messages .bubble').filter({ hasText: 'first message' }).waitFor();
     await b.locator('#messages .bubble .message-menu summary').first().click();
     await b.locator('#messages [data-action=forward]').first().click();
+    const forwarding = b.waitForRequest(r => r.url().endsWith('/forward'));
     await b.locator('#recipientDialog .recipient').filter({ hasText: alice.username }).click();
+    const forwarded = new URLSearchParams((await forwarding).postData()).get('content');
+    assert.ok(forwarded?.startsWith('e2e1:') && !forwarded.includes('first message'));
     await a.locator('#messages .bubble.other').filter({ hasText: 'first message' }).waitFor();
 
     await watchDirectory(bob, 'groups');
@@ -92,7 +95,15 @@ try {
     assert.deepEqual(await a.evaluate(() => Object.keys(window.postFrame).sort()), ['room_id', 'roster', 'type']);
     await b.locator('#roomBack').click();
     await b.locator('.room-open').waitFor();
-    await b.goto(bob.origin + '/groups?' + new URLSearchParams({ room, messageId: message }), { waitUntil: 'domcontentloaded' });
+    await b.goto(bob.origin + '/chat', { waitUntil:'domcontentloaded' });
+    await b.locator('#searchEverywhere').click();
+    await b.locator('#globalDialog input').fill('member post');
+    const scan = b.waitForRequest(r => r.url().includes('/web/chat/window'));
+    await b.locator('#globalDialog input').press('Enter');
+    assert.equal(new URL((await scan).url()).searchParams.has('q'), false);
+    const jump = b.waitForRequest(r => r.isNavigationRequest() && r.url().includes('/groups?'));
+    await b.locator('#globalMatches button').filter({hasText:'member post'}).click();
+    assert.equal((await jump).url(), bob.origin + '/groups?' + new URLSearchParams({ room, messageId: message }));
     await b.locator('.room-match').filter({ hasText: 'member post' }).waitFor();
     await b.locator('#roomLatest').click();
     await leaveRoom(b);

@@ -908,12 +908,11 @@ Every access logs `AUDIT ghost-{inspect,conversation} admin=<who> ...` on WARN l
 
 ## Message storage and encryption
 
-For regular direct and group chat, `MessageCryptoService` wraps `CryptoService`
-(AES-CBC + Base64). The server holds the key and can read message bodies,
-quoted excerpts and threaded replies for history, search and moderation.
-Ciphertext carries the `enc:` marker. Unmarked rows remain readable as plaintext.
-New encrypted writes fail closed if encryption fails. Reactions,
-participant IDs, timestamps and receipt positions are stored as metadata.
+New direct and non-channel group writes require [client-encrypted envelopes](ops/chat-encryption.md).
+The session and signing formats are unchanged. Existing clients must upgrade
+before sending. The server stores and returns opaque content. Local search runs
+in the browser. Files use authenticated downloads. Broadcast channels and
+pre-upgrade content retain server-readable storage.
 Secret chat uses a [separate client-side flow](ops/device-privacy.md).
 Single-host deployments keep binary objects in private GridFS with live access checks.
 

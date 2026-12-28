@@ -147,6 +147,9 @@ window.DirectPanel = (() => {
             const res = await fetch('/web/chat/inbox' + (id ? '?peerId=' + encodeURIComponent(id) : ''), { cache: 'no-store' });
             if (!res.ok) return;
             const snapshot = await res.json();
+            await Promise.all(Object.entries(snapshot).map(async ([uid, state]) => {
+                if (state.last) [state.last] = await window.ChatE2EE.rows('direct', uid, [state.last]);
+            }));
             const deliveries = [];
             for (const [uid, item] of contacts) {
                 if (id && uid !== id) continue;
@@ -268,6 +271,11 @@ window.DirectPanel = (() => {
         draft.querySelector('span').textContent = row ? row.message.slice(0, 140) : '';
         if (row) input.focus();
     }
+    function excerpt(row) {
+        if (!row?.message || row.locked) return undefined;
+        const chars = Array.from(row.message);
+        return chars.slice(0, 180).join('') + (chars.length > 180 ? '…' : '');
+    }
     byId('cancelQuote').addEventListener('click', () => setQuote(null));
     const editor = byId('editDialog');
     editor.querySelector('button[type=button]').addEventListener('click', () => editor.close('cancel'));
@@ -308,17 +316,23 @@ window.DirectPanel = (() => {
         if (!owner || history !== owner || !file) return;
         if (/\.(pdf|zip|txt|csv)$/i.test(file.name) && file.size > 8 * 1024 * 1024) return issue('documentSize');
         if (file.size > 49 * 1024 * 1024 || !file.size) return issue('fileSize');
-        const body = new FormData();
-        body.append('file', file);
         attach.disabled = true;
         byId('chatStatus').hidden = true;
         try {
-            const result = await post(route(peer) + '/attachment', body);
-            await owner.update(result.message_id, true);
-            schedule();
+            await upload(owner, file);
         } catch { if (owner === history) issue('uploadFailed'); }
         finally { attach.disabled = false; }
     });
+
+    async function upload(owner, file) {
+        const sealed = await window.ChatE2EE.sealFile('direct', owner.peerId, file);
+        const body = new FormData();
+        body.append('file', sealed.file, 'file.bin');
+        body.append('message', sealed.message);
+        const result = await post(route(owner.peerId) + '/attachment', body);
+        await owner.update(result.message_id, true);
+        schedule();
+    }
 
     const panel = byId('messageSearch');
     const results = byId('matches');
@@ -383,15 +397,20 @@ window.DirectPanel = (() => {
         }
         try {
             if (history) {
-                const args = new URLSearchParams({ q, ...cursor });
-                const res = await fetch(route(peer) + '/search?' + args, { cache: 'no-store', signal: request.signal });
+                const id = peer;
+                const args = new URLSearchParams(cursor || {});
+                const res = await fetch(route(id) + '/history?' + args, { cache: 'no-store', signal: request.signal });
                 if (!res.ok) throw new Error('Search failed');
                 const page = await res.json();
+                const rows = await window.ChatE2EE.rows('direct', id, page.items);
                 if (request.signal.aborted) return;
-                for (const row of page.items) {
+                const term = q.toLocaleLowerCase();
+                for (const row of rows.reverse()) {
+                    if (row.locked || !row.message?.toLocaleLowerCase().includes(term)) continue;
                     hit(window.inbox.time(row.timestamp) + ' · ' + row.message, () => jump(row), row.expires_at);
                 }
-                cursor = page.hasMore ? { before: page.before, beforeId: page.beforeId } : null;
+                const oldest = rows.at(-1);
+                cursor = page.hasMore && oldest ? { before: oldest.timestamp, beforeId: oldest._id } : null;
                 more.hidden = !cursor;
             } else {
                 // Secret conversation queries stay on this device.
@@ -436,7 +455,7 @@ window.DirectPanel = (() => {
 
     return {
         select, edit, react, afterRender, stopTyping, setQuote, schedule, secretCount, jump,
-        replyId: () => quote?._id,
+        upload, excerpt, replyId: () => quote?._id, quoteText: () => excerpt(quote),
         muted: id => !!states.get(id)?.muted
     };
 })();

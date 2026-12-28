@@ -1,6 +1,7 @@
 package it.adrian.code.web.controller.api;
 
 import com.fasterxml.jackson.databind.JsonNode;
+import it.adrian.code.service.ChatEnvelopeService;
 import it.adrian.code.service.GroupService;
 import it.adrian.code.web.security.AuthUser;
 import it.adrian.code.web.security.AuthenticatedUser;
@@ -28,6 +29,7 @@ import java.util.Map;
 public class GroupController {
 
     private final GroupService groups;
+    private final ChatEnvelopeService envelopes;
 
     /***
      *
@@ -140,13 +142,14 @@ public class GroupController {
      *
      * @param caller authenticated user (must be writer)
      * @param groupId group id
-     * @param message message body
+     * @param message encrypted group envelope or channel body
      * @return success / error.
      */
     @PostMapping("/{groupId}/messages")
     public ResponseEntity<Map<String, Object>> send(@AuthUser AuthenticatedUser caller,
                                                     @PathVariable String groupId,
                                                     @RequestParam String message) {
+        envelopes.requireGroup(caller.userId(), groupId, message);
         Map<String, Object> r = new LinkedHashMap<>();
         groups.send(caller.userId(), groupId, message).ifPresentOrElse(
                 id -> { r.put("success", "message posted"); r.put("message_id", id); },
@@ -159,7 +162,7 @@ public class GroupController {
      *
      * @param caller authenticated user (must be member)
      * @param groupId group id
-     * @return the group conversation (decrypted bodies).
+     * @return group envelopes and readable legacy or channel entries.
      */
     @GetMapping("/{groupId}/messages")
     public ResponseEntity<List<JsonNode>> messages(@AuthUser AuthenticatedUser caller,

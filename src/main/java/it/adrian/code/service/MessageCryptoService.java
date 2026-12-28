@@ -10,8 +10,8 @@ import org.springframework.stereotype.Service;
  * plaintext rows in the database remain readable: any value not starting with
  * the marker is returned verbatim.
  *
- * The server can read regular chats. Optional admin inspection is disabled
- * by default. Secret chat skips this service and uses separate client keys.
+ * The server can read legacy rows and broadcast channels. Client-sealed
+ * envelopes are already opaque and must remain byte-for-byte unchanged.
  */
 @Slf4j
 @Service
@@ -29,7 +29,7 @@ public class MessageCryptoService {
      *         Null/empty inputs are returned unchanged.
      */
     public String encrypt(String plain) {
-        if (plain == null || plain.isEmpty()) return plain;
+        if (plain == null || plain.isEmpty() || ChatEnvelopeService.encrypted(plain)) return plain;
         try {
             return MARKER + crypto.sign(plain);
         } catch (Exception e) {

@@ -35,8 +35,18 @@ window.DirectOutbox = (() => {
         };
     }
 
-    async function transmit(item) {
-        const body = new URLSearchParams({owner: item.owner, clientId: item.clientId, message: item.message});
+    async function transmit(item, retry = true) {
+        // The local queue can be created offline, before the recipient has a known device.
+        // Always resolve current recipients before transmitting, including pre-upgrade drafts.
+        if (!window.ChatE2EE?.seal) return {ok:false};
+        let message;
+        try {
+            message = await window.ChatE2EE.seal('direct', item.peer, {text: item.message, quote: item.quote});
+        } catch (error) {
+            if (error.permanent) return {ok: false, reason: error.message};
+            throw error;
+        }
+        const body = new URLSearchParams({owner: item.owner, clientId: item.clientId, message});
         if (item.ttlSeconds) body.set('ttlSeconds', item.ttlSeconds);
         if (item.sendAt) body.set('sendAt', item.sendAt);
         if (item.replyTo) body.set('replyTo', item.replyTo);
@@ -47,6 +57,7 @@ window.DirectOutbox = (() => {
                 method: 'POST', signal: controller.signal, body
             });
             if (res.ok) return await res.json();
+            if (res.status === 409 && retry) return transmit(item, false);
             if (res.status >= 500 || [401, 408, 429].includes(res.status)) throw new Error('Try later');
             return { ok: false };
         } finally { clearTimeout(timer); }
@@ -60,8 +71,8 @@ window.DirectOutbox = (() => {
             this.send = send;
             this.delay = 1500;
         }
-        async put(peer, message, replyTo, plan) {
-            const item = { owner: this.owner, peer, message, replyTo, ...plan,
+        async put(peer, message, replyTo, plan, quote) {
+            const item = { owner: this.owner, peer, message, replyTo, quote, ...plan,
                 clientId: crypto.randomUUID(), created: Date.now() };
             await this.store.put(item);
             this.changed();
@@ -89,7 +100,7 @@ window.DirectOutbox = (() => {
                         ? { ok: false } : await this.send(item);
                     if (result.status === 'sending') throw new Error('Still processing');
                     if (!result.ok) {
-                        await this.store.put({...item, failed: true});
+                        await this.store.put({...item, failed: true, reason: result.reason});
                     } else {
                         if (!result.message_id && result.status !== 'scheduled') throw new Error('Missing receipt');
                         await this.store.remove(item.clientId);

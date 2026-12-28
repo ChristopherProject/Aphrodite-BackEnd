@@ -2,6 +2,7 @@ package it.adrian.code.web.controller.api;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import it.adrian.code.service.ChatService;
+import it.adrian.code.service.ChatEnvelopeService;
 import it.adrian.code.service.UserService;
 import it.adrian.code.web.dto.EditMessageRequest;
 import it.adrian.code.web.dto.SendMessageRequest;
@@ -31,6 +32,7 @@ import java.util.Map;
 public class ChatController {
 
     private final ChatService chat;
+    private final ChatEnvelopeService envelopes;
     private final UserService users;
 
     /***
@@ -45,6 +47,7 @@ public class ChatController {
                                                            @RequestParam("chat_id") String chatId,
                                                            @Valid @RequestBody SendMessageRequest body) {
         Map<String, Object> response = new LinkedHashMap<>();
+        envelopes.requireDirect(caller.userId(), chatId, body.message());
         if (chat.send(caller.userId(), chatId, body.message()).isPresent()) {
             String recipient = users.findById(chatId).map(u -> (String) u.get("username")).orElse(chatId);
             response.put("success", "message sent to " + recipient);
@@ -66,6 +69,7 @@ public class ChatController {
                                                            @RequestParam("message_id") String messageId,
                                                            @Valid @RequestBody EditMessageRequest body) {
         Map<String, Object> response = new LinkedHashMap<>();
+        envelopes.requireDirect(caller.userId(), chat.directPeer(caller.userId(), messageId), body.message_content());
         if (chat.edit(messageId, caller.userId(), body.message_content())) {
             response.put("success", "message updated correctly");
         } else {
@@ -115,9 +119,11 @@ public class ChatController {
     @PostMapping("/forwardMessage")
     public ResponseEntity<Map<String, Object>> forward(@AuthUser AuthenticatedUser caller,
                                                        @RequestParam("message_id") String messageId,
-                                                       @RequestParam("chat_id") String chatId) {
+                                                       @RequestParam("chat_id") String chatId,
+                                                       @Valid @RequestBody SendMessageRequest body) {
+        envelopes.requireDirect(caller.userId(), chatId, body.message());
         Map<String, Object> response = new LinkedHashMap<>();
-        chat.forward(messageId, caller.userId(), chatId).ifPresentOrElse(
+        chat.forward(messageId, caller.userId(), chatId, body.message()).ifPresentOrElse(
                 id -> {
                     response.put("success", "message forwarded");
                     response.put("message_id", id);
@@ -139,6 +145,7 @@ public class ChatController {
                                                             @RequestParam("message_id") String messageId,
                                                             @RequestParam("content") String content) {
         Map<String, Object> response = new LinkedHashMap<>();
+        envelopes.requireDirect(caller.userId(), chat.directPeer(caller.userId(), messageId), content);
         chat.reply(messageId, caller.userId(), content).ifPresentOrElse(
                 replyId -> {
                     response.put("state", "success");

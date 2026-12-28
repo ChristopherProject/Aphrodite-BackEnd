@@ -18,12 +18,16 @@ try {
     });
 
     const write = async (path, data) => {
-        const response = await alice.page.evaluate(async ({ path, data }) => {
+        const response = await alice.page.evaluate(async ({ path, data, peer }) => {
+            if (data) {
+                const field = data.message ? 'message' : 'content';
+                data[field] = await window.ChatE2EE.seal('direct', peer, {text: data[field]});
+            }
             const res = await fetch('/web/chat/' + path, data
                 ? { method: 'POST', body: new URLSearchParams(data) }
                 : { method: 'DELETE' });
             return res.json();
-        }, { path, data });
+        }, { path, data, peer:bob.id });
         assert.equal(response.ok, true, 'Persisted chat mutation');
         return response.message_id;
     };

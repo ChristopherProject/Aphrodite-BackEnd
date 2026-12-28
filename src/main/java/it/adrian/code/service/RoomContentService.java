@@ -76,6 +76,7 @@ public class RoomContentService {
     }
 
     private String pack(String plain) {
+        if (ChatEnvelopeService.encrypted(plain)) return plain;
         String stored = crypto.encrypt(plain);
         if (plain.equals(stored)) throw ApiException.internal("could not save room text");
         return stored;
@@ -84,6 +85,12 @@ public class RoomContentService {
     private String text(String value, int max) {
         if (value == null || value.isBlank() || value.length() > max) throw ApiException.badRequest("invalid text");
         return value.strip();
+    }
+
+    private String checkedBody(String value, int legacyLimit) {
+        if (!ChatEnvelopeService.encrypted(value)) return text(value, legacyLimit);
+        if (value.length() > ChatEnvelopeService.MAX_LENGTH) throw ApiException.badRequest("invalid envelope size");
+        return value;
     }
 
     private String insert(String actor, String room, String value, Document extras) {
@@ -95,21 +102,29 @@ public class RoomContentService {
     }
 
     public String send(String actor, String room, String body, String replyTo) {
+        return send(actor, room, body, replyTo, null);
+    }
+
+    public String send(String actor, String room, String body, String replyTo, List<String> mentioned) {
         access(actor, room, true);
-        String content = text(body, ChatService.MAX_MESSAGE_LENGTH);
+        String content = checkedBody(body, ChatService.MAX_MESSAGE_LENGTH);
         Document extras = new Document();
         if (replyTo != null) {
             Document source = message(room, replyTo);
-            String preview = preview(source);
+            // Keep the original audience and bytes. Never copy a readable historical
+            // excerpt into a new encrypted group message.
+            String preview = ChatEnvelopeService.encrypted(content)
+                    && !ChatEnvelopeService.encrypted(source.getString("message")) ? "…" : preview(source);
             extras.append("reply_to", new Document("id", replyTo).append("from", source.getString("from"))
                     .append("message", pack(preview)));
         }
         String id = insert(actor, room, content, extras);
-        mentions(actor, room, id, content, "");
+        mentions(actor, room, id, content, "", mentioned);
         return id;
     }
 
     private String preview(Document row) {
+        if (ChatEnvelopeService.encrypted(row.getString("message"))) return row.getString("message");
         String value = crypto.decrypt(row.getString("message"));
         if (value == null || value.isBlank()) return "…";
         return value.length() <= 180 ? value : value.substring(0, 180) + "…";
@@ -124,14 +139,27 @@ public class RoomContentService {
         return handles;
     }
 
-    private void mentions(String actor, String room, String id, String value, String before) {
-        Set<String> names = handles(value);
-        names.removeAll(handles(before));
-        if (names.isEmpty()) return;
+    private void mentions(String actor, String room, String id, String value, String before, List<String> mentioned) {
+        boolean encrypted = ChatEnvelopeService.encrypted(value);
+        Set<String> targets = new LinkedHashSet<>();
+        if (encrypted) {
+            // No text scan for group envelopes. IDs are transient routing hints.
+            if (mentioned == null) return;
+            for (String user : mentioned) {
+                if (user != null && !user.isBlank() && user.length() <= 64) targets.add(user);
+                if (targets.size() == 20) break;
+            }
+        } else {
+            targets.addAll(handles(value));
+            targets.removeAll(handles(before));
+        }
+        if (targets.isEmpty()) return;
         try {
             Document group = groups.findById(room).orElseThrow();
             Set<String> members = new HashSet<>(group.getList("members", String.class));
-            Bson available = and(in("username", names), ne("enemies", actor), ne("banned", true),
+            if (encrypted) targets.retainAll(members);
+            if (targets.isEmpty()) return;
+            Bson available = and(in(encrypted ? "_id" : "username", targets), ne("enemies", actor), ne("banned", true),
                     nin("_id", users.getBlocked(actor)), exists("deleting", false));
             for (Document user : db.getCollection(USERS).find(available).projection(Projections.include("_id"))) {
                 String peer = user.getString("_id");
@@ -146,13 +174,18 @@ public class RoomContentService {
     }
 
     public void edit(String actor, String room, String id, String body) {
+        edit(actor, room, id, body, null);
+    }
+
+    public void edit(String actor, String room, String id, String body, List<String> mentioned) {
         access(actor, room, true);
-        String value = text(body, ChatService.MAX_MESSAGE_LENGTH);
+        String value = checkedBody(body, ChatService.MAX_MESSAGE_LENGTH);
         Document before = message(room, id);
         Bson target = and(eq("_id", id), scoped(room), eq("from", actor),
                 exists("room_file", false), exists("room_choices", false), eq("message", before.getString("message")));
         update(room, target, combine(set("message", pack(value)), set("edited_at", TimeUtil.nowFormatted())));
-        mentions(actor, room, id, value, crypto.decrypt(before.getString("message")));
+        String previous = ChatEnvelopeService.encrypted(value) ? "" : crypto.decrypt(before.getString("message"));
+        mentions(actor, room, id, value, previous, mentioned);
     }
 
     private void update(String room, Bson target, Bson changes) {
@@ -173,11 +206,17 @@ public class RoomContentService {
     public String poll(String actor, String room, String question, List<String> options) {
         access(actor, room, true);
         if (options == null || options.size() < 2 || options.size() > 8) throw ApiException.badRequest("choose 2 to 8 options");
+        if (ChatEnvelopeService.encrypted(question)) {
+            // The clients keep labels inside the envelope. Only ordinal slots are needed for counting.
+            for (int i = 0; i < options.size(); i++) {
+                if (!Integer.toString(i).equals(options.get(i))) throw ApiException.badRequest("expected option indices");
+            }
+        }
         var choices = options.stream().map(item -> text(item, 100)).toList();
         if (new HashSet<>(choices).size() != choices.size()) throw ApiException.badRequest("duplicate option");
-        String value = text(question, 250);
+        String value = checkedBody(question, 250);
         String id = insert(actor, room, value, new Document("room_choices", choices.stream().map(this::pack).toList()));
-        mentions(actor, room, id, value, "");
+        mentions(actor, room, id, value, "", null);
         return id;
     }
 
@@ -216,10 +255,11 @@ public class RoomContentService {
         Set<String> ids = new HashSet<>(byId.keySet());
         if (pinId != null) ids.add(pinId);
         if (!ids.isEmpty()) {
-            var fields = Projections.include("reactions", "room_file", "room_choices", "ballots", "reply_to", "edited_at", "message");
+            var fields = Projections.include("reactions", "room_file", "room_choices", "ballots", "reply_to", "edited_at", "message", "from");
             for (Document detail : messages().find(and(in("_id", ids), scoped(room))).projection(fields)) {
                 String id = detail.getString("_id");
-                if (id.equals(pinId)) pin = new Document("id", id).append("text", preview(detail));
+                if (id.equals(pinId)) pin = new Document("id", id).append("from", detail.getString("from"))
+                        .append("text", preview(detail));
                 Document row = byId.get(id);
                 if (row == null) continue;
                 if (detail.get("edited_at") != null) row.put("edited_at", detail.get("edited_at"));
@@ -229,7 +269,8 @@ public class RoomContentService {
                 }
                 if (detail.containsKey("reply_to")) {
                     Document quote = detail.get("reply_to", Document.class);
-                    row.put("quote", new Document("id", quote.getString("id")).append("text", preview(quote)));
+                    row.put("quote", new Document("id", quote.getString("id")).append("from", quote.getString("from"))
+                            .append("text", preview(quote)));
                 }
                 if (detail.containsKey("reactions")) {
                     Document reactions = detail.get("reactions", Document.class);
@@ -284,6 +325,23 @@ public class RoomContentService {
                 name = type.substring(0, type.indexOf('/'));
             }
         }
+        return store(actor, room, upload, name, type, () -> {});
+    }
+
+    public String uploadEncrypted(String actor, String room, MultipartFile upload, String envelope,
+                                  Runnable verifyRecipients) throws IOException {
+        access(actor, room, true);
+        restrictions.assertAllowed(actor, RestrictionService.RESTRICT_MEDIA);
+        if (!ChatEnvelopeService.encrypted(envelope) || upload.getSize() <= 16
+                || upload.getSize() > 49L * 1024 * 1024 + 16 || !"file.bin".equals(upload.getOriginalFilename())
+                || !DOWNLOAD.equalsIgnoreCase(upload.getContentType())) {
+            throw ApiException.badRequest("expected encrypted attachment");
+        }
+        return store(actor, room, upload, envelope, DOWNLOAD, verifyRecipients);
+    }
+
+    private String store(String actor, String room, MultipartFile upload, String name, String type,
+                         Runnable verifyRecipients) throws IOException {
         var bucket = GridFSBuckets.create(db, BUCKET);
         var metadata = new Document("owner", actor).append("room", room);
         ObjectId object;
@@ -292,6 +350,8 @@ public class RoomContentService {
         }
         try {
             access(actor, room, true);
+            // Membership or devices may have changed during a long GridFS write.
+            verifyRecipients.run();
             Document file = new Document("type", type).append("size", upload.getSize()).append("id", object);
             return insert(actor, room, name, new Document("room_file", file));
         } catch (RuntimeException failed) {
@@ -318,7 +378,9 @@ public class RoomContentService {
             @Override public long contentLength() { return stored.getLength(); }
             @Override public InputStream getInputStream() { return bucket.openDownloadStream(key); }
         };
-        return new Attachment(crypto.decrypt(row.getString("message")), file.getString("type"), resource);
+        String envelope = row.getString("message");
+        String name = ChatEnvelopeService.encrypted(envelope) ? "file.bin" : crypto.decrypt(envelope);
+        return new Attachment(name, file.getString("type"), resource);
     }
 
     public static void eraseUser(MongoDatabase db, String id) {

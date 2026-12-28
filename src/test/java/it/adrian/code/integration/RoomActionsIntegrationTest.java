@@ -7,16 +7,22 @@ import it.adrian.code.config.AphroditeProperties;
 import it.adrian.code.repository.CollectionNames;
 import it.adrian.code.repository.GroupRepository;
 import it.adrian.code.repository.MessageRepository;
+import it.adrian.code.repository.RefreshTokenRepository;
 import it.adrian.code.repository.UserRepository;
+import it.adrian.code.service.ChatEnvelopeService;
 import it.adrian.code.service.CryptoService;
 import it.adrian.code.service.GroupService;
 import it.adrian.code.service.MessageCryptoService;
+import it.adrian.code.service.PrivacyService;
 import it.adrian.code.service.RestrictionService;
 import it.adrian.code.service.RoomContentService;
 import it.adrian.code.service.RoomInvitationService;
 import it.adrian.code.service.RoomMention;
 import it.adrian.code.signaling.RealtimeNotifier;
+import it.adrian.code.web.controller.api.GroupController;
+import it.adrian.code.web.controller.web.WebGroupController;
 import it.adrian.code.web.exception.ApiException;
+import it.adrian.code.web.security.AuthenticatedUser;
 import org.bson.Document;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -27,6 +33,7 @@ import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.mock.web.MockMultipartFile;
 
 import java.nio.charset.StandardCharsets;
+import java.util.Base64;
 import java.util.Date;
 import java.util.List;
 import java.util.UUID;
@@ -89,6 +96,96 @@ class RoomActionsIntegrationTest {
 
     private Document row(String id) {
         return history().items().stream().filter(item -> item.getString("_id").equals(id)).findFirst().orElseThrow();
+    }
+
+    private static String sampleBytes(int size, int marker) {
+        byte[] raw = new byte[size];
+        raw[0] = (byte) marker;
+        return Base64.getEncoder().encodeToString(raw);
+    }
+
+    // Transport-only fixture. The browser test exercises real box and content encryption.
+    private String envelope(ChatEnvelopeService directory) {
+        var devices = directory.directory("a", "group", room);
+        var slots = devices.stream().map(device -> new Document("user", device.user()).append("key", device.key())
+                .append("nonce", sampleBytes(24, device.user().charAt(0))).append("box", sampleBytes(80, 1))).toList();
+        return "e2e1:" + new Document("kind", "group").append("from", "a").append("to", room)
+                .append("sender", devices.get(0).key()).append("slots", slots)
+                .append("iv", sampleBytes(12, 1)).append("ciphertext", sampleBytes(48, 1)).toJson();
+    }
+
+    @Test
+    void browserAndRestGroupSendsRequireCurrentDevicesAfterJoinAndLeave() {
+        var sessions = new RefreshTokenRepository(db);
+        var directory = new ChatEnvelopeService(db, new GroupRepository(db), mock(PrivacyService.class));
+        var browser = new WebGroupController(groups, content, directory);
+        var rest = new GroupController(groups, directory);
+        var alice = new AuthenticatedUser("a", "Alice", "user");
+        for (String user : List.of("a", "b", "c")) {
+            sessions.issue(user, "test-" + user, 900, "browser");
+            directory.publish(user, "test-" + user, sampleBytes(32, user.charAt(0)));
+        }
+        String first = envelope(directory);
+        String id = (String) browser.send(alice, room, first, null, null).get("message_id");
+        assertEquals(first, row(id).getString("message"));
+        groups.addMember("a", room, "c");
+        assertThrows(ApiException.class, () -> rest.send(alice, room, first));
+        String second = envelope(directory);
+        assertNotEquals(first, second);
+        assertTrue(rest.send(alice, room, second).getBody().containsKey("message_id"));
+        groups.leave("c", room);
+        assertThrows(ApiException.class, () -> browser.send(alice, room, second, null, null));
+        assertThrows(ApiException.class, () -> browser.send(alice, room, "plaintext", null, null));
+        assertEquals(2, history().items().size());
+        assertEquals(first, row(id).getString("message"));
+    }
+
+    @Test
+    void groupStoragePreservesTheEnvelopeForMentionsQuotesEditsPinsAndPolls() {
+        // Storage treats the payload as opaque, including bodies longer than the old text limit.
+        String wire = "e2e1:" + "A".repeat(8192);
+        String id = content.send("a", room, wire, null, List.of("b", "b", "c"));
+        String reply = content.send("b", room, "e2e1:reply", id);
+        content.pin("a", room, id, true);
+        assertEquals(wire, history().pin().getString("text"));
+        assertEquals("a", history().pin().getString("from"));
+        content.edit("a", room, id, "e2e1:revision", List.of());
+        assertEquals("e2e1:revision", row(id).getString("message"));
+        Document quote = row(reply).get("quote", Document.class);
+        assertEquals("a", quote.getString("from"));
+        assertEquals(wire, quote.getString("text"));
+        verify(publisher, times(1)).publishEvent(new RoomMention("b", "a", room, id, false));
+        verify(publisher, times(0)).publishEvent(new RoomMention("c", "a", room, id, false));
+        String original = content.send("a", room, "Historical text", null);
+        String recent = content.send("b", room, "e2e1:recent", original);
+        assertEquals("…", row(recent).get("quote", Document.class).getString("text"));
+        assertThrows(ApiException.class, () -> content.poll("a", room, wire, List.of("Today", "Tomorrow")));
+        String poll = content.poll("a", room, wire, List.of("0", "1"));
+        content.vote("b", room, poll, 1);
+        assertEquals(List.of(0, 1), row(poll).get("poll", Document.class).get("counts"));
+        assertEquals(wire, row(poll).getString("message"));
+    }
+
+    @Test
+    void opaqueFilesRecheckRecipientsAfterGridFsAndKeepTheFilenameInsideTheEnvelope() throws Exception {
+        byte[] bytes = new byte[64];
+        var opaque = new MockMultipartFile("file", "file.bin", "application/octet-stream", bytes);
+        String wire = "e2e1:attachment";
+        assertThrows(ApiException.class, () -> content.uploadEncrypted("a", room, opaque, wire,
+                () -> { throw ApiException.badRequest("roster changed"); }));
+        assertEquals(0, db.getCollection("room_media.files").countDocuments());
+        assertEquals(0, db.getCollection("room_media.chunks").countDocuments());
+        assertTrue(history().items().isEmpty());
+        String id = content.uploadEncrypted("a", room, opaque, wire, () -> {});
+        assertEquals(wire, row(id).getString("message"));
+        var file = content.download("b", room, id);
+        assertEquals("file.bin", file.name());
+        assertEquals("application/octet-stream", file.type());
+        try (var stream = file.resource().getInputStream()) {
+            assertArrayEquals(bytes, stream.readAllBytes());
+        }
+        groups.leave("b", room);
+        assertThrows(ApiException.class, () -> content.download("b", room, id));
     }
 
     @Test
