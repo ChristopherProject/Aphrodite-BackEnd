@@ -77,7 +77,7 @@ public class AccountArchive {
                     row.put("comments", row.getList("comments", Document.class).stream()
                             .filter(comment -> id.equals(comment.getString("author_id"))).toList()),
                     "comments.author_id", "comments.created_at", "comments.content");
-            rows(out, "stories", STORIES, and(eq("user_id", id),
+            rows(out, "stories", STORIES, and(eq("user_id", id), ne("removed", true),
                     gt("created_at", TimeUtil.nowSeconds() - props.getStoryTtlSeconds())), null,
                     "caption", "media_url", "media_type", "created_at");
             out.writeEndObject();

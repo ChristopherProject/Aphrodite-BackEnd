@@ -74,6 +74,13 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
                 request.setAttribute(AuthenticatedUserArgumentResolver.ATTRIBUTE, auth);
             }
         }
+        if (request.getAttribute(AuthenticatedUserArgumentResolver.ATTRIBUTE) == null
+                && "navigate".equals(request.getHeader("Sec-Fetch-Mode"))
+                && "GET".equals(request.getMethod())
+                && request.getServletPath().matches("/(chat|settings|feed|profile|groups|channels|enemies|admin)(/.*)?")) {
+            response.sendRedirect("/login");
+            return;
+        }
         chain.doFilter(request, response);
     }
 

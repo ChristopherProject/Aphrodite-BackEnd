@@ -48,7 +48,8 @@ public class OtpService {
         String email = user.getString("recovery_email");
         String phone = user.getString("number");
         if (channel == OtpChannel.SMS) {
-            if (phone == null || phone.isBlank() || !user.getBoolean("verified_sms", false)) return;
+            if (phone == null || phone.isBlank() || !user.getBoolean("verified_sms", false)
+                    || !"twilio".equalsIgnoreCase(props.getSms().getProvider())) return;
         } else if (contact == null || email == null || email.isBlank() || !email.equalsIgnoreCase(contact.strip())) {
             return;
         }
@@ -56,7 +57,7 @@ public class OtpService {
         try {
             if (channel == OtpChannel.SMS) sms.send(phone, "Aphrodite reset code: " + code);
             else mail.sendOtp(email, user.getString("username"), code);
-            users.saveOtp(username, passwords.hash(code), java.util.Date.from(java.time.Instant.now()
+            users.saveOtp(user.getString("_id"), passwords.hash(code), java.util.Date.from(java.time.Instant.now()
                     .plusSeconds(props.getRegistration().getOtpTtlSeconds())));
         } catch (MessagingException e) {
             log.error("OTP email failed", e);

@@ -75,7 +75,9 @@ try {
     await b.locator('#globalMatches button').filter({hasText:'Never duplicated'}).click();
     await b.locator('.message-line.matched').waitFor();
     const bytes = Buffer.from('%PDF-1.4\n%%EOF\n');
-    await a.locator('#attachment').setInputFiles({name:'minutes.pdf', mimeType:'application/pdf', buffer:bytes});
+    const chooseFile = a.waitForEvent('filechooser');
+    await a.locator('#attachBtn').click();
+    await (await chooseFile).setFiles({name:'minutes.pdf', mimeType:'application/pdf', buffer:bytes});
     const link = b.locator('a.chat-document').filter({hasText:'minutes.pdf'});
     await link.waitFor();
     const file = await b.request.get(new URL(await link.getAttribute('href'), bob.origin).href);

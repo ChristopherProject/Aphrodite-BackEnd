@@ -50,6 +50,7 @@ public class WebPushService {
             "push.services.mozilla.com", "web.push.apple.com", "push.apple.com");
     private final MongoCollection<Document> devices;
     private final MongoCollection<Document> accounts;
+    private final MongoCollection<Document> sessions;
     private final DirectStateRepository state;
     private final ObjectMapper json;
     private final VAPIDKeyPair keys;
@@ -65,6 +66,7 @@ public class WebPushService {
                           @Value("${APHRODITE_PUSH_PRIVATE_KEY:}") String privateKey) {
         this.devices = db.getCollection("browser_push");
         this.accounts = db.getCollection(CollectionNames.USERS);
+        this.sessions = db.getCollection(CollectionNames.REFRESH_TOKENS);
         this.state = state;
         this.json = json;
         this.subject = subject;
@@ -183,6 +185,13 @@ public class WebPushService {
     private void send(Document row, String peer, Kind kind) {
         String endpoint = row.getString("_id");
         if (!provider(endpoint)) return;
+        // A notification may still be queued after sign-out on another replica.
+        String family = row.getString("family_id");
+        if (family == null || sessions.find(and(eq("user_id", row.getString("owner")), eq("family_id", family),
+                eq("revoked", false), gt("expires_at", new Date()))).projection(new Document("_id", 1)).first() == null) {
+            devices.deleteOne(and(eq("_id", endpoint), eq("updated", row.getDate("updated"))));
+            return;
+        }
         try {
             PushSubscription device = new PushSubscription();
             device.setEndpoint(endpoint);

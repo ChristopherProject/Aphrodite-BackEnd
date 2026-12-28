@@ -12,7 +12,7 @@ import org.springframework.stereotype.Service;
 import java.nio.charset.StandardCharsets;
 
 /**
- * Outbound email (currently only OTP delivery for password reset).
+ * Verification codes for registration, sign-in, account changes and recovery.
  */
 @Service
 @RequiredArgsConstructor
@@ -27,18 +27,18 @@ public class MailService {
      *
      * @param toEmail recipient address (the user's mailbox)
      * @param username display name interpolated in the email body
-     * @param otpCode plaintext code to send (already saved hashed in the DB)
+     * @param otpCode plaintext code to deliver to the registered address
      * @throws MessagingException when SMTP delivery fails
      */
     public void sendOtp(String toEmail, String username, String otpCode) throws MessagingException {
-        String body = username + " your otp code is " + otpCode
-                + ", if you didn't request a password reset, ignore this email!";
+        String body = "Your Aphrodite verification code is " + otpCode
+                + ".\n\nAccount: " + username + "\nIf you did not request this code, you can ignore this email.";
         MimeMessage message = mailSender.createMimeMessage();
         MimeMessageHelper helper = new MimeMessageHelper(message, false, StandardCharsets.UTF_8.name());
         helper.setFrom(new InternetAddress(fromAddress));
         helper.setTo(toEmail);
-        helper.setSubject("Aphrodite Password Reset");
-        helper.setText(body, true);
+        helper.setSubject("Aphrodite verification code");
+        helper.setText(body, false);
         mailSender.send(message);
     }
 }

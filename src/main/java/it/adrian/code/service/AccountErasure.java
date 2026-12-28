@@ -4,6 +4,7 @@ import com.mongodb.client.MongoCollection;
 import com.mongodb.client.MongoDatabase;
 import com.mongodb.client.model.FindOneAndUpdateOptions;
 import com.mongodb.client.model.Indexes;
+import com.mongodb.client.model.IndexOptions;
 import com.mongodb.client.model.Projections;
 import com.mongodb.client.model.UpdateOptions;
 import it.adrian.code.config.AphroditeProperties;
@@ -43,6 +44,7 @@ public class AccountErasure {
         this.bucket = props.getR2().getBucketName();
         this.jobs = db.getCollection("account_erasure");
         jobs.createIndex(Indexes.ascending("retryAt"));
+        db.getCollection(USERS).createIndex(Indexes.ascending("deleting"), new IndexOptions().sparse(true));
     }
 
     public void erase(Document account, String confirmation) {
@@ -138,6 +140,12 @@ public class AccountErasure {
         users.updateMany(or(eq("friends", id), eq("enemies", id), eq("contact_requests", id)),
                 combine(pull("friends", id), pull("enemies", id), pull("contact_requests", id)));
         clearMemberships(id);
+        Document account = users.find(and(eq("_id", id), exists("deleting")))
+                .projection(Projections.include("username", "number")).first();
+        if (account != null) {
+            db.getCollection(PENDING_REGISTRATIONS).deleteMany(and(
+                    eq("username", account.getString("username")), eq("number", account.getString("number"))));
+        }
         users.deleteOne(and(eq("_id", id), exists("deleting")));
     }
 

@@ -64,6 +64,10 @@ use only fixed local application addresses.
 | Job output | What it verifies |
 | --- | --- |
 | `DIRECT_OK` | Cross-replica unread counts after refresh, delivery and read receipts, typing, replies, reactions, search, a file upload, persistent chat preferences, appearance, service worker and offline fallback. |
+| `ACCOUNT_OK` | Two-step enrollment, login, revocation on the other replica, turning off verification, JSON export, reset using local test email and deletion of a disposable account. |
+| `STORIES_OK` | Photo publication with 24-hour visibility, mutual contacts, author removal and filing account and story reports. |
+| `GROUP_VIDEO_OK` | Three Chromium profiles join one group on two replicas. All six peer directions receive live media. Tests mute audio, pause a camera and leave a call. |
+| `EXTRAS_OK` | Folders, durable offline text, loss of a response after persistence, deduplication, cross-chat search, PDF download, cancellation, delivery after closing the page and expiration. |
 | `SOCIAL_OK` | Two accounts start with no contacts, find each other, accept a request, forward a message, post in a group and exercise channel membership and publishing permissions. |
 | `WEBRTC_OK` | Two isolated Chromium contexts use different JVMs. The recipient answers in Settings. A synthetic shared screen exercises video track replacement and restoration. The second call exercises reopening the app while it rings, missed-call filtering and redial. Both receive audio packets and decode video frames. Hanging up closes both peer connections. Video and audio use simulated devices with local ICE only. |
 | `VOICE_OK` | Two Chromium contexts send distinct synthetic microphone tones (613 Hz and 1039 Hz). Each receiver checks the other tone in the decoded audio stream and verifies playback. The test checks consent before capture, no camera requests, one-way mute, unmute and track release on hangup. |

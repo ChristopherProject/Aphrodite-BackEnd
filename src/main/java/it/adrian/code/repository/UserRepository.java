@@ -281,11 +281,11 @@ public class UserRepository {
 
     /***
      *
-     * @param username account username (unique on database)
-     * @param hashedOtp SHA-256 hash of the one-time code emailed to the user
+     * @param userId account that received the reset code
+     * @param hashedOtp bcrypt hash of the one-time code
      */
-    public void saveOtp(String username, String hashedOtp, java.util.Date expiry) {
-        users.updateOne(Filters.eq("username", username), Updates.combine(
+    public void saveOtp(String userId, String hashedOtp, java.util.Date expiry) {
+        users.updateOne(Filters.eq("_id", userId), Updates.combine(
                 Updates.set("otp_code", hashedOtp), Updates.set("otp_expires_at", expiry)));
     }
 

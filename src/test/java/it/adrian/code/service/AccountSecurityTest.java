@@ -29,7 +29,7 @@ class AccountSecurityTest {
             .append("hash_password", "hash").append("recovery_email", "alice@example.test");
 
     @Test
-    void passwordAndUsernameConfirmationAreRequired() {
+    void currentPasswordIsRequiredForAccountActions() {
         when(users.findById("42")).thenReturn(Optional.of(user));
         AccountSecurity security = new AccountSecurity(users, passwords, rate, props);
         assertThrows(ApiException.class, () -> security.confirm("42", "wrong"));
@@ -48,7 +48,7 @@ class AccountSecurityTest {
         when(passwords.hash(anyString())).thenReturn("hash");
         recovery.requestOtp("Alice", "ALICE@example.test", OtpChannel.EMAIL);
         verify(mail).sendOtp(eq("alice@example.test"), eq("Alice"), anyString());
-        verify(users).saveOtp(eq("Alice"), eq("hash"), argThat(expiry -> expiry.after(new Date())));
+        verify(users).saveOtp(eq("42"), eq("hash"), argThat(expiry -> expiry.after(new Date())));
         user.put("otp_code", "hashed");
         user.put("otp_expires_at", new Date(0));
         when(passwords.verify("code", "hashed")).thenReturn(true);

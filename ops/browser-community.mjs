@@ -21,11 +21,6 @@ async function submitReport(page, trigger) {
     assert.equal((await sent).status(), 200);
     await modal.locator('form > button').click();
 }
-async function post(user, path, form) {
-    const response = await user.page.request.post(user.origin + path, { form });
-    assert.equal(response.status(), 200);
-    return response.json();
-}
 
 try {
     const { alice, bob } = await makePair(browser);
@@ -57,8 +52,22 @@ try {
     await submitReport(b, '[data-report-kind=user]');
     console.log('STORIES_OK 24h mutual_visibility author_removal user_report story_report');
 
-    const room = (await post(alice, '/web/groups', {name:'Three peers'})).group_id;
-    for (const user of [bob, carol]) await post(alice, '/web/groups/' + room + '/members/' + user.id, {});
+    await prepare(alice, '/groups');
+    await a.locator('#newGroupBtn').click();
+    await a.locator('#newGroupForm input[name=name]').fill('Three peers');
+    await a.locator('#newGroupForm button[type=submit]').click();
+    await a.locator('#roomTitle').filter({hasText:'Three peers'}).waitFor();
+    await a.locator('#roomCall').waitFor();
+    const room = await a.locator('#roomCall').getAttribute('data-room-id');
+    assert.ok(room);
+    await a.locator('#roomMembers').click();
+    for (const user of [bob, carol]) {
+        await a.locator('#memberName').fill(user.username);
+        await a.locator('#memberFind').click();
+        await a.locator('#memberMatch .person-row').filter({hasText:user.username}).locator('button').click();
+        await a.locator('.roster-row').filter({hasText:user.username}).waitFor();
+    }
+    await a.locator('#memberClose').click();
     const users = [alice, bob, carol];
     await Promise.all(users.map(user => prepare(user, '/groups?room=' + room)));
     await Promise.all(users.map(user => user.page.locator('#roomCall').click()));

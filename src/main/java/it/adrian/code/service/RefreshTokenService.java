@@ -44,6 +44,13 @@ public class RefreshTokenService {
         String agent = RequestContextHolder.getRequestAttributes() instanceof ServletRequestAttributes attributes
                 ? attributes.getRequest().getHeader("User-Agent") : null;
         String refresh = tokens.issue(userId, family, props.getJwt().getRefreshExpirationSeconds(), device(agent));
+        // A login may have begun just before a password reset or account erasure.
+        // Confirm the version after insertion so a concurrent revoke-all wins.
+        if (users.findById(userId).filter(row -> hashedPassword.equals(row.getString("hash_password"))
+                && !row.getBoolean("banned", false) && !row.containsKey("deleting")).isEmpty()) {
+            tokens.revokeFamily(userId, family);
+            throw ApiException.unauthorized("account changed");
+        }
         String access = jwt.issue(username, userId, hashedPassword, role, family);
         return new AuthTokens(access, refresh);
     }
