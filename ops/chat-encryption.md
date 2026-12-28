@@ -8,7 +8,7 @@ snapshot protocols keep their current formats. No extra service runs.
 
 ## What users should expect
 
-- Open chat or groups on each signed-in device. That registers its public
+- Open chat, groups or the feed on each signed-in device. That registers its public
   key on its current session. A signed-in, registered device can receive
   messages while offline. Each participant needs at least one such device.
   If a participant has none, the client stops and never sends readable text.
@@ -61,7 +61,8 @@ server cannot render new encrypted text for inspection.
   [binding and decoder](../src/main/resources/static/js/chat-e2ee.js).
   The server checks routing and the full roster before accepting the record.
   It cannot verify the plaintext inside a box.
-- Edits and forwards require freshly encrypted content. Quotes, poll
+- Edits, forwards and private replies to stories require freshly encrypted
+  content. The story itself keeps its existing visibility rules. Quotes, poll
   questions and choices travel inside encrypted text. Vote indices and
   mention recipient IDs remain available for counting and notifications.
   File names, types and file keys are encrypted inside messages. The web

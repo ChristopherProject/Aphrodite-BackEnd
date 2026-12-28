@@ -99,20 +99,26 @@
     reply.onsubmit = async event => {
         event.preventDefault();
         const id = current, message = field.value.trim();
-        if (!id || !message) return;
+        const peer = items.find(row => row.id === id)?.authorId;
+        if (!id || !peer || peer === me || !message || message.length > 2000) return;
         const btn = reply.querySelector('button');
-        requestId ||= crypto.randomUUID();
+        const clientId = requestId ||= crypto.randomUUID();
         btn.disabled = true;
         try {
+            const sealed = await window.ChatE2EE.seal('direct', peer, {text: '↪ 📸 ' + message});
+            if (id !== current || requestId !== clientId) return;
             const response = await fetch(api(id) + '/reply', {method:'POST',
-                body: new URLSearchParams({clientId:requestId, message})});
+                body: new URLSearchParams({clientId, message:sealed})});
             if (!response.ok || !(await response.json()).ok) throw new Error();
-            if (id === current) {
+            if (id === current && requestId === clientId) {
                 if (field.value.trim() === message) field.value = '';
                 requestId = null;
                 result.textContent = t('replied');
             }
-        } catch { if (id === current) result.textContent = window.t('ui.error.generic'); }
+        } catch (error) {
+            if (id === current && requestId === clientId)
+                result.textContent = error.permanent ? error.message : window.t('ui.error.generic');
+        }
         finally { btn.disabled = false; }
     };
     field.oninput = () => { requestId = null; result.textContent = ''; };

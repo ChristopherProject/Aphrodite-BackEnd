@@ -1,5 +1,6 @@
 package it.adrian.code.web.controller.web;
 
+import it.adrian.code.service.ChatEnvelopeService;
 import it.adrian.code.service.StoryService;
 import it.adrian.code.util.TimeUtil;
 import it.adrian.code.web.exception.ApiException;
@@ -18,7 +19,7 @@ import java.util.Map;
 @RequiredArgsConstructor
 public class WebStoryController {
     private final StoryService stories;
-
+    private final ChatEnvelopeService envelopes;
     private final it.adrian.code.service.DirectDeliveryService delivery;
     private final it.adrian.code.service.ReportService reports;
 
@@ -53,10 +54,10 @@ public class WebStoryController {
     public Map<String, Boolean> reply(@AuthUser AuthenticatedUser caller, @PathVariable String id,
             @RequestParam String message, @RequestParam String clientId) {
         String author = stories.visible(id, caller.userId()).getString("user_id");
-        if (author.equals(caller.userId()) || message.isBlank() || message.length() > 2000)
-            throw ApiException.badRequest("invalid story reply");
-        // Preserve the text in the private chat, never the temporary slide or its URL.
-        var sent = delivery.submit(caller.userId(), author, clientId, "↪ 📸 " + message.strip(), null, null, 0);
+        if (author.equals(caller.userId())) throw ApiException.badRequest("invalid story reply");
+        envelopes.requireDirect(caller.userId(), author, message);
+        // The client includes the photo marker inside the direct message. Do not copy the slide.
+        var sent = delivery.submit(caller.userId(), author, clientId, message, null, null, 0);
         return Map.of("ok", sent.ok());
     }
 

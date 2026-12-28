@@ -190,12 +190,13 @@ Select **Add story** above the feed to preview a JPEG, PNG or MP4 up to
 Stories are visible to mutual contacts for 24 hours by default. Open a
 profile in the story row to see the time remaining, use the arrows to move
 between stories, or delete your own story early. The author sees who opened
-the story. Replying sends a normal private message with a photo marker.
+the story. Replying sends an end-to-end encrypted private message with a photo marker.
 The message remains in the conversation after the slide expires.
 
 Use **Report** on another person's profile, post, comment, story, regular
 direct message or group/channel message. Select a reason and add up to 600
-characters of optional detail. Moderators can review the reported item.
+characters of optional detail. For encrypted messages the moderator sees
+your report and metadata. Include only details you wish to share.
 In **Admin → Open reports**, **Inspect** displays available content.
 **Dismiss** or **Mark as resolved** closes the case.
 

@@ -187,8 +187,9 @@ The default database is `aphrodite`. Key collections are listed below.
 }
 ```
 
-The optional `reply_to` stores a snapshot of the quoted message, truncated after
-180 Unicode code points. A quote creates a new message. The legacy REST reply
+The optional direct `reply_to` references the original author and message.
+New clients include the excerpt inside the encrypted body, with a display
+limit of 180 Unicode code points. A quote creates a new message. The legacy REST reply
 operation appends to the parent's `replies` array instead.
 
 ### `direct_chat_state`
@@ -710,7 +711,8 @@ accessible until storage cleanup and CDN expiry. Invalidate those copies at roll
 
 The client records a view with `POST /web/stories/{id}/seen`. Only the author
 can read `GET /web/stories/{id}/viewers`. `POST /web/stories/{id}/reply` checks
-story access and sends a direct text using the same deduplication rules as chat.
+story access and accepts `clientId` and an encrypted direct `message` for the
+story author using the same deduplication rules as chat.
 
 `POST /web/reports` accepts a `kind` (user, post, comment, story, direct or room),
 `target`, optional `context` (parent post, peer or group), `reason` and `detail`.
