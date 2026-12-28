@@ -1,0 +1,107 @@
+# Physical phone checks
+
+This opt-in page accompanies a private HTTPS staging deployment. The Italian
+checklist runs on the phones. The offline result checker runs on the operator's
+computer with Node 20 or newer. These files are outside the WAR and Compose
+services. No device is contacted by a build or a test run.
+
+## Enable the page on a private staging host
+
+Copy only `ops/devices/public/` into a temporary static directory on the
+existing HTTPS ingress. Serve it on the **same origin** as the staging app
+so that the links to Settings, Chat and Groups open the correct installation.
+Use the staging team's existing access controls. Keep the directory out of
+public production builds.
+
+Example Nginx location inside the staging TLS server, using the existing
+certificate and access policy. Preserve the trailing slash. If the ingress
+uses other security headers, keep them when adding location-specific headers.
+
+```nginx
+location ^~ /__device-check/ {
+    alias /srv/aphrodite-device-check/;
+    index index.html;
+    autoindex off;
+    access_log off;
+    types { text/html html; text/css css; text/javascript mjs; }
+    add_header Cache-Control "no-store" always;
+    add_header Permissions-Policy "camera=(self), microphone=(self)" always;
+    add_header X-Frame-Options "DENY" always;
+    add_header X-Content-Type-Options "nosniff" always;
+}
+```
+
+Open `/__device-check/` on each phone. A valid certificate, a top-level
+browser context, and JavaScript modules are required. The page has a
+`connect-src 'none'` policy. It imports local modules and never fetches app
+credentials, cookies, ICE configuration or a pairing server. Ordinary requests
+to the staging app follow its own operational logging and retention settings.
+
+## Pair and run
+
+1. Use consenting testers with disposable staging accounts. Choose one
+   Android phone and one iPhone for A and B. Use a third device C for
+   the group scenario. Enable Web Push and configure a reachable TURN
+   service on the staging environment. Sign in through the usual app UI.
+   Make the test users mutual contacts and members of one group.
+2. On A, generate the eight-letter session code. Tell B and C the code in
+   person. Enter the same code and select a distinct role on each device.
+   Pairing groups exported observations. It never authenticates an account
+   or sends a message. Never enter an OTP or password into the checklist.
+3. Run **Fotocamera e microfono**. With explicit permission, two local
+   WebRTC peers exchange camera and microphone tracks on one phone. There
+   are no external ICE servers. The check needs incoming audio packets,
+   decoded video frames and released capture tracks. Media and WebRTC
+   descriptions are never saved. A successful loopback measures local
+   media handling only. The remaining steps require operator confirmation.
+4. Test microphone permission denial and recovery, then opt in to push in
+   the installed app. On iPhone, use the Home Screen installation for
+   notification consent. Close all app windows **and the checklist**
+   when testing notification delivery. Send a message from another account,
+   verify the alert opens the expected chat and repeat with a ringing call.
+   Reopen the checklist in the same browser profile to mark outcomes.
+5. On A and B, verify direct bidirectional speech and video. During a call,
+   switch one phone at a time from Wi-Fi to mobile data and back. The
+   other tester times recovery. Record whole seconds or failure if a redial
+   was necessary. Test group media with all three accounts. C only needs
+   the loopback and group checks.
+6. On the isolated staging deployment, use
+   `APHRODITE_ICE_TRANSPORT_POLICY=relay` across **all** application
+   replicas. Verify that setting with the staging operator before placing
+   a fresh direct call across distinct networks. Confirm two-way media
+   and mark TURN only after both checks. This is manual confirmation of
+   relay-only behavior. The page never reads a remote candidate or the
+   application's TURN credentials. Restore the original staging policy
+   afterward. SFU media is a separate check covered in [calls.md](../calls.md).
+7. Export each result with **Esporta risultati JSON**, then use
+   **Cancella prova locale**. Local state expires on read 24 hours after
+   the last change. Keep the three files together only for the test review.
+   Remove the temporary static route and files after testing.
+
+## Compare the three exports offline
+
+```sh
+node ops/devices/compare.mjs aphrodite-A.json aphrodite-B.json aphrodite-C.json
+```
+
+The checker outputs a count and any missing, failed or pending checks.
+Exit status 0 requires a single shared code, distinct roles, Android and
+iOS across A and B, all A/B checks and C's two required checks. Status 1
+identifies gaps. Status 2 indicates invalid or mismatched inputs. The JSON
+contains a random session label, role, selected platform, fixed outcomes,
+tested media counters, optional recovery seconds and manual TURN confirmation.
+It contains no account names, addresses, identifiers from devices, exact
+timestamps, free text or raw browser diagnostics. Reports are self-attested
+and do not constitute independent telemetry.
+
+## Local verification without a phone
+
+```sh
+node --check ops/devices/public/check.mjs
+node --test ops/devices/devices.test.mjs
+```
+
+Tests exercise the report allowlist, expiry, incomplete runs, offline CLI,
+counter extraction, local peer cleanup, late permission cancellation and
+network-free assets. They simulate WebRTC and never perform a real call,
+send a push, or access a deployment.

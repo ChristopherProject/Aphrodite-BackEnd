@@ -50,6 +50,22 @@ Open **Settings** to manage your account.
   and posts. Ownership of a group or channel passes to a remaining member
   when possible. Storage cleanup can finish later. Copies on other devices may remain.
 
+The [account factors guide](ops/factors.md) explains passkey registration,
+device sign-in and six-digit codes from an authenticator app.
+
+## My space
+
+The bell opens one notification center for contact requests, direct messages,
+incoming calls and room mentions. Select an entry to open its destination.
+**Mark all as read** applies to the displayed events. The server groups events
+from the same person by kind and room and retains activity for 30 days.
+
+**Saved** holds private notes and bookmarks. Use **Save for me** in a direct
+message menu. The bookmark links to the current text, so deleting the message
+or losing access also removes it from view. **Pin for both** fixes a message
+above the conversation for both participants. Select it to jump back or use
+the close button to unpin it. Temporary messages have neither action.
+
 ## Direct messages
 
 The inbox search field filters contact names locally. **All**, **Unread** and
@@ -73,8 +89,8 @@ characters and up to 1,000 contacts.
 - Use the message menu to quote a reply, react or forward. Forwarding opens
   a searchable contact picker. You can edit your own message in a dialog or
   delete it. Select the same reaction again to remove it.
-- Enter sends text. The composer keeps unsent drafts in memory for each contact
-  and chat mode while the page stays open.
+- Enter sends text. The browser retains up to 100 direct and room text drafts
+  across reloads. Secret drafts stay in memory while the page is open.
 - Use the paperclip for JPEG, PNG, MP4 video, MP3, M4A, WebM or Ogg audio
   up to 49 MiB. The microphone starts and stops a recorded voice note.
   Switching conversations cancels an unfinished recording. Stickers, photos,
@@ -146,6 +162,9 @@ Each conversation has its own draft and paginated history. A link such as
 window around the matching message. Use **Jump to latest messages** to resume
 the live timeline.
 
+See [room collaboration](ops/rooms.md) for uploads, voice notes, polls,
+mentions, quoting, editing, pins, QR links and delegated permissions.
+
 ## Feed, stories and reporting
 
 At `/feed`, publish text with an optional image or video, like posts, repost
@@ -156,7 +175,9 @@ Select **Add story** above the feed to preview a JPEG, PNG or MP4 up to
 49 MiB. Add an optional caption of up to 500 characters and choose **Publish**.
 Stories are visible to mutual contacts for 24 hours by default. Open a
 profile in the story row to see the time remaining, use the arrows to move
-between stories, or delete your own story early.
+between stories, or delete your own story early. The author sees who opened
+the story. Replying sends a normal private message with a photo marker.
+The message remains in the conversation after the slide expires.
 
 Use **Report** on another person's profile, post, comment, story, regular
 direct message or group/channel message. Select a reason and add up to 600
@@ -198,21 +219,31 @@ WebRTC carries live media. The client fetches its ICE settings from
 
 Open a group and select **Video call** in its header. Allow the camera and
 microphone. Other members join from the same button. The count shows how
-many are connected. Up to six members can join, one device per person.
+many are connected. One device per person can join. Mesh rooms have six seats.
+When [LiveKit](ops/calls.md) is configured the default limit is 24.
 Channels do not offer group video.
 
 Use **Microphone** and **Camera** to toggle your tracks independently.
 **Play audio** retries playback if needed. **Leave** exits the call while
 keeping your group membership. If the connection times out, rejoin from the
-group. The call uses a separate WebRTC connection to each participant.
+group. **Share** replaces your camera with a selected display or tab where
+supported. Stop sharing to resume video. A connection to a different app
+replica can restore signaling while your current media stream stays active.
 
 ## Install and receive notifications
 
 Under **Settings → App and notifications**, use **Install Aphrodite** when
 offered, or **Add to Home Screen** in a supporting browser. The installed app
-opens `/chat`. The service worker caches only the offline notice and brand
-icon. You can queue texts in an already open chat while offline. To navigate
-or reload chat history, reconnect and retry.
+opens `/chat`. The service worker caches the public reader, icon and script.
+You can queue texts in an already open chat while offline. The bell's
+**Offline** tab enables recent text history on this browser. Reopen the app
+without a network to read those copies, or clear them on the offline page.
+The browser stores up to 50 excerpts per conversation, up to 800 characters
+each, across 20 recently opened conversations. They age out after seven
+days on the next visit. Attachments, expiring texts and secret chats are
+excluded. Changes on another device need a connection to sync.
+Anyone using the browser profile can see local copies and regular drafts.
+Use a personal device. Signing out clears drafts and history.
 
 Enable push on each device where you want alerts. The browser asks for
 permission only after you opt in. If the control is unavailable, check the
@@ -289,5 +320,8 @@ test stack. The browser scripts run against the application and local Mailpit.
 | `browser-extras.mjs` | Folders, offline delivery, lost-response retries, global search, document downloads, scheduling and expiry |
 | `browser-social.mjs` | Live contact requests, forwarding, room activity, deep links, permissions and leaving |
 | `browser-account.mjs` | Password recovery, two-step verification, session revocation, export and account deletion |
-| `browser-community.mjs` | Stories, reports and a three-person group video call |
+| `browser-community.mjs` | Protected stories, viewers, replies, reports, three-way video and display sharing with mesh and SFU |
+| `browser-factors.mjs` | Passkeys with a virtual authenticator and time-based codes |
+| `browser-rooms.mjs` | QR join, permissions, mentions, attachments, polls, replies, reactions and edits |
+| `browser-personal.mjs` | Activity, private notes, saved and pinned messages, offline history, draft recovery and secret chat across replicas |
 | `browser-call.mjs`, `browser-voice.mjs` | Live one-to-one media and call controls |

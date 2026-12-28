@@ -30,6 +30,15 @@ on this branch is current and getting iterated on.
 - [Local services, dashboards and smoke checks](ops/README.md)
 - [Test setup, measurements and release checks](ops/verification.md)
 
+## Pilot deployment
+
+- [Account factors](ops/factors.md) covers passkey origins, authenticator enrollment and key retention.
+- [Room collaboration](ops/rooms.md) covers permission grants, expiring QR invitations, uploads, replies, reactions, mentions, polls and pins.
+- [Group media](ops/calls.md) covers screen sharing, signaling recovery and optional LiveKit.
+- [Redundant deployment](ops/ha/README.md) provides the Kubernetes overlay for a MongoDB replica set, Redis Sentinel, redundant HTTP routing and Alertmanager delivery.
+- [Backups and restore](ops/backup/README.md) includes a scheduled snapshot service and a disposable recovery exercise.
+- [Device verification](ops/devices/README.md) records opt-in checks on physical phones. Browser automation uses simulated devices.
+
 ## Local demo
 
 Run the app with local mail and storage, MongoDB, Redis, Prometheus and Grafana.
@@ -53,6 +62,10 @@ In **Chat**, use the new conversation button to find someone by username.
 The other person can accept the request from the same panel. Direct chats
 support unread counts, delivery and read receipts, typing indicators,
 attachments, replies, reactions, search and forwarding to contacts.
+Select the bell for notifications, saved messages and offline reading. Save private
+notes or bookmark a direct message. Either participant can pin a message for
+both people. Choose **Offline** on a trusted device to keep recent text locally.
+
 Use the chat menu to pin, mute or archive a conversation. Create private
 folders, search all available conversations and download shared documents
 (PDF, ZIP, TXT and CSV up to 8 MiB). Regular text goes through a persistent
@@ -69,7 +82,8 @@ Use the recovery link on the sign-in page if you forgot your password.
 
 **Upgrade note.** Sessions issued before device tracking may require a new
 sign-in. Configure mail or verified SMS for account codes. Object storage
-needs listing and deletion permissions for account and story cleanup.
+needs listing and deletion permissions for account and older story cleanup.
+New stories and room uploads use private GridFS storage. Include it in database backups.
 Review [account management](BACKEND.md) before enabling these flows.
 
 Start a call with the **phone** or **camera** next to a contact. Signed-in
@@ -83,6 +97,8 @@ Open a group and select the video button to start or join a room call.
 Up to six group members can opt in, mute themselves, pause the camera
 and leave independently. In this WebRTC mesh each device uploads one
 stream per other participant. Use a smaller group on constrained networks.
+With LiveKit enabled, room calls use the SFU from the first join. Its default
+seat limit is 24. Screen sharing works with either transport where supported.
 
 Use localhost or HTTPS. For calls across networks that block direct
 connections, configure a [TURN relay](BACKEND.md#webrtc-media-and-turn)
@@ -91,8 +107,8 @@ reachable by both browsers.
 ## Installation and optional Web Push
 
 Install from Settings or the browser's install menu. The offline screen
-offers a retry action. The service worker caches only the offline page
-and an icon. Push can alert a user to direct messages, contact requests and incoming calls
+offers a retry action. The service worker caches only the public offline reader, page
+and icon. The local text history is opt-in. Push can alert a user to direct messages, contact requests and incoming calls
 with the app closed. Opening an alert while the caller is still ringing
 allows the recipient to answer. A closed page cannot keep a media stream alive.
 

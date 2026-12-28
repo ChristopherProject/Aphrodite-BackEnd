@@ -20,11 +20,15 @@ for n in 1 2 3; do
     esac
 done
 mongo() {
-    docker exec "$second" mongosh --quiet --norc --eval "$1"
+    docker exec "$first" mongosh --quiet --norc 'mongodb://127.0.0.1:27017/?directConnection=true&serverSelectionTimeoutMS=2000' --eval "$1"
 }
-for i in $(seq 1 40); do
-    if mongo 'db.adminCommand({ping:1}).ok' >/dev/null 2>&1; then break; fi
-    sleep 1
+for instance in $containers; do
+    for i in $(seq 1 40); do
+        if docker exec "$instance" mongosh --quiet --norc \
+            'mongodb://127.0.0.1:27017/?directConnection=true&serverSelectionTimeoutMS=1000' \
+            --eval 'db.adminCommand({ping:1}).ok' >/dev/null 2>&1; then break; fi
+        sleep 1
+    done
 done
 mongo 'rs.initiate({_id:"trial",members:[{_id:0,host:"mongo1:27017",priority:2},
   {_id:1,host:"mongo2:27017"},{_id:2,host:"mongo3:27017"}]})' >/dev/null
@@ -53,6 +57,10 @@ for n in 1 2 3; do
       1) primary="$id" ;;
       2) replica="$id" ;;
     esac
+    for i in $(seq 1 20); do
+        if docker exec "$id" redis-cli PING 2>/dev/null | grep -q '^PONG'; then break; fi
+        sleep 1
+    done
     if [ "$n" = 1 ]; then
         address=$(docker inspect -f '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}' "$primary")
         test -n "$address"

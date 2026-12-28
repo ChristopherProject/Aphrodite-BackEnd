@@ -41,7 +41,7 @@ jobs:
         with:
           node-version: '22'
       - name: Browser logic
-        run: node --test src/test/js/*.test.js
+        run: node --test src/test/js/*.test.js ops/devices/devices.test.mjs
       - name: Unit and service integration tests
         env:
           APHRODITE_INTEGRATION: "true"
@@ -69,6 +69,9 @@ jobs:
       - name: Render redundant deployment and verify alert delivery
         if: ${{ !cancelled() }}
         run: sh ops/ha/verify.sh
+      - name: Elect new MongoDB and Redis primaries with disposable replicas
+        if: ${{ !cancelled() }}
+        run: sh ops/ha/data-drill.sh
 
   compose:
     # Keep the OS aligned with the Playwright browser build.

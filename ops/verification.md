@@ -65,8 +65,12 @@ use only fixed local application addresses.
 | --- | --- |
 | `DIRECT_OK` | Cross-replica unread counts after refresh, delivery and read receipts, typing, replies, reactions, search, a file upload, persistent chat preferences, appearance, service worker and offline fallback. |
 | `ACCOUNT_OK` | Two-step enrollment, login, revocation on the other replica, turning off verification, JSON export, reset using local test email and deletion of a disposable account. |
-| `STORIES_OK` | Photo publication with 24-hour visibility, mutual contacts, author removal and filing account and story reports. |
-| `GROUP_VIDEO_OK` | Three Chromium profiles join one group on two replicas. All six peer directions receive live media. Tests mute audio, pause a camera and leave a call. |
+| `STORIES_OK` | Author-only viewers, private replies, 24-hour visibility, no media access for strangers or after removal, and reports. |
+| `SECRET_OK`, `PERSONAL_OK` | Secret chat across replicas, persistent drafts, private bookmarks and notes, shared pins, activity, and clearing a local history snapshot. |
+| `ROOMS_OK` | QR join, permissions, mentions, poll votes, attachments, recorded audio and message actions. |
+| `PASSKEY_OK`, `FACTORS_OK` | Chromium virtual authenticator, enrollment, removal, TOTP verification and a second app instance. |
+| `CALL_FAILOVER_OK` | A simulated call survives the loss of the server handling the event stream and receives a remote hangup. |
+| `GROUP_VIDEO_OK` | Three Chromium profiles join one group on two replicas. All six peer directions receive live media. Tests mute audio, pause a camera, share a synthetic display and leave in mesh and SFU modes. |
 | `EXTRAS_OK` | Folders, durable offline text, loss of a response after persistence, deduplication, cross-chat search, PDF download, cancellation, delivery after closing the page and expiration. |
 | `SOCIAL_OK` | Two accounts start with no contacts, find each other, accept a request, forward a message, post in a group and exercise channel membership and publishing permissions. |
 | `WEBRTC_OK` | Two isolated Chromium contexts use different JVMs. The recipient answers in Settings. A synthetic shared screen exercises video track replacement and restoration. The second call exercises reopening the app while it rings, missed-call filtering and redial. Both receive audio packets and decode video frames. Hanging up closes both peer connections. Video and audio use simulated devices with local ICE only. |
@@ -101,6 +105,19 @@ traffic spikes and large histories. Try live calls on real devices across
 different networks using the deployment's TURN server. Validate dashboards and
 restore a backup to a separate environment. Start with an opt-in pilot, measure
 HTTP latency, reconnects and notification drops, and keep a rollback available.
+
+## Recovery and devices
+
+The separate recovery job runs [a backup drill](backup/README.md) using
+disposable databases, synthetic keys and local S3-compatible test storage.
+It verifies the restored data and refusal to overwrite existing targets.
+The [HA drills](ha/README.md) validate the rendered overlay, send a synthetic
+Prometheus rule through Alertmanager to a local receiver, and stop primaries
+in temporary MongoDB and Redis topologies. All three are opt-in outside CI.
+
+Use the [physical phone checklist](devices/README.md) in HTTPS staging.
+The automated tests for its report format cannot confirm hardware behavior,
+production push providers, cellular handoff or the public TURN endpoint.
 
 ## Deployment checks
 
