@@ -120,6 +120,8 @@ public class AccountErasure {
         db.getCollection("account_signins").deleteMany(eq("owner", id));
         RoomContentService.eraseUser(db, id);
         GardenSurvey.erase(db,id);
+        GardenClubs.erase(db,id);
+        db.getCollection(GardenPresence.COLLECTION).deleteOne(eq("_id",id));
         db.getCollection(SupportService.COLLECTION).deleteMany(eq("owner", id));
         PersonalService.eraseUser(db, id);
         db.getCollection("passkeys").deleteMany(eq("owner", id));

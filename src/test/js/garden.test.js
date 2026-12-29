@@ -39,6 +39,35 @@ test('a follow-up uses the next reachable meeting in the same series, never an u
     assert.equal(following(list, list[4], now), null);
 });
 
+test('one-off reunions work without a weekly series, only for checked-in viewers', () => {
+    const {proposals,nextWeek} = require('../../main/resources/static/js/garden-model.js');
+    const first = meeting('first',-120,{series:null,attended:true,joined:true});
+    const rows = [meeting('other',20),meeting('full',90,{remaining:0,reunionOf:'first'}),
+        meeting('cancel',30,{cancelled:true,reunionOf:'first'}),meeting('active',60,{reunionOf:'first'}),
+        meeting('past',-90,{reunionOf:'first'})];
+    assert.equal(following(rows,first,now),null);
+    assert.deepEqual(proposals(rows,first,now).map(row=>row.id),['active','full']);
+    for (const change of [{cancelled:true},{joined:false},{attended:false}])
+        assert.deepEqual(proposals(rows,{...first,...change},now),[]);
+    const old = {...first,start:first.start-21*86400000};
+    assert.equal(+nextWeek(old,now),first.start+7*86400000);
+});
+
+test('highlights respect filters, availability, check-ins and opt-out without duplicates', () => {
+    const {highlights} = require('../../main/resources/static/js/garden-model.js');
+    const previous = meeting('past',-110,{joined:true,attended:true,people:[
+        {id:'host',attended:true},{id:'reserved',attended:false}]});
+    const rows = [meeting('full',1,{remaining:0}),meeting('soon',3),meeting('last',60),
+        meeting('gone',4,{cancelled:true}),meeting('me',5,{joined:true}),
+        meeting('unknown',120,{hostId:'reserved',remaining:3}),meeting('known',125,{hostId:'host',remaining:2})];
+    const ids = (list,on=true) => highlights(list,[previous,...list],'me',now,on).map(item=>item.event.id);
+    assert.deepEqual(ids(rows),['soon','last','known']);
+    assert.deepEqual(ids(rows,false),['soon','last']);
+    assert.deepEqual(ids(rows.slice(5)),['known']);
+    assert.deepEqual(ids([rows[1]]),['soon']);
+    assert.deepEqual(ids([...rows,meeting('again',400,{reunionOf:'past'})]),['soon','last','again']);
+});
+
 test('area and today are independent filters and never hide booked dates from the calendar', () => {
     const list = [meeting('remote',40),meeting('local',50,{area:'milano'}),
         meeting('next',1440,{area:'milano',joined:true}),meeting('other',20,{area:'bergamo'})];

@@ -34,7 +34,8 @@ public class AccountArchive {
     static Document profile(Document user) {
         Document result = new Document();
         for (String key : List.of("_id", "username", "number", "recovery_email", "biography", "profile_pic",
-                "last_seen", "friends", "enemies", "contact_requests", "garden_interests", "garden_intent", "beta_agreement", "garden_suggestions")) {
+                "last_seen", "friends", "enemies", "contact_requests", "garden_interests", "garden_intent",
+                "beta_agreement", "garden_suggestions", "garden_card")) {
             if (user.containsKey(key)) result.put(key, user.get(key));
         }
         Document privacy = user.get("privacy", new Document());
@@ -84,6 +85,10 @@ public class AccountArchive {
                     "garden.start", "garden.interest", "garden.duration", "garden.cancelled", "garden.area");
             rows(out, "gardenWatches", GardenWatches.COLLECTION, and(eq("owner",id),gt("expires",new Date())),
                     row -> row.remove("_id"), "room","topic","area","solo","expires");
+            rows(out, "gardenPresence", GardenPresence.COLLECTION, and(eq("_id",id),gt("expires",new Date())), null, "expires");
+            rows(out, "gardenClubs", GROUPS, and(eq("members", id), exists("club")),
+                    row -> GardenClubs.exportMine(row,id), "club.topic", "club.open", "club.project",
+                    "club.finished", "club.assignments");
             rows(out, "gardenSurvey", GardenSurvey.STUDY, eq("_id",id), null,
                     "since","answered7","answered30","wave7","wave30");
             rows(out, "posts", PostRepository.COLLECTION, eq("author_id", id), null,

@@ -1,0 +1,10 @@
+<section class="garden-presence" aria-labelledby="gardenPresenceTitle">
+    <div>
+        <h2 id="gardenPresenceTitle"><spring:message code="ui.garden.presenceTitle"/></h2>
+        <p id="gardenPresenceHint"><spring:message code="ui.garden.presenceHint"/></p>
+    </div>
+    <button id="gardenPresenceToggle" type="button" class="garden-button" disabled
+            aria-describedby="gardenPresenceHint"><spring:message code="ui.garden.presenceOn"/></button>
+    <p id="gardenPresenceStatus" role="status"></p>
+    <ul id="gardenPresenceList" hidden></ul>
+</section>

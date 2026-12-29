@@ -48,16 +48,16 @@ public class WebAuthController {
     private final JwtService jwt;
     private final AphroditeProperties props;
 
-    /***
-     *
-     * @param request the incoming request (used to detect an existing session)
-     * @return redirect to {@code /chat} when already logged in, otherwise the
-     *         login view.
-     */
+    private String homePath() {
+        var notice = registration.notice();
+        return notice != null && notice.open() && notice.managed() ? "/garden" : "/chat";
+    }
+
+    /** Use the Garden home during the managed pilot and public beta. */
     @GetMapping("/")
     public String home(HttpServletRequest request) {
         return jwt.validateSerial(JwtAuthenticationFilter.extractToken(request)).isPresent()
-                ? "redirect:/chat" : "redirect:/login";
+                ? "redirect:" + homePath() : "redirect:/login";
     }
 
     @GetMapping("/login")
@@ -111,7 +111,7 @@ public class WebAuthController {
         installTokens(response, access, refresh);
         Map<String, Object> body = new LinkedHashMap<>();
         body.put("ok", true);
-        body.put("redirect", "/chat");
+        body.put("redirect", homePath());
         enrichWithChain(access, refresh, body);
         return body;
     }
@@ -133,7 +133,7 @@ public class WebAuthController {
             AuthTokens tokens = twoFactor.redeemChallenge(challengeId, otpCode);
             installTokens(response, tokens.authToken(), tokens.refreshToken());
             body.put("ok", true);
-            body.put("redirect", "/chat");
+            body.put("redirect", homePath());
             enrichWithChain(tokens.authToken(), tokens.refreshToken(), body);
         } catch (ApiException ex) {
             body.put("ok", false);
@@ -300,7 +300,7 @@ public class WebAuthController {
             // and the JS only needs to know it can navigate.
             result.remove("authToken");
             result.remove("refreshToken");
-            result.put("redirect", "/chat");
+            result.put("redirect", homePath());
         }
         return result;
     }

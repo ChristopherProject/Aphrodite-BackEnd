@@ -2,7 +2,7 @@
   "name": "Aphrodite",
   "short_name": "Aphrodite",
   "id": "/chat",
-  "start_url": "/chat",
+  "start_url": "/",
   "scope": "/",
   "display": "standalone",
   "theme_color": "#6756e8",

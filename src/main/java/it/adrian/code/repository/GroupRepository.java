@@ -101,6 +101,7 @@ public class GroupRepository {
         Bson kind = channel ? Filters.eq("is_channel", true) : Filters.ne("is_channel", true);
         Document fields = new Document("_id", 0).append("group_id", "$_id")
                 .append("name", 1).append("description", 1).append("owner_id", 1)
+                .append("club_topic", "$club.topic")
                 .append("meeting_start", "$garden.start")
                 .append("meeting_end", "$garden.end").append("meeting_topic", "$garden.interest")
                 .append("meeting_cancelled", "$garden.cancelled")
@@ -183,12 +184,18 @@ public class GroupRepository {
         Document changes = new Document("owner_id", new Document("$literal", successor))
                 .append("members", members)
                 .append("writers", new Document("$setUnion", List.of(writers, new Document("$literal", List.of(successor)))));
-        if (groups.find(Filters.and(eligible,Filters.exists("garden"))).projection(Projections.include("_id")).first() != null) {
+        Document room = groups.find(eligible).projection(Projections.include("garden.start", "club.topic")).first();
+        if (room == null) return false;
+        if (room.containsKey("garden")) {
             changes.append("garden.transferred",true);
             for (var field : List.of("garden.remind","garden.attended","garden.solo")) {
                 changes.append(field, new Document("$setDifference", List.of(
                         new Document("$ifNull",List.of("$"+field,List.of())),departing)));
             }
+        }
+        if (room.containsKey("club")) {
+            changes.append("club.assignments", new Document("$filter", new Document("input", "$club.assignments")
+                    .append("cond", new Document("$ne", List.of("$$this.member", "$owner_id")))));
         }
         changes.append("invite", "$$REMOVE");
         for (String key : RIGHTS) {
@@ -217,7 +224,8 @@ public class GroupRepository {
         // A duplicate invitation must never restore a muted member's write permission.
         String id = group.getString("_id");
         Bson target = caller == null ? Filters.eq("_id", id) : authorized(id, caller, "invite", null);
-        return groups.updateOne(Filters.and(target, Filters.exists("garden",false), Filters.ne("members", userId)), update).getModifiedCount() > 0;
+        return groups.updateOne(Filters.and(target, Filters.exists("garden",false),
+                Filters.exists("club", false), Filters.ne("members", userId)), update).getModifiedCount() > 0;
     }
 
     /***
@@ -234,8 +242,13 @@ public class GroupRepository {
         Bson member = Filters.and(target, Filters.eq("members", userId), Filters.ne("owner_id", userId));
         List<Bson> changes = new ArrayList<>(List.of(Updates.pull("members", userId), Updates.pull("writers", userId)));
         for (String key : RIGHTS) changes.add(Updates.pull("grants." + key, userId));
-        Document event = groups.find(Filters.and(member,Filters.exists("garden"))).projection(Projections.include("_id")).first();
-        if (event != null) {
+        Document room = groups.find(member).projection(Projections.include("garden.start", "club.topic")).first();
+        if (room == null) return false;
+        if (room.containsKey("club")) {
+            changes.add(Updates.pull("club.assignments", new Document("member", userId)));
+            if (!callerId.equals(userId)) changes.add(Updates.addToSet("club.removed", userId));
+        }
+        if (room.containsKey("garden")) {
             changes.add(Updates.pull("garden.remind", userId));
             changes.add(Updates.pull("garden.attended", userId));
             changes.add(Updates.pull("garden.solo", userId));

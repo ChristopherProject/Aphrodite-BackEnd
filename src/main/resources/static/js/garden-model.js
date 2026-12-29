@@ -18,6 +18,36 @@
             .sort((a,b) => a.start - b.start)[0] || null;
     }
 
+    // Full proposals still have a waitlist.
+    function proposals(events, current, now) {
+        if (!current.joined || !current.attended || current.cancelled) return [];
+        return events.filter(e => e.reunionOf === current.id && !['ended','cancelled'].includes(when(e,now)))
+            .sort((a,b) => a.start - b.start);
+    }
+
+    function nextWeek(event, now) {
+        const date = new Date(event.start);
+        do { date.setDate(date.getDate() + 7); } while (+date < now + minute);
+        return date;
+    }
+
+    // Only filtered dates and visible guests with a common check-in.
+    function highlights(list, events, me, now, personalize = true) {
+        const hosts = new Set(personalize ? encounters(events,me,now).map(row => row.person.id) : []);
+        const open = list.filter(e => !e.joined && e.remaining > 0 && !['ended','cancelled'].includes(when(e,now)))
+            .sort((a,b) => a.start - b.start);
+        const picked = [];
+        function pick(reason, matches) {
+            const event = open.find(e => matches(e) && !picked.some(p => p.event.id === e.id));
+            if (event) picked.push({reason,event});
+        }
+        pick('startingSoon',e => e.start <= now + 60 * minute);
+        pick('oneLeft',e => e.remaining === 1);
+        if (personalize) pick('togetherAgain',e => e.reunionOf);
+        if (personalize && picked.length < 3) pick('knownHost',e => hosts.has(e.hostId));
+        return picked;
+    }
+
     // Only the viewer's own check-ins. No messages or survey answers enter the ranking.
     function experience(events, now) {
         const previous = events.filter(e => e.attended && !e.cancelled && when(e, now) === 'ended'
@@ -110,7 +140,7 @@
             'URL:' + href, 'CLASS:PRIVATE', 'END:VEVENT','END:VCALENDAR',''].map(fold).join('\r\n');
     }
 
-    const model = Object.freeze({when, following, visible, alternatives, experience, encounters, localStamp, calendarFile});
+    const model = Object.freeze({when, following, proposals, nextWeek, highlights, visible, alternatives, experience, encounters, localStamp, calendarFile});
     if (typeof module !== 'undefined') module.exports = model;
     else window.GardenModel = model;
 })();

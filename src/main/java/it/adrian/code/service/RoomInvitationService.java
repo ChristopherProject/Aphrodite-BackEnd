@@ -81,7 +81,7 @@ public class RoomInvitationService {
                 || base.getUserInfo() != null || !base.getPath().isEmpty() || base.getQuery() != null
                 || base.getFragment() != null || origin.length() > 350) throw ApiException.badRequest("invalid origin");
 
-        Bson eligible = and(GroupRepository.authorized(room, actor, "invite", null), exists("garden",false));
+        Bson eligible = and(GroupRepository.authorized(room, actor, "invite", null), exists("garden",false), exists("club",false));
         Document group = db.getCollection(GROUPS).find(eligible).first();
         if (group == null) throw ApiException.forbidden("cannot create invite");
         byte[] source = new byte[32];
@@ -107,7 +107,7 @@ public class RoomInvitationService {
 
     private Bson valid(String room, String token) {
         if (token == null || !token.matches("[A-Za-z0-9_-]{43}")) throw expired();
-        return and(eq("_id", room), exists("garden",false), eq("invite.digest", digest(token)), gt("invite.expires", new Date()));
+        return and(eq("_id", room), exists("garden",false), exists("club",false), eq("invite.digest", digest(token)), gt("invite.expires", new Date()));
     }
 
     public Preview open(String actor, String room, String token, boolean join) {

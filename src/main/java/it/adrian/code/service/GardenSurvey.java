@@ -11,6 +11,7 @@ import org.springframework.stereotype.Service;
 
 import java.util.*;
 
+import static com.mongodb.client.model.Aggregates.match;
 import static com.mongodb.client.model.Filters.*;
 import static com.mongodb.client.model.Projections.include;
 import static com.mongodb.client.model.Updates.*;
@@ -25,7 +26,9 @@ public class GardenSurvey {
     public record Choice(String id, String username) {}
     public record Question(int day, List<Choice> people, boolean answered) {}
     public record Answer(int day, List<String> people) {}
-    public record Totals(long enrolled, long mature, long both, long mutual) {}
+    public record Totals(long enrolled, long mature, long both, long mutual,
+                         long opened7, long answered7, long closed7, long missed7,
+                         long eligible30, long closed30, long missed30) {}
 
     private final GardenInvitations invites;
 
@@ -120,12 +123,43 @@ public class GardenSurvey {
         study.updateMany(and(eq("wave30",me),nin("_id",pending)),pull("wave30",me));
     }
 
-    public Totals totals() {
+    public Totals totals() { return totals(System.currentTimeMillis()); }
+
+    // One aggregation, one clock reading. Neither nominations nor participant IDs leave MongoDB.
+    Totals totals(long now) {
         var cohort = invites.active() ? eq("invited",true) : exists("since");
-        return new Totals(study.countDocuments(cohort),
-                study.countDocuments(and(cohort,lte("since",System.currentTimeMillis()-30*DAY))),
-                study.countDocuments(and(cohort,eq("answered7",true),eq("answered30",true))),
-                study.countDocuments(and(cohort,eq("matched",true))));
+        var opened7 = new Document("$lte",List.of("$since",now-7*DAY));
+        var closed7 = new Document("$lte",List.of("$since",now-14*DAY));
+        var mature = new Document("$lte",List.of("$since",now-30*DAY));
+        var closed30 = new Document("$lte",List.of("$since",now-37*DAY));
+        // A missed first response disqualifies the participant from the second question.
+        // Keep them in the denominator, but never count the same absence twice.
+        var counts = new Document("_id",null)
+                .append("enrolled",new Document("$sum",1))
+                .append("mature",countWhen(mature))
+                .append("both",countWhen("$answered7","$answered30"))
+                .append("mutual",countWhen("$matched"))
+                .append("opened7",countWhen(opened7))
+                .append("answered7",countWhen("$answered7"))
+                .append("closed7",countWhen(closed7))
+                .append("missed7",countWhen(closed7,new Document("$not",List.of("$answered7"))))
+                .append("eligible30",countWhen(mature,"$answered7"))
+                .append("closed30",countWhen(closed30))
+                .append("missed30",countWhen(closed30,"$answered7",new Document("$not",List.of("$answered30"))));
+        var row = study.aggregate(List.of(match(cohort),new Document("$group",counts))).first();
+        if (row == null) return new Totals(0,0,0,0,0,0,0,0,0,0,0);
+        return new Totals(count(row,"enrolled"),count(row,"mature"),count(row,"both"),count(row,"mutual"),
+                count(row,"opened7"),count(row,"answered7"),count(row,"closed7"),count(row,"missed7"),
+                count(row,"eligible30"),count(row,"closed30"),count(row,"missed30"));
+    }
+
+    private static Document countWhen(Object... conditions) {
+        var test = new Document("$and",List.of(conditions));
+        return new Document("$sum",new Document("$cond",List.of(test,1,0)));
+    }
+
+    private static long count(Document row, String name) {
+        return row.get(name,Number.class).longValue();
     }
 
     @Scheduled(fixedDelay = 3600000)

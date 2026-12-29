@@ -9,6 +9,7 @@
             <h2><c:out value="${user.username}"/></h2>
             <p class="muted"><c:out value="${user.biography}"/></p>
             <p class="garden-intent" id="gardenIntent" data-peer="<c:out value='${user.user_id}'/>" hidden></p>
+            <dl id="gardenCard" class="garden-card-answers" hidden></dl>
             <div class="actions">
                 <button class="primary" data-action="add-friend" data-user-id="${user.user_id}">
                     <spring:message code="ui.action.add_friend"/>

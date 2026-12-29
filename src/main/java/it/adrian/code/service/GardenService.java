@@ -54,6 +54,7 @@ public class GardenService {
         rooms.createIndex(Indexes.ascending("owner_id","garden.end"));
         rooms.createIndex(Indexes.ascending("garden.start", "garden.end"));
         rooms.createIndex(Indexes.ascending("members", "garden.end"));
+        rooms.createIndex(Indexes.ascending("garden.reunionOf", "garden.end"));
     }
 
     public record Profile(List<String> interests, String intent, Boolean suggestions) {
@@ -75,7 +76,7 @@ public class GardenService {
                         int remaining, boolean micOptional, String series, String hostId, String host, boolean joined,
                         boolean attended, boolean remind, boolean cancelled, List<Person> people,
                         String area, int soloRemaining, boolean onlySolo, boolean watching, boolean watchSolo,
-                        boolean opportunity, Reliability reliability) {}
+                        boolean opportunity, Reliability reliability, String reunionOf) {}
     public record Tonight(boolean enabled, String topic, String area, boolean solo, String zone) {}
     public record Availability(String topic, String area, boolean solo, long expires) {}
     public record Reliability(int confirmed, int dates) {}
@@ -144,6 +145,16 @@ public class GardenService {
                 ne("garden.removed",me));
         for (var room : rooms.find(available).sort(Indexes.ascending("garden.start")).limit(250))
             rows.put(room.getString("_id"), room);
+        // Include proposals for my check-ins even when a busy calendar fills Explore.
+        var attended = new HashSet<String>();
+        for (var row : rows.values()) {
+            var data = row.get("garden", Document.class);
+            if (ids(row,"members").contains(me) && ids(data,"attended").contains(me)
+                    && !data.getBoolean("cancelled",false)) attended.add(row.getString("_id"));
+        }
+        if (!attended.isEmpty()) for (var room : rooms.find(and(available,in("garden.reunionOf",attended)))
+                .sort(Indexes.ascending("garden.start")).limit(100))
+            rows.put(room.getString("_id"),room);
         // Keep watched dates accessible even if they fall beyond the discovery page.
         var tracked = new HashSet<>(subscriptions.keySet());
         tracked.addAll(alerts);
@@ -177,6 +188,14 @@ public class GardenService {
             int remaining = Math.max(0, capacity - members.size());
             int solo = soloRemaining(data, members, remaining);
             var watch = subscriptions.get(row.getString("_id"));
+            // The new activity is public like any ordinary date. Its connection to a
+            // past meeting is private to people still entitled to see both meetings.
+            String source = data.getString("reunionOf");
+            Document prior = attended.contains(source) ? rows.get(source) : null;
+            if (prior == null || data.getBoolean("transferred",false)
+                    || blocked(self,people.get(prior.getString("owner_id")))
+                    || !ids(prior,"members").contains(owner)
+                    || !ids(prior.get("garden",Document.class),"attended").contains(owner)) source = null;
             cards.add(new Event(row.getString("_id"), row.getString("name"), row.getString("description"),
                     data.getString("interest"), data.getLong("start"), data.getInteger("duration"), capacity,
                     remaining, data.getBoolean("micOptional"), data.getString("series"),
@@ -184,7 +203,7 @@ public class GardenService {
                     joined && ids(data,"remind").contains(me), data.getBoolean("cancelled",false), roster,
                     data.get("area", "online"), solo, solo > 0 && solo == remaining,
                     !joined && watch != null, !joined && watch != null && watch.getBoolean("solo"),
-                    !joined && remaining > 0 && alerts.contains(row.getString("_id")), reliability.get(owner)));
+                    !joined && remaining > 0 && alerts.contains(row.getString("_id")), reliability.get(owner),source));
         }
         cards.sort(Comparator.comparingLong(Event::start));
         return new Overview(ids(self,"garden_interests"), intent(self), cards, surveys.question(me, now),
@@ -264,6 +283,20 @@ public class GardenService {
     }
 
     public String create(String me, Plan plan) {
+        return create(me,plan,null);
+    }
+
+    public String propose(String me, String id, Plan plan) {
+        long now = System.currentTimeMillis();
+        Document prior = rooms.find(and(joined(me,id), eq("garden.attended",me),
+                gt("garden.end",now-30*DAY))).first();
+        if (prior == null || social.eitherBlocked(me,prior.getString("owner_id"))) throw missing();
+        if (plan.weeks() != 1 || plan.start() < prior.get("garden",Document.class).getLong("end"))
+            throw ApiException.badRequest("choose one date after the previous meeting");
+        return create(me,plan,id);
+    }
+
+    private String create(String me, Plan plan, String source) {
         restrictions.assertAllowed(me, RestrictionService.RESTRICT_POST);
         String title = checked(plan.title(),100), task = checked(plan.task(),500);
         long now = System.currentTimeMillis();
@@ -277,6 +310,7 @@ public class GardenService {
                     .append("capacity",plan.capacity()).append("micOptional",plan.micOptional())
                     .append("area",plan.area()).append("soloSeats",plan.soloSeats()).append("solo",List.of())
                     .append("remind", List.of(me)).append("attended", List.of());
+            if (source != null) data.append("reunionOf",source);
             batch.add(new Document("_id", new ObjectId().toHexString()).append("owner_id",me)
                     .append("members",List.of(me)).append("writers",List.of(me)).append("is_channel",false)
                     .append("name",title).append("description",task).append("garden", data).append("created_at",now/1000));

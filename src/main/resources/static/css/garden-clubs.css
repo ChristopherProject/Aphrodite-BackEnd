@@ -1,0 +1,34 @@
+#gardenClubs {
+    margin: 22px 0 0;
+    border: 1px solid var(--border);
+    border-radius: 20px;
+    background: var(--surface);
+    padding: 18px;
+}
+#gardenClubs summary { cursor: pointer; font-weight: 650; color: var(--accent-hover); padding: 6px 0; }
+#gardenClubs > summary { color: var(--text); font-size: 19px; }
+#gardenClubs > .garden-actions { align-items: flex-end; }
+#gardenClubs label, #gardenClubs form { display: grid; gap: 7px; font-size: 14px; min-width: 0; }
+#gardenClubs label { font-weight: 550; flex: 1 1 160px; }
+#gardenClubs form { margin: 12px 0; gap: 12px; }
+#gardenClubs :is(select,input,textarea) {
+    background: var(--surface); color: var(--text); width: 100%; max-width: 100%; min-width: 0;
+    font: inherit; font-size: 16px; font-weight: 400; padding: 9px;
+    border: 1px solid var(--border); border-radius: 10px; min-height: 42px;
+}
+#gardenClubs .primary { min-height: 42px; }
+#gardenClubs small, #clubStatus { color: var(--garden-ink); line-height: 1.5; font-size: 14px; }
+#clubNew { margin: 14px 0; max-width: 580px; }
+#clubList { align-items: start; }
+#clubList article { border: 1px solid var(--border); border-radius: 16px; padding: 16px; min-width: 0; }
+#clubList h3 { margin: 12px 0 6px; font-size: 20px; letter-spacing: -.025em; }
+#clubList p { margin: 4px 0 10px; color: var(--garden-ink); font-size: 14px; line-height: 1.45; }
+#clubList h4 { font-size: 17px; margin: 0; }
+#clubList section { margin: 14px 0; padding: 14px; background: var(--garden-soft); border-radius: 12px; }
+#clubList ul { list-style: none; padding: 0; margin: 0; }
+#clubList li { border-top: 1px solid var(--border); padding: 10px 0; display: grid; gap: 6px; }
+#clubList li .garden-button { background: var(--surface); }
+#clubList progress { width: 100%; accent-color: var(--accent); height: 8px; margin: 5px 0 10px; display: block; }
+#clubList .link { min-height: 38px; }
+#clubList article:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
+#clubStatus:empty { display: none; }

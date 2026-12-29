@@ -3,6 +3,7 @@
     const get = id => document.getElementById(id);
     const t = (key, ...args) => window.t('ui.garden.' + key, ...args);
     const {when, visible, following, alternatives, experience, encounters, localStamp, calendarFile} = window.GardenModel;
+    const {highlights, proposals, nextWeek} = window.GardenModel;
     const base = '/web/garden';
     const me = window.APHRODITE.meId;
     const zone = Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC';
@@ -115,6 +116,7 @@
         if (event.hostId === me) return t('organizer');
         if (event.joined) return t(event.attended ? 'attended' : 'reserved');
         if (event.watching) return t('watching');
+        if (event.reunionOf && state.suggestions !== false) return t('togetherAgain');
         if (event.opportunity) return t('available');
         if (!event.remaining) return t('waitlist');
         if (suggest(event)) return t(suggest(event));
@@ -150,11 +152,13 @@
         return el('span', t(event.interest), 'garden-tag tag-' + event.interest);
     }
 
-    function card(event, now) {
+    function card(event, now, spotlight) {
         const article = el('article', null, 'garden-card');
         article.dataset.eventId = event.id;
         const eyebrow = el('div', null, 'garden-brow');
-        eyebrow.append(tag(event), el('small', reason(event)));
+        if (spotlight) article.dataset.highlight = spotlight;
+        const label = spotlight === 'startingSoon' && when(event,now) === 'live' ? 'live' : spotlight;
+        eyebrow.append(tag(event), el('small', label ? t(label) : reason(event)));
         const footer = el('footer');
         const action = button(t('details') + ' →', 'open', 'garden-open');
         action.setAttribute('aria-label', t('details') + ' · ' + event.title);
@@ -187,14 +191,20 @@
         const list = encounters(state.events,me,Date.now());
         results.replaceChildren(el('h2',t('metTitle'),'garden-section'),
             el('p',t(list.length ? 'metHint' : 'metEmpty'),'garden-note'));
+        const feedback = el('p',null,'garden-note');
+        feedback.setAttribute('role','status');
+        results.append(feedback);
         if (!list.length) results.append(button(t('explore'),'explore'));
         for (const {event,person} of list) {
             const row = el('article',null,'garden-encounter');
             row.dataset.eventId = event.id;
             const label = el('div');
-            label.append(el('strong','@' + person.username),el('p',date.format(event.start) + ' · ' + event.title));
-            row.append(label,button(t('meetAgain'),'open'));
-            row.querySelector('button').dataset.peer = person.id;
+            label.append(link('@' + person.username,'/profile/' + encodeURIComponent(person.id),'garden-name'),
+                el('p',date.format(event.start) + ' · ' + event.title));
+            const actions = contactActions(person,event);
+            actions.append(button(t('meetAgain'),'open','garden-button garden-secondary'));
+            for (const control of actions.children) control.dataset.peer = person.id;
+            row.append(label,actions);
             results.append(row);
         }
     }
@@ -230,7 +240,9 @@
         if (focused && !previous.isConnected) {
             const target = Array.from(results.querySelectorAll('button')).find(node =>
                 node.dataset.action === focused && node.closest('article')?.dataset.eventId === dateId
-                && node.dataset.peer === previous.dataset.peer);
+                && node.dataset.peer === previous.dataset.peer) ||
+                (previous.dataset.peer && [...results.querySelectorAll('[data-peer]')].find(node =>
+                    node.dataset.peer === previous.dataset.peer && node.matches('a,button')));
             (target || results).focus({preventScroll:true});
         }
     }
@@ -239,7 +251,7 @@
         get('gardenExplore').setAttribute('aria-pressed', String(!calendar && !met));
         get('gardenCalendar').setAttribute('aria-pressed', String(calendar));
         get('gardenMet').setAttribute('aria-pressed',String(met));
-        get('gardenDiscovery').hidden = calendar || met;
+        get('gardenDiscovery').hidden = get('gardenEvening').hidden = calendar || met;
         for (const chip of filters.children) chip.setAttribute('aria-pressed', String(chip.dataset.slug === topic));
         if (!state) return;
         get('gardenWelcome').hidden = calendar || met || Boolean(state.tonight) ||
@@ -254,8 +266,15 @@
         const list = visible(state.events, state.interests, topic, calendar, now, area.value, today.checked, true, state.suggestions);
         const cards = document.createDocumentFragment();
         if (!list.length) cards.append(noDates(now));
+        const top = calendar ? [] : highlights(list,state.events,me,now,state.suggestions);
+        if (top.length) {
+            const row = el('div',null,'garden-grid garden-highlights');
+            for (const item of top) row.append(card(item.event,now,item.reason));
+            cards.append(el('h2',t('featured'),'garden-section'),row);
+        }
+        const others = list.filter(event => !top.some(item => item.event.id === event.id));
         let section = '', grid;
-        for (const event of calendar ? list : list.slice(0, shown)) {
+        for (const event of calendar ? list : others.slice(0, shown - top.length)) {
             const group = calendar ? event.watching ? 'watching' :
                 ['ended','cancelled'].includes(when(event, now)) ? 'past' : 'next'
                 : !event.joined && !event.remaining ? 'waitlist' : 'discover';
@@ -291,7 +310,18 @@
     }
     get('gardenExplore').onclick = () => view(false);
     get('gardenCalendar').onclick = () => view(true);
+    get('gardenEveningLink').onclick = e => {
+        e.preventDefault();
+        get('gardenEvening').scrollIntoView({block:'center'});
+        get('gardenPresenceToggle').focus({preventScroll:true});
+    };
     get('gardenMet').onclick = () => view(false,true);
+    get('gardenClubsOpen').onclick = () => {
+        const panel = get('gardenClubs');
+        panel.open = true;
+        panel.querySelector('summary').focus();
+        panel.scrollIntoView({block:'start'});
+    };
     guideOpen.onclick = () => { guide.showModal(); guide.scrollTop = 0; };
     guide.onclose = () => {
         if (new URLSearchParams(location.search).get('view') === 'guide') {
@@ -322,6 +352,13 @@
         const control = e.target.closest('button');
         if (!control) return;
         const action = control.dataset.action;
+        if (met && (action === 'connect' || action === 'decline')) {
+            const peer = control.dataset.peer, id = control.closest('article').dataset.eventId;
+            const accept = action === 'connect';
+            const path = accept ? base + '/events/' + encodeURIComponent(id) + '/contact'
+                : '/web/friends/requests/' + encodeURIComponent(peer) + '/dismiss';
+            return change(control,results,path,accept ? {peer} : undefined,refresh);
+        }
         if (action === 'explore') { view(false); get('gardenExplore').focus(); }
         if (action === 'draft') newEvent(true);
         if (action === 'showWatch') {
@@ -360,10 +397,14 @@
     }
     create.elements.capacity.oninput = create.elements.micOptional.onchange = capacityLimits;
 
-    function newEvent(draft = false) {
+    function newEvent(draft = false, source = null) {
         const fields = create.elements;
         const now = Date.now();
         create.reset();
+        create.dataset.source = source?.id || '';
+        get('gardenWeeks').hidden = !!source;
+        get('gardenAgainHint').hidden = !source;
+        get('gardenNewTitle').textContent = t(source ? 'again' : draft ? 'quick' : 'host');
         capacityLimits();
         fields.area.value = area.value || 'online';
         fields.interest.value = topic || state?.interests[0] || 'gaming';
@@ -377,11 +418,25 @@
         fields.start.min = localStamp(new Date(now + 60000));
         fields.start.max = localStamp(new Date(now + 180 * 86400000));
         fields.start.value = localStamp(new Date(Math.ceil((now + 1800000) / 1800000) * 1800000));
+        if (source) {
+            fields.namedItem('title').value = source.title;
+            fields.task.value = source.task;
+            fields.area.value = source.area || 'online';
+            fields.interest.value = source.interest;
+            fields.duration.value = source.duration;
+            fields.capacity.value = source.capacity;
+            fields.micOptional.checked = source.micOptional;
+            fields.start.value = localStamp(nextWeek(source,now));
+            fields.start.min = localStamp(new Date(Math.max(now + 60000,source.start + source.duration * 60000)));
+            capacityLimits();
+        }
         get('gardenZone').textContent = zone;
         notice(create);
         get('gardenNew').showModal();
+        get('gardenNew').scrollTop = 0;
     }
     get('gardenHost').onclick = () => newEvent();
+    get('gardenQuick').onclick = () => newEvent(true);
     create.onsubmit = e => {
         e.preventDefault();
         const fields = create.elements;
@@ -389,7 +444,9 @@
         const title = fields.namedItem('title').value.trim(), task = fields.task.value.trim();
         if (!title || !task || +start <= Date.now() || localStamp(start) !== fields.start.value)
             return notice(create, t('invalid'));
-        change(create.querySelector('[type=submit]'), create, base + '/events', {
+        const source = create.dataset.source;
+        const endpoint = base + '/events' + (source ? '/' + encodeURIComponent(source) + '/again' : '');
+        change(create.querySelector('[type=submit]'), create, endpoint, {
             title, task, interest:fields.interest.value, start:+start, zone,
             area:fields.area.value, soloSeats:fields.soloSeats.valueAsNumber,
             duration:fields.duration.valueAsNumber, capacity:fields.capacity.valueAsNumber,
@@ -434,19 +491,25 @@
         return node;
     }
 
+    function contactActions(peer,event) {
+        const actions = el('div', null, 'garden-actions');
+        if (peer.contact === 'mutual') actions.append(link(t('chat'), '/chat?peer=' + encodeURIComponent(peer.id), 'garden-button'));
+        else if (event.attended && peer.attended && !event.cancelled) {
+            if (peer.contact === 'sent') actions.append(el('small', t('pending')));
+            else if (peer.contact === 'received') actions.append(el('small',t('received')),
+                button(t('accept'), 'connect'), button(t('decline'), 'decline', 'link'));
+            else actions.append(button(t('keep'), 'connect'));
+        }
+        return actions;
+    }
+
     function person(peer, event) {
         const row = el('div', null, 'garden-person');
         row.dataset.peer = peer.id;
         const identity = link('@' + peer.username, '/profile/' + encodeURIComponent(peer.id), 'garden-name');
         if (peer.attended) identity.append(el('small', t('checked')));
         if (peer.intent) identity.append(el('small', t(peer.intent)));
-        const actions = el('div', null, 'garden-actions');
-        if (peer.contact === 'mutual') actions.append(link(t('chat'), '/chat?peer=' + encodeURIComponent(peer.id), 'garden-button'));
-        else if (event.attended && peer.attended && !event.cancelled) {
-            if (peer.contact === 'sent') actions.append(el('small', t('pending')));
-            else if (peer.contact === 'received') actions.append(button(t('accept'), 'connect'), button(t('decline'), 'decline', 'link'));
-            else actions.append(button(t('keep'), 'connect'));
-        }
+        const actions = contactActions(peer,event);
         actions.append(report('user', peer.id), button(window.t('ui.action.block'), 'block', 'link garden-remove'));
         row.append(identity, actions);
         return row;
@@ -527,6 +590,18 @@
             later.append(el('h3', t('another')), timing(next, now), button(t(next.joined ? 'seeNext' : 'repeat'), 'repeat'));
             body.append(later);
         }
+        if (event.joined && event.attended && !event.cancelled) {
+            const box = el('section',null,'garden-repeat');
+            const dates = proposals(state.events,event,now);
+            if (dates.length) box.append(el('h3',t('togetherAgain')));
+            for (const planned of dates) {
+                const open = button(planned.title + ' · @' + planned.host,'proposal');
+                open.dataset.target = planned.id;
+                box.append(timing(planned,now),open);
+            }
+            box.append(el('p',t('againTeaser'),'garden-note'),button(t('again'),'again','primary'));
+            body.append(box);
+        }
         const attendees = event.joined ? event.people.filter(peer => peer.id !== me) : [];
         if (event.joined && !event.cancelled) {
             body.append(el('h3', t('people')), el('p', t(attendees.length ? 'intro' : 'waiting'), 'garden-note'));
@@ -585,6 +660,11 @@
                 return change(control, detail, path + 'reminder', {enabled:!row.remind}, update);
             case 'export':
                 return exportFile(row);
+            case 'proposal':
+                return show(control.dataset.target);
+            case 'again':
+                detail.close();
+                return newEvent(false,row);
             case 'repeat': {
                 const next = following(state.events, row, Date.now());
                 if (next) show(next.id);
@@ -712,8 +792,7 @@
         try {
             const data = await request('/web/admin/garden');
             list.replaceChildren();
-            for (const key of ['enrolled', 'mature', 'both', 'mutual'])
-                list.append(el('dt', t(key === 'both' ? 'bothWaves' : key)), el('dd', data[key]));
+            window.renderGardenStats(list,data);
             await seats();
             notice(totals);
         } catch (error) { notice(totals, fail(error)); }
