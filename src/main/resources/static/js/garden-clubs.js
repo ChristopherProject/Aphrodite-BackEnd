@@ -100,7 +100,7 @@
             }
         } finally {
             busy = false;
-            panel.removeAttribute('aria-busy');
+            panel.setAttribute('aria-busy','false');
         }
     }
 

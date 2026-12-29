@@ -50,6 +50,24 @@ test('discovery exposes the card, with no participant list or survey choices', a
     assert.doesNotMatch(JSON.stringify(response), /Private answer|Other person/);
 });
 
+test('one-off suggestions use common check-ins without returning rosters to native views', async () => {
+    const {run,payload} = page([
+        {...meeting,id:'prior',start:now-120*minute,joined:true,attended:true,
+            people:[{id:'a',attended:true,username:'private'},{id:'z',attended:false}]},
+        {...meeting,id:'proposal',reunionOf:'prior',start:now+50*minute},
+        {...meeting,id:'host',start:now+42*minute},
+        {...meeting,id:'other',hostId:'z',start:now+41*minute}
+    ]);
+    const top = await run('list','',false,'explore');
+    assert.deepEqual(top.events.map(e=>e.id),['proposal','host','other']);
+    assert.match(top.events[0].label,/Di nuovo insieme/);
+    assert.match(top.events[1].label,/Conosci chi organizza/);
+    assert.doesNotMatch(JSON.stringify(top),/private|prior|reunionOf/);
+    assert.match((await run('list','',false,'calendar')).events[0].details,/Rifacciamolo/);
+    payload.suggestions = false;
+    assert.doesNotMatch(JSON.stringify(await run()),/Di nuovo insieme|Conosci chi organizza/);
+});
+
 test('agenda puts the next meeting first and closes past or cancelled meetings', async () => {
     const {run} = page([
         {...meeting, id:'past', joined:true, start:now - 65*minute},

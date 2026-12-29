@@ -19,7 +19,14 @@ and the optional survey open their respective forms on the same site.
 **Persone incontrate** opens the site's shared check-ins. **Web** opens
 the full Garden including filters and icebreakers.
 
-When no date suits, use **Ci sono stasera** for a private alert until local
+**Gruppi e progetti**, **Il mio profilo**, **Proposta veloce** and **Chi c’è
+stasera?** open the corresponding embedded web screens. The latter lets
+people explicitly offer availability to eligible mutual contacts until
+midnight. A checked-in participant can open **Rifacciamolo!** from the
+date details. Repeat proposals and familiar organizers respect the
+suggestions setting and keep the participant list in the browser.
+
+When no date suits, use **Avviso privato per un posto** for a private alert until local
 midnight. Native quick activation covers all areas and interests. Filter on
 the full site for a narrower watch. Full dates appear after available ones.
 Join or leave a waitlist on the card, including a choice of solo eligibility.

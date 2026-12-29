@@ -76,6 +76,8 @@
             if (params.get('event')) show(params.get('event'));
             else if (params.get('view') === 'preferences') preferences();
             else if (params.get('view') === 'create') newEvent();
+            else if (params.get('view') === 'quick') newEvent(true);
+            else if (params.get('view') === 'evening') get('gardenEveningLink').click();
             else if (params.get('view') === 'survey' && state.survey && !state.survey.answered)
                 get('gardenAnswer').click();
         }
@@ -722,7 +724,7 @@
         if (params.get('view') === 'survey') history.replaceState(null, '', '/garden');
     };
     get('gardenNew').onclose = () => {
-        if (params.get('view') === 'create') history.replaceState(null, '', '/garden');
+        if (['create','quick'].includes(params.get('view'))) history.replaceState(null, '', '/garden');
     };
 
     const totals = get('gardenTotals');
