@@ -50,6 +50,30 @@ class GardenSurveyIntegrationTest {
 
     private Document row(String id) { return db.getCollection(STUDY).find(eq("_id",id)).first(); }
 
+    @Test void noInvitedAccountsMeansZeroTotalsEvenWithExistingStaff() {
+        db.getCollection(STUDY).deleteMany(eq("invited",true));
+        new GardenSurvey(db,new GardenInvitations(db,0)).enroll("staff",start);
+        assertEquals(new GardenSurvey.Totals(0,0,0,0,0,0,0,0,0,0,0),survey.totals());
+    }
+
+    @Test void countMissedResponsesOnlyAfterEachPersonalDeadlineAndOnlyOnce() {
+        new GardenSurvey(db,new GardenInvitations(db,0)).enroll("staff",start);
+        assertEquals(0,survey.totals(start+7*DAY-1).opened7());
+        assertEquals(2,survey.totals(start+7*DAY).opened7());
+        answer("a",7,7);
+        answer("b",7,13);
+        assertEquals(0,survey.totals(start+14*DAY-1).missed7());
+        assertEquals(new GardenSurvey.Totals(3,0,0,0,3,2,2,1,0,0,0),survey.totals(start+14*DAY));
+        assertEquals(0,survey.totals(start+30*DAY-1).eligible30());
+        assertEquals(new GardenSurvey.Totals(3,2,0,0,3,2,3,1,1,0,0),survey.totals(start+30*DAY));
+        answer("a",30,30);
+        assertEquals(0,survey.totals(start+37*DAY-1).closed30());
+        // c missed the first question. b can still answer the second one for six more days.
+        assertEquals(new GardenSurvey.Totals(3,3,1,0,3,2,3,1,2,2,0),survey.totals(start+37*DAY));
+        assertEquals(0,survey.totals(start+43*DAY-1).missed30());
+        assertEquals(new GardenSurvey.Totals(3,3,1,0,3,2,3,1,2,3,1),survey.totals(start+43*DAY));
+    }
+
     @Test void onlyPilotParticipantsAppearAndAbstainingDiffersFromAnsweringNobody() {
         assertEquals(List.of("b","c"),survey.question("a",start+7*DAY).people().stream()
                 .map(GardenSurvey.Choice::id).toList());
@@ -58,7 +82,7 @@ class GardenSurveyIntegrationTest {
         assertTrue(survey.question("a",start+30*DAY).people().isEmpty());
         assertNull(survey.question("c",start+30*DAY));
         answer("a",30,30);
-        assertEquals(new GardenSurvey.Totals(3,3,1,0),survey.totals());
+        assertEquals(new GardenSurvey.Totals(3,3,1,0,3,1,3,2,1,3,0),survey.totals());
     }
 
     @Test void latePeerStillHasAFullWindowAndResolvedSelectionsDisappearImmediately() {
@@ -69,7 +93,7 @@ class GardenSurveyIntegrationTest {
         assertFalse(row("a").containsKey("wave7"));
         assertEquals(List.of("b"),row("a").getList("wave30",String.class));
         answer("b",30,42,"a");
-        assertEquals(new GardenSurvey.Totals(3,3,2,2),survey.totals());
+        assertEquals(new GardenSurvey.Totals(3,3,2,2,3,2,3,1,2,3,0),survey.totals());
         assertEquals(0,db.getCollection(STUDY).countDocuments(or(exists("wave7.0"),exists("wave30.0"))));
     }
 
@@ -81,7 +105,7 @@ class GardenSurveyIntegrationTest {
         assertThrows(ApiException.class, () -> answer("c",30,36,"a"));
         answer("c",30,36,"b");
         answer("a",30,36,"c");
-        assertEquals(new GardenSurvey.Totals(3,3,3,0),survey.totals());
+        assertEquals(new GardenSurvey.Totals(3,3,3,0,3,3,3,0,3,3,0),survey.totals());
         assertEquals(0,db.getCollection(STUDY).countDocuments(exists("wave30.0")));
     }
 
@@ -96,7 +120,7 @@ class GardenSurveyIntegrationTest {
         assertEquals(0,db.getCollection(GROUPS).countDocuments(eq("garden.solo","b")));
         survey.prune(start+37*DAY);
         assertEquals(0,db.getCollection(STUDY).countDocuments(or(exists("wave7"),exists("wave30"))));
-        assertEquals(new GardenSurvey.Totals(2,2,1,0),survey.totals());
+        assertEquals(new GardenSurvey.Totals(2,2,1,0,2,2,2,0,2,2,1),survey.totals());
     }
 
     @Test void hourlyCleanupCanFinishAnInterruptedCountExactlyOnce() {
@@ -107,7 +131,7 @@ class GardenSurveyIntegrationTest {
                 combine(unset("wave7"),set("wave30",List.of("a")),set("answered30",true)));
         survey.prune(start+46*DAY);
         survey.prune(start+47*DAY);
-        assertEquals(new GardenSurvey.Totals(3,3,2,2),survey.totals());
+        assertEquals(new GardenSurvey.Totals(3,3,2,2,3,2,3,1,2,3,0),survey.totals());
         assertEquals(0,db.getCollection(STUDY).countDocuments(or(exists("wave7"),exists("wave30"))));
     }
 }

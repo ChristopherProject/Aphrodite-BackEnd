@@ -97,7 +97,7 @@ private struct GardenHome: View {
         } else {
             Text("Un avviso privato fino a mezzanotte, per ogni zona e interesse. Non prenota posti.")
                 .font(.subheadline).foregroundStyle(.secondary)
-            Button("Ci sono stasera") { showTonight = true }
+            Button("Avviso privato per un posto") { showTonight = true }
                 .buttonStyle(.borderedProminent)
                 .confirmationDialog("Quali posti ti interessano?", isPresented: $showTonight, titleVisibility: .visible) {
                     Button("Anche quelli per chi viene da solo") { session.load(.explore, "tonightSolo", enabled: true) }
@@ -123,7 +123,16 @@ private struct GardenHome: View {
                     Spacer()
                     Button("Organizza", systemImage: "plus") { session.open("/garden?view=create") }
                 }.buttonStyle(.bordered)
-                Button("Persone incontrate") { session.open("/garden?view=met") }
+                HStack {
+                    Button("Persone incontrate") { session.open("/garden?view=met") }
+                    Spacer()
+                    Button("Gruppi e progetti") { session.open("/garden?view=clubs#gardenClubs") }
+                }
+                Menu("Altre azioni") {
+                    Button("Chi c’è stasera?") { session.open("/garden?view=evening") }
+                    Button("Proposta veloce") { session.open("/garden?view=quick") }
+                    Button("Il mio profilo") { session.open("/profile") }
+                }
                 if page == .explore { tonight }
                 if session.checkIn {
                     Button("Racconta com’è andata · Facoltativo") { session.open("/garden?view=survey") }

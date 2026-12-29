@@ -155,11 +155,16 @@
         const id = opener.dataset.groupId;
         active = {
             id, opener, focusId, channel, base: '/web/groups/' + encodeURIComponent(id),
-            owner: me === opener.dataset.roomOwner, meeting: !!opener.dataset.meetingStart,
+            owner: me === opener.dataset.roomOwner, meeting: !!opener.dataset.meetingStart, club: !!opener.dataset.clubTopic,
             controller: new AbortController(), rows: [], head: [], members: []
         };
         const meeting = get('roomGarden');
-        if (meeting) {
+        if (meeting && active.club) {
+            meeting.hidden = false;
+            meeting.textContent = t('ui.garden.clubs');
+            meeting.href = '/garden?view=clubs&club=' + encodeURIComponent(id) + '#gardenClubs';
+        } else if (meeting) {
+            meeting.textContent = t('ui.garden.meetingLink');
             meeting.hidden = !active.meeting || Number(opener.dataset.meetingStart) < Date.now() - 30 * 86400000;
             if (!meeting.hidden) meeting.href = '/garden?event=' + encodeURIComponent(id);
             else meeting.removeAttribute('href');
@@ -202,6 +207,7 @@
                 buttons.set(id, opener);
                 list.prepend(item);
             }
+            opener.dataset.clubTopic = row.club_topic || '';
             opener.dataset.meetingStart = row.meeting_start || '';
             opener.dataset.meetingEnd = row.meeting_end || '';
             opener.dataset.meetingTopic = row.meeting_topic || '';
@@ -674,7 +680,7 @@
         transfer.hidden = !room.owner || !leavePanel.hidden;
         transfer.disabled = !choices.length || !!room.saving;
         get('roomNeedMember').hidden = !room.owner || !!choices.length;
-        get('memberSearch').hidden = room.meeting || !(room.owner || room.rights.includes('invite')) || !leavePanel.hidden;
+        get('memberSearch').hidden = room.meeting || room.club || !(room.owner || room.rights.includes('invite')) || !leavePanel.hidden;
         get('roomInvites').hidden = get('memberSearch').hidden;
         roster.hidden = !leavePanel.hidden;
         get('transferPanel').hidden = get('transferLabel').hidden = !room.owner;

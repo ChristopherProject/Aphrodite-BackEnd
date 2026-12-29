@@ -37,5 +37,9 @@
     </c:if>
     <c:if test="${gardenPath == '/garden' || gardenPath == '/register' || gardenPath.startsWith('/profile')}">
         <link rel="stylesheet" href="/css/garden.css">
+        <link rel="stylesheet" href="/css/garden-presence.css">
+    </c:if>
+    <c:if test="${gardenPath == '/garden'}">
+        <link rel="stylesheet" href="/css/garden-clubs.css">
     </c:if>
 </head>

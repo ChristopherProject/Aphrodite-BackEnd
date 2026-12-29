@@ -94,6 +94,31 @@ class GardenIntegrationTest {
                 now+300_000,30,seats,true,weeks,"Europe/Rome"));
     }
 
+    @Test void oneOffReunionIsSuggestedOnlyAfterCommonAttendanceAndNeverAutoBooks() {
+        String first = create(4,1);
+        garden.join("b",first);
+        garden.join("c",first);
+        garden.attend("a",first);
+        var plan = new GardenService.Plan("Again","Play another level","gaming",now+DAY,45,4,true,1,"UTC");
+        assertThrows(ApiException.class, () -> garden.propose("b",first,plan));
+        garden.attend("b",first);
+        assertThrows(ApiException.class, () -> garden.propose("b",first,new GardenService.Plan(
+                "Again","Overlap","gaming",now+600_000,45,4,true,1,"UTC")));
+        String next = garden.propose("b",first,plan);
+        var guest = garden.overview("a").events().stream().filter(e -> e.id().equals(next)).findFirst().orElseThrow();
+        assertEquals(first,guest.reunionOf());
+        assertFalse(guest.joined());
+        assertTrue(guest.people().isEmpty());
+        assertEquals(3,guest.remaining());
+        for (String id : List.of("c","d"))
+            assertNull(garden.overview(id).events().stream().filter(e -> e.id().equals(next)).findFirst().orElseThrow().reunionOf());
+        garden.join("a",next);
+        assertEquals(2,garden.overview("a").events().stream().filter(GardenService.Event::joined).count());
+        garden.cancel("a",first);
+        assertThrows(ApiException.class, () -> garden.propose("b",first,plan));
+        assertNull(garden.overview("a").events().stream().filter(e -> e.id().equals(next)).findFirst().orElseThrow().reunionOf());
+    }
+
     @Test void weeklyTimesSurviveDstAndInterestsStayPrivate() {
         var local = ZonedDateTime.parse("2027-03-25T21:00:00+01:00[Europe/Rome]");
         long start = local.toInstant().toEpochMilli();

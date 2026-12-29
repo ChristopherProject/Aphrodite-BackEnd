@@ -1,0 +1,53 @@
+/* Availability shares no state with private seat alerts. */
+.garden-presence {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: center;
+    gap: 6px 16px;
+    margin: 8px 0 16px;
+    padding: 16px 18px;
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 18px;
+}
+.garden-presence h2 { font-size: 16px; margin: 0 0 4px; }
+.garden-presence p, .garden-card-editor p {
+    font-size: 14px; line-height: 1.45; color: var(--garden-ink, var(--text-secondary)); margin: 0;
+}
+.garden-presence [role=status] { grid-column: 1 / -1; color: var(--text); font-weight: 580; }
+.garden-presence [role=status]:empty, .garden-card-editor [role=status]:empty,
+.garden-card-answers[hidden], #gardenCardRetry[hidden] { display: none; }
+.garden-presence [data-sharing=true] { border-color: var(--accent); }
+.garden-presence ul {
+    display: flex; flex-wrap: wrap; gap: 8px; grid-column: 1 / -1;
+    list-style: none; margin: 4px 0 0; padding: 0; max-height: 150px; overflow: auto;
+}
+.garden-presence li { min-width: 0; }
+.garden-presence a {
+    display: inline-flex; gap: 8px; align-items: center; padding: 9px 13px;
+    border-radius: 24px; min-height: 42px; font-size: 14px; font-weight: 600;
+    background: var(--garden-soft); color: var(--accent-hover);
+}
+.garden-presence a::before {
+    content: ''; width: 8px; height: 8px; flex: none; background: #248765; border-radius: 50%;
+}
+.garden-card-answers {
+    margin: 16px 0; padding: 18px; border-radius: 14px;
+    background: color-mix(in srgb, var(--accent) 8%, var(--surface));
+    text-align: left; overflow-wrap: anywhere;
+}
+.garden-card-answers dt { font-size: 13px; font-weight: 650; color: var(--accent-hover); }
+.garden-card-answers dd { margin: 4px 0 0; line-height: 1.45; }
+.garden-card-answers dd + dt { margin-top: 16px; }
+.garden-card-editor { margin: 10px 0; text-align: left; }
+.garden-card-editor summary { font-weight: 600; cursor: pointer; color: var(--accent-hover); padding: 12px 0; }
+.garden-card-editor fieldset {
+    display: grid; grid-template-columns: minmax(0, 1fr); gap: 14px;
+    border: 0; padding: 0; margin: 0; min-width: 0;
+}
+.garden-card-editor legend { font-size: 14px; padding: 4px 0 14px; }
+.garden-card-editor .garden-actions { gap: 16px; }
+.garden-card-editor button { min-height: 44px; }
+@media (max-width: 580px) {
+    .garden-presence { grid-template-columns: minmax(0, 1fr); gap: 10px; padding: 14px; }
+}

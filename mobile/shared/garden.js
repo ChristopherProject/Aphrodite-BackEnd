@@ -68,7 +68,11 @@
             && e.start + e.duration*60000 > now - 30*86400000) : [];
         const series = new Set(previous.map(e => e.series).filter(Boolean));
         const topics = new Set(previous.map(e => e.interest));
+        const met = new Set(previous.filter(e => e.joined).flatMap(e =>
+            (e.people || []).filter(p => p.attended && p.id && p.id !== owner).map(p => p.id)));
+        const again = e => suggestions && !!e.reunionOf;
         const reason = e => !canBook(e) ? '' : e.opportunity ? 'Posto segnalato' : series.has(e.series) ? 'Di nuovo nello stesso gruppo'
+            : again(e) ? 'Di nuovo insieme' : met.has(e.hostId) ? 'Conosci chi organizza'
             : topics.has(e.interest) ? 'Simile a un incontro a cui hai partecipato'
             : interests.includes(e.interest) ? 'Tra i tuoi interessi' : '';
         const rank = e => {
@@ -76,7 +80,8 @@
             if (e.opportunity) return -1;
             if (e.start <= now + 900000) return 0;
             return (new Date(e.start).toDateString() === today ? 1 : 5) +
-                (canBook(e) && series.has(e.series) ? 0 : canBook(e) && topics.has(e.interest) ? 1 :
+                (canBook(e) && (series.has(e.series) || again(e)) ? 0 :
+                    canBook(e) && met.has(e.hostId) ? 0.5 : canBook(e) && topics.has(e.interest) ? 1 :
                     interests.includes(e.interest) ? 2 : 3);
         };
         let visible = ordered;
@@ -105,7 +110,8 @@
                 extra: e.micOptional ? 'Microfono facoltativo' : 'Microfono richiesto',
                 active:!cancelled && end > now, remind:!!e.remind,
                 canAttend:joined && !cancelled && now >= e.start - 900000 && now < end,
-                details:contact ? 'Partecipanti e richieste di contatto' : 'Dettagli e partecipanti',
+                details:(contact ? 'Partecipanti e richieste di contatto' : 'Dettagli e partecipanti')
+                    + (joined && e.attended && !cancelled ? ' · Rifacciamolo!' : ''),
                 calendar:joined && !cancelled && e.start > now ? {start:e.start,end,area:area(e)} : null,
                 canBook:canBook(e), booking:canBook(e) ? booking(e) : next && !next.joined ? booking(next) : null,
                 next:next ? 'Prossimo incontro · ' + format.format(next.start) + ' · ' + area(next)

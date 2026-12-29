@@ -5,10 +5,12 @@ and WebRTC calls. The web client and API ship together in a single Java applicat
 
 ## Open Garden
 
-Discover a hosted activity, reserve a seat and join its existing encrypted
-group. Get an alert for a free seat tonight, try a conversation starter
-and reconnect with people you met. Decide separately whether to stay in
-touch. [Native notifications and call setup](ops/native-push.md) are optional. See the [pilot and
+Find a meeting starting soon, post a quick plan or propose another date to
+people you met. Join a continuing interest group and work through a small
+shared project. Keep seat alerts private or choose to share availability
+with mutual contacts until midnight. Chat stays in existing encrypted groups.
+Project boards are member-only, server-readable metadata.
+[Native notifications and call setup](ops/native-push.md) are optional. See the [pilot and
 upgrade guide](ops/open-garden.md), [Android and iOS clients](mobile/README.md)
 and [release worksheet](ops/single/GARDEN-RELEASE.md).
 

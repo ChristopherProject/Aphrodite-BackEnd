@@ -209,13 +209,26 @@ class GardenActivity : Activity() {
         control("Interessi") { navigate("/garden?view=preferences") }
         control("Organizza") { navigate("/garden?view=create") }
         content.addView(controls)
-        content.addView(button("Persone incontrate", false) { navigate("/garden?view=met") })
+        val community = LinearLayout(this)
+        fun shortcut(title: String, path: String) {
+            community.addView(button(title, false) { navigate(path) }, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
+        }
+        shortcut("Persone incontrate", "/garden?view=met")
+        shortcut("Gruppi e progetti", "/garden?view=clubs#gardenClubs")
+        content.addView(community)
+        content.addView(button("Altre azioni", false) {
+            val paths = arrayOf("/garden?view=evening", "/garden?view=quick", "/profile")
+            AlertDialog.Builder(this).setTitle("Open Garden")
+                .setItems(arrayOf("Chi c’è stasera?", "Proposta veloce", "Il mio profilo")) { _, choice ->
+                    navigate(paths[choice])
+                }.show()
+        })
         if (!agenda) {
             val round = generation
             val active = !model.isNull("tonight")
             content.addView(label(if (active) model.getString("tonight") else
                 "Un avviso privato fino a mezzanotte, per ogni zona e interesse. Non prenota posti.", 15, dim))
-            content.addView(button(if (active) "Disattiva l’avviso di stasera" else "Ci sono stasera", !active) {
+            content.addView(button(if (active) "Disattiva l’avviso di stasera" else "Avviso privato per un posto", !active) {
                 if (active) load("tonight", enabled = false)
                 else AlertDialog.Builder(this).setTitle("Quali posti ti interessano?")
                     .setItems(arrayOf("Anche quelli per chi viene da solo", "Solo posti ordinari")) { _, choice ->

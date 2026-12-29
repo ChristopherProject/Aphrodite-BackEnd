@@ -69,6 +69,13 @@ public class WebGardenController {
         return Map.of("ok",true,"id",garden.create(caller.userId(), plan));
     }
 
+    @PostMapping("/web/garden/events/{id}/again")
+    @ResponseBody
+    public Map<String,Object> again(@AuthUser AuthenticatedUser caller, @PathVariable String id,
+                                    @RequestBody GardenService.Plan plan) {
+        return Map.of("ok",true,"id",garden.propose(caller.userId(),id,plan));
+    }
+
     public record Watch(boolean enabled, boolean solo) {}
 
     @PostMapping("/web/garden/tonight")

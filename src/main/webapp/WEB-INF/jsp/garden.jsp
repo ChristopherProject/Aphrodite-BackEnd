@@ -11,6 +11,8 @@
                     <g id="gardenHouse"><path fill="#fff0d6" d="M0 0v-30a16 16 0 0 1 32 0V0Z"/><path d="M10 0v-16a6 6 0 0 1 12 0V0Z" fill="#725294"/></g>
                 </defs>
                 <path fill="url(#gardenSky)" d="M0 0h480v210H0Z"/>
+                <circle cx="336" cy="94" r="80" fill="#ffdf98" opacity=".12"/>
+                <circle cx="336" cy="94" r="64" fill="#ffedbe" opacity=".18"/>
                 <circle cx="336" cy="94" r="52" fill="#ffe59e"/>
                 <path d="M15 158Q103 120 186 134T337 116T480 92V210H0Z" fill="#a688dc"/>
                 <path d="M0 166Q120 139 244 154T480 126V210H0Z" fill="#7266ba"/>
@@ -22,6 +24,11 @@
                 <use href="#gardenCypress" transform="translate(452 146)"/>
                 <path d="M0 193C205 138 226 240 480 109V210H0Z" fill="#324178"/>
                 <path d="M0 210Q177 134 300 210Z" fill="#4a49a4"/>
+                <path d="M280 210q46-14 91-25t8-21" fill="none" stroke="#cfacdf" stroke-width="7" stroke-linecap="round"/>
+                <g fill="#ffd28c">
+                    <circle cx="343" cy="162" r="2"/><circle cx="353" cy="163" r="2"/><circle cx="364" cy="163" r="2"/>
+                    <circle cx="392" cy="153" r="2.5"/><circle cx="402" cy="154" r="2.5"/><circle cx="412" cy="152" r="2.5"/>
+                </g>
                 <path d="M209 76q6 0 9 5 4-6 10-6m19-12q5-1 8 4 2-4 7-5" fill="none" stroke="#fff4dd" stroke-width="2.5" stroke-linecap="round"/>
                 <path d="m418 20 2 7 6 2-6 2-2 7-2-7-6-2 6-2Z M269 18l4 4-4 4-4-4Z" fill="#fff4dd"/>
             </svg>
@@ -30,10 +37,11 @@
                 <h1><spring:message code="ui.garden.title"/></h1>
                 <p id="gardenWelcome" hidden><spring:message code="ui.garden.welcome"/></p>
                 <div class="garden-actions">
-                    <button id="gardenGuideOpen" type="button" class="garden-button" aria-haspopup="dialog" aria-controls="gardenGuide"><spring:message code="ui.garden.guide"/></button>
+                    <button id="gardenQuick" type="button" class="garden-button" aria-haspopup="dialog"><spring:message code="ui.garden.quick"/></button>
                     <button id="gardenHost" type="button" class="garden-button" aria-haspopup="dialog"><span aria-hidden="true">＋</span><spring:message code="ui.garden.host"/></button>
                 </div>
             </div>
+            <button id="gardenGuideOpen" type="button" class="garden-button" aria-haspopup="dialog" aria-controls="gardenGuide"><spring:message code="ui.garden.guide"/></button>
         </header>
         <section id="gardenCheck" hidden>
             <div><h2 id="gardenQuestion"></h2><p><spring:message code="ui.garden.invitation"/></p></div>
@@ -43,6 +51,7 @@
             <button id="gardenExplore" type="button" aria-pressed="true"><spring:message code="ui.garden.explore"/></button>
             <button id="gardenCalendar" type="button" aria-pressed="false"><spring:message code="ui.garden.calendar"/></button>
             <button id="gardenMet" type="button" aria-pressed="false"><spring:message code="ui.garden.met"/></button>
+            <button id="gardenClubsOpen" type="button" aria-controls="gardenClubs"><spring:message code="ui.garden.communityTab"/></button>
             <button id="gardenTune" type="button" title="<spring:message code='ui.garden.profile'/>" aria-label="<spring:message code='ui.garden.profile'/>">
                 <svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M3 7h3m5 0h10M3 17h10m5 0h3"/><circle cx="8.5" cy="7" r="2.5"/><circle cx="15.5" cy="17" r="2.5"/></svg>
                 <span><spring:message code="ui.garden.interests"/></span>
@@ -59,7 +68,14 @@
                     </c:forEach>
                 </select>
                 <label class="garden-line"><input id="gardenTonight" type="checkbox"><spring:message code="ui.garden.todayOnly"/></label>
+                <a href="#gardenEvening" id="gardenEveningLink"><spring:message code="ui.garden.evening"/> ↓</a>
             </div>
+        </div>
+        <p id="gardenStatus" role="status"><spring:message code="ui.feed.loading"/></p>
+        <button id="gardenRetry" class="garden-button" type="button" hidden><spring:message code="ui.garden.refresh"/></button>
+        <div id="gardenEvents" tabindex="-1"></div>
+        <div id="gardenEvening">
+            <%@ include file="layout/garden-presence.jspf" %>
             <section id="gardenAvailability" class="garden-availability">
                 <div>
                     <h2><spring:message code="ui.garden.tonight"/></h2>
@@ -70,9 +86,7 @@
                 <span role="status"></span>
             </section>
         </div>
-        <p id="gardenStatus" role="status"><spring:message code="ui.feed.loading"/></p>
-        <button id="gardenRetry" class="garden-button" type="button" hidden><spring:message code="ui.garden.refresh"/></button>
-        <div id="gardenEvents" tabindex="-1"></div>
+        <%@ include file="layout/garden-clubs.jspf" %>
         <c:if test="${currentUser != null && currentUser.role() == 'admin'}">
             <details id="gardenTotals">
                 <summary><spring:message code="ui.garden.results"/></summary>
@@ -122,6 +136,7 @@
     </header>
     <form id="gardenCreate">
         <p class="garden-note"><spring:message code="ui.garden.createHint"/></p>
+        <p id="gardenAgainHint" class="garden-note" hidden><spring:message code="ui.garden.againHint"/></p>
         <p id="gardenDraftHint" class="garden-note" hidden><spring:message code="ui.garden.draftHint"/></p>
         <label><spring:message code="ui.garden.name"/>
             <input name="title" maxlength="100" required placeholder="<spring:message code='ui.garden.example'/>">
@@ -156,7 +171,7 @@
             <input name="soloSeats" type="number" min="0" max="3" value="0" required>
             <small><spring:message code="ui.garden.soloHint"/></small>
         </label>
-        <label><spring:message code="ui.garden.weeks"/>
+        <label id="gardenWeeks"><spring:message code="ui.garden.weeks"/>
             <input name="weeks" type="number" min="1" max="8" value="1" required>
             <small><spring:message code="ui.garden.weekHint"/></small>
         </label>
@@ -216,6 +231,9 @@
 <script src="/js/secret-chat-crypto.js"></script>
 <script src="/js/chat-e2ee.js"></script>
 <script src="/js/garden-model.js"></script>
+<script src="/js/garden-stats.js"></script>
 <script src="/js/garden.js"></script>
+<script src="/js/garden-presence.js"></script>
+<script src="/js/garden-clubs.js"></script>
 </body>
 </html>

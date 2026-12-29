@@ -1,0 +1,40 @@
+<details id="gardenClubs">
+    <summary><spring:message code="ui.garden.clubs"/></summary>
+    <p class="garden-note"><spring:message code="ui.garden.clubIntro"/></p>
+    <div class="garden-actions">
+        <label><spring:message code="ui.garden.clubSearch"/>
+            <input id="clubSearch" type="search" maxlength="80">
+        </label>
+        <label><spring:message code="ui.garden.topic"/>
+            <select id="clubTopic">
+                <option value=""><spring:message code="ui.garden.all"/></option>
+                <c:forEach var="slug" items="gaming,art,coding,music,film,books,sport,other">
+                    <option value="${slug}"><spring:message code="ui.garden.${slug}"/></option>
+                </c:forEach>
+            </select>
+        </label>
+        <button id="clubRefresh" type="button" class="garden-button"><spring:message code="ui.garden.clubReload"/></button>
+    </div>
+    <details id="clubNew">
+        <summary><spring:message code="ui.garden.clubNew"/></summary>
+        <form id="clubCreate">
+            <label><spring:message code="ui.garden.clubName"/>
+                <input name="name" maxlength="80" required>
+            </label>
+            <label><spring:message code="ui.garden.topic"/>
+                <select name="topic">
+                    <c:forEach var="slug" items="gaming,art,coding,music,film,books,sport,other">
+                        <option value="${slug}"><spring:message code="ui.garden.${slug}"/></option>
+                    </c:forEach>
+                </select>
+            </label>
+            <label><spring:message code="ui.garden.clubDescription"/>
+                <textarea name="description" rows="2" maxlength="240" required></textarea>
+            </label>
+            <small><spring:message code="ui.garden.clubPublic"/></small>
+            <button type="submit" class="primary"><spring:message code="ui.garden.clubPublish"/></button>
+        </form>
+    </details>
+    <p id="clubStatus" role="status"></p>
+    <div id="clubList" class="garden-grid"></div>
+</details>

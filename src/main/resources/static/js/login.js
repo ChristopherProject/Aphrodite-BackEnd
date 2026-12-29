@@ -70,13 +70,13 @@
         });
     }
 
-    function signedIn() {
+    function signedIn(data) {
         try { sessionStorage.removeItem('aphrodite_chain'); } catch { /* private mode */ }
         location.replace(/^#invite=[a-zA-Z0-9_-]+\.[a-zA-Z0-9_-]{43}$/.test(location.hash)
-            ? '/groups' + location.hash : '/chat');
+            ? '/groups' + location.hash : data.redirect === '/garden' ? '/garden' : '/chat');
     }
     function complete(data) {
-        if (!data.two_factor) return signedIn();
+        if (!data.two_factor) return signedIn(data);
         window.AphroditeFactors?.configure(second, data.channel, 'ui.twofactor.code_sent');
         show(second);
         second.elements.challenge_id.value = data.challenge_id;

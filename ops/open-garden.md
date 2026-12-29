@@ -71,6 +71,65 @@ with this same HTTPS host. Start with a verified off-host backup.
    the group's existing chat remain available. Dismissing a case or marking
    it resolved on its own does not cancel anything.
 
+## After the first meeting
+
+The web root and normal web sign-in open Garden during an active managed pilot
+or public beta. An explicit room invitation keeps priority. Direct links to
+chat, groups and calls still work. The PWA keeps its existing app ID and starts
+at the web root. First registration follows the existing invite/interest rule.
+
+* **Highlights** draws at most three distinct bookable dates from the filtered
+  list. It looks for a live date or one starting within an hour, a final seat,
+  a proposal from a shared meeting or a host you met. Disabling suggestions
+  removes both personal picks. A **Quick plan** prepares an editable draft.
+* **Meet again** works even for a single date. After check-in, reopen the
+  date from Calendar or People and review the draft. It defaults to the next
+  future occurrence of that weekday and time. Publishing creates one **open**
+  event with its own room and independent seats. The link to the original
+  date only appears for participants who still share that check-in with the
+  new host. Leaving, cancellation, visibility changes and the 30-day cutoff
+  remove that link. No automatic membership, messages or contact requests.
+* **People** shows actions directly on each row. Send, accept or decline
+  explicitly. A direct chat link appears for mutual contacts. Reopen the
+  meeting for the full roster, blocking, reporting and new dates.
+* **Availability** is separate from the one-shot private seat alert. A
+  positive choice lasts until local midnight in the selected device zone.
+  Mutual contacts permitted to see online presence can see your username
+  and open a chat. Withdraw at any time. The server checks the expiry on
+  every read and a TTL index cleans up. An open page refreshes each minute.
+* **Profile** offers three optional 120-character answers, visible to
+  mutual contacts by default. A wider audience is opt-in. The profile's
+  discovery rules and bilateral blocking still apply. Clear all answers
+  to delete the card. Saved topic preferences remain private.
+
+## Interest groups and small projects
+
+Open **Clubs** or `/garden?view=clubs`. The directory includes your groups
+and up to 150 recently created open previews, filtered by name and topic.
+Preview fields include the organizer, name, topic, description and size.
+Joining a group is explicit. Each group has up to 24 members. Its ordinary
+encrypted chat persists between dates. The existing call limit is unchanged.
+Owners can pause admission, reopen, moderate and transfer ownership in the
+room. Members can leave. Removing a member prevents them from joining again.
+
+Owners can start one shared project, add up to 12 tasks, reopen a completed
+task or explicitly delete the board. Writers claim, release and finish
+their own tasks. Concurrent claims use a conditional update in the group
+document. Departure releases unfinished work. Refresh the list for changes
+made by another member. Anyone in the group, including later members, can
+read the board. Task states distinguish personal and occupied work without
+publishing assignee names. Project text, profile cards, availability and
+event links are server-readable metadata. Keep private details in chat.
+Update the published operator notice and retention record before enabling
+these features. Account export includes the card, active availability and
+boards with the requester's assignments. Erasure clears personal links.
+
+Deploy server, JSP and static assets together. Existing rooms without the
+optional fields need no migration. The existing JVM creates Mongo indexes
+on startup. No additional service, protocol key or background worker is needed.
+Before reverting to a build without club membership checks, pause access
+and review any clubs created since the upgrade.
+
 ## First visit
 
 The optional **How to join** guide is always reachable from the Garden banner
@@ -162,7 +221,10 @@ appear as choices. No chat, audio or call history is used.
 Only reciprocal selections by the same two people at both rounds count.
 Each person contributes at most one to the numerator. The admin view shows
 enrolled, at least 30 days elapsed, both responses and mutually confirmed
-people. Divide the last by all enrolled, including nonrespondents. Report
+people. It also shows individual window starts and closures at 7/14 and
+30/37 days, first replies and missed deadlines. A missed second response
+only counts if the person answered the first. All displayed rates divide
+by the entire enrolled cohort, including nonrespondents. Report
 the response count alongside the result. Wait for the last window to close
 before comparing with the experimental goal of 20 in 100. Account deletion
 removes that participant's record. Used invitations remain counted.
@@ -190,6 +252,14 @@ These records and event metadata live outside message encryption.
 | POST /web/garden/events/{id}/attend or /cancel | Check in or cancel as host |
 | POST /web/garden/events/{id}/reminder | Set enabled for this date |
 | POST /web/garden/events/{id}/contact | Send or accept a request for a peer |
+| POST /web/garden/events/{id}/again | Publish a single meeting after a shared check-in using the usual plan with weeks set to 1 |
+| GET or POST /web/garden/presence | Read offers or update your own using enabled and zone |
+| GET /web/garden/card/{peer}, POST /web/garden/card | Read permitted answers or save making, learning, ask and audience (friends or everyone) |
+| GET or POST /web/garden/clubs | List clubs or create one with name, topic and description |
+| POST /web/garden/clubs/{id}/join or /admission | Join or change admission as owner with open |
+| POST /web/garden/clubs/{id}/projects | Start a project with title and tasks |
+| POST /web/garden/clubs/{id}/projects/{project}/tasks or /clear | Append a task with text or clear the board |
+| POST /web/garden/clubs/{id}/tasks/{task}/{action} | Claim, release, complete or reopen |
 | POST /web/garden/survey | Answer with day and a list of people |
 | GET /web/admin/garden | Aggregate pilot counts, admin only |
 | GET or POST /web/admin/garden/invitations | List slots or issue a code, admin only |
