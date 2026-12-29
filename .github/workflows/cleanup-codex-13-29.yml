@@ -1,0 +1,49 @@
+name: One-time cleanup of merged Codex branches
+on:
+  pull_request:
+    branches: [master]
+    types: [opened, synchronize, reopened, closed]
+
+permissions:
+  contents: read
+  pull-requests: read
+
+jobs:
+  preview:
+    if: >-
+      github.repository == 'ChristopherProject/Aphrodite-BackEnd' &&
+      github.event.number == 30 &&
+      github.event.action != 'closed'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Check the fixed list without changing remote branches
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash ops/cleanup-codex-13-29.sh
+
+  cleanup:
+    if: >-
+      github.repository == 'ChristopherProject/Aphrodite-BackEnd' &&
+      github.event.number == 30 &&
+      github.event.action == 'closed' &&
+      github.event.pull_request.merged == true &&
+      github.event.pull_request.head.repo.full_name == github.repository &&
+      github.event.pull_request.head.ref == 'codex/cleanup-merged-13-29'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+      pull-requests: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.merge_commit_sha }}
+          fetch-depth: 0
+      - name: Remove reviewed branches in one atomic push
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash ops/cleanup-codex-13-29.sh --apply
